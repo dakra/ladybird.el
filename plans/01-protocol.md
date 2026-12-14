@@ -365,7 +365,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `stop` | `view` | `stop_loading()` |
 | `history` | `view`, `delta` | `traverse_the_history_by_delta()`; −1 back, +1 forward |
 | `zoom` | `view`, `op`: `"in"`, `"out"`, `"reset"` | |
-| `find` | `view`, `query`, `case_sensitive`, `highlight_all` | `find_in_page()`; `query` empty ends the search |
+| `find` | `view`, `query`, `case_sensitive` | `find_in_page()`, which shows every match; `query` empty ends the search |
 | `find_step` | `view`, `direction`: `"next"`, `"previous"` | |
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
 | `paste` | `view`, `text` | Paste `text` at the caret (Emacs owns the clipboard) |

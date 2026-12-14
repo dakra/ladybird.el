@@ -83,14 +83,14 @@
 
 (defvar ladybird-live-program
   (or (getenv "LADYBIRD_LIVE_PROGRAM")
-      "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird")
+      "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird")
   "The local Ladybird program.")
 
 (defvar ladybird-live-ssh-host (getenv "LADYBIRD_LIVE_SSH_HOST")
   "The ssh destination of the remote machine, or nil.")
 
 (defvar ladybird-live-remote-program
-  (or (getenv "LADYBIRD_LIVE_REMOTE_PROGRAM") "Ladybird")
+  (or (getenv "LADYBIRD_LIVE_REMOTE_PROGRAM") "ladybird")
   "The Ladybird program on the remote machine.")
 
 (defvar ladybird-live-python
@@ -789,11 +789,11 @@ ladybird-emacs-PID-RANDOM.log."
       (error "No process id in the log name %S" log))))
 
 (defun ladybird-live-crash ()
-  "Kill the server's WebContent processes."
+  "Kill the server's page processes."
   (let ((pid (number-to-string (ladybird-live-server-pid))))
     (if (ladybird-live-remote-p)
-        (ladybird-live--remote "pkill" "-KILL" "-P" pid "WebContent")
-      (call-process "pkill" nil nil nil "-KILL" "-P" pid "WebContent"))))
+        (ladybird-live--remote "pkill" "-KILL" "-P" pid "ladybird-render")
+      (call-process "pkill" nil nil nil "-KILL" "-P" pid "ladybird-render"))))
 
 (defun ladybird-live-intrude ()
   "Connect a second client to the socket, which replaces the first."

@@ -130,7 +130,7 @@ expect console level=warn text=careful
 # find in page
 {"type":"load","url":"$pages/text.html"}
 expect state title=text loading=false
-{"type":"find","query":"emacs","case_sensitive":false,"highlight_all":true}
+{"type":"find","query":"emacs","case_sensitive":false}
 expect find_result query=emacs index=1 total=1
 {"type":"find","query":""}
 

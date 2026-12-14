@@ -29,7 +29,7 @@ done
 shift $((OPTIND - 1))
 [ $# -gt 0 ] || set -- "$live"/scenarios/*.json
 
-: "${LADYBIRD_LIVE_PROGRAM:=/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird}"
+: "${LADYBIRD_LIVE_PROGRAM:=/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird}"
 : "${LADYBIRD_LIVE_HOME:=$HOME}"
 LADYBIRD_LIVE_RUN=run$$
 logs=${LADYBIRD_LIVE_LOGS:-${TMPDIR:-/tmp}/ladybird-live-$LADYBIRD_LIVE_RUN}

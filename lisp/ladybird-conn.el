@@ -54,7 +54,7 @@
   :group 'web
   :prefix "ladybird-")
 
-(defcustom ladybird-program "Ladybird"
+(defcustom ladybird-program "ladybird"
   "Program of the local Ladybird server.
 `ladybird-start-server' runs it with --emacs-default-socket and
 --emacs-background, as a server on the default socket that outlives

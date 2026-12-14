@@ -1496,8 +1496,7 @@ def selftest():
     dialog = client.expect("dialog")
     assert dialog["kind"] == "confirm"
     assert client.expect("state")["loading"] is False
-    client.send({"type": "find", "view": view, "query": "O",
-                 "case_sensitive": False, "highlight_all": True})
+    client.send({"type": "find", "view": view, "query": "O", "case_sensitive": False})
     result = client.expect("find_result")
     assert (result["index"], result["total"]) == (1, 2), result
     client.send({"type": "request_selection", "view": view, "request": 3})

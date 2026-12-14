@@ -2751,8 +2751,7 @@ The search ignores case unless QUERY has an upper case letter."
                      `(case_sensitive
                        . ,(ladybird--bool
                            (let ((case-fold-search nil))
-                             (string-match-p "[[:upper:]]" query))))
-                     '(highlight_all . t)))
+                             (string-match-p "[[:upper:]]" query))))))
 
 (defun ladybird--find-step (direction)
   "Move to the next match in DIRECTION, \"next\" or \"previous\"."

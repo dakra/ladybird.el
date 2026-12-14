@@ -2,7 +2,7 @@
 
 CHECKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS_DIR="$(dirname "$CHECKS_DIR")"
-LADYBIRD="${LADYBIRD:-/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird}"
+LADYBIRD="${LADYBIRD:-/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird}"
 CLIENT=(python3 -I "$TOOLS_DIR/ladybird-client.py")
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ladybird-check.XXXXXX")"
 SERVER="$LADYBIRD --headless=emacs --emacs-log=$WORK/stdio-server.log"

@@ -141,7 +141,7 @@ Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
 | `stop` | `stop_loading()` |
 | `history` | `traverse_the_history_by_delta(int)` |
 | `zoom` | `zoom_in()`, `zoom_out()`, `reset_zoom()` |
-| `find` | empty query → `find_in_page_end()`; else `find_in_page(Utf16String, case_sensitive ? CaseSensitivity::CaseSensitive : CaseInsensitive, highlight_all)` |
+| `find` | empty query → `find_in_page_end()`; else `find_in_page(Utf16String, case_sensitive ? CaseSensitivity::CaseSensitive : CaseInsensitive)` |
 | `find_step` | `find_in_page_next_match()` / `find_in_page_previous_match()` |
 | `edit` | `select_all()`, `undo()`, `redo()`; `cut` → `cut_selected_text()` promise, resolved text sent as `clipboard` |
 | `paste` | `Application::the().insert_clipboard_item({ .system_clipboard_representations = { { "text/plain"_string, ByteString(text) } } })` then `paste_from_clipboard(Web::Clipboard::PasteMode::PlainTextOnly)` — gives the page a real paste event with user activation (`ViewImplementation.cpp:2818`) |
@@ -910,7 +910,7 @@ a working index (the `angle` port installs `ply`). On Linux (verified on Ubuntu 
 arm64 with clang 21): the package list of `Documentation/BuildInstructionsLadybird.md`
 plus `clang lld zstd rustup patchelf python3-pip`, `rustup toolchain install 1.98.0`, then
 `./Meta/ladybird.py build --cc clang --cxx clang++`; the binary is
-`Build/release/bin/Ladybird`. A headless Linux machine needs no display and no
+`Build/release/bin/ladybird`. A headless Linux machine needs no display and no
 `--force-cpu-painting`; it needs fonts (`fonts-liberation2`). From
 `/Users/daniel/src/ladybird`:
 
@@ -918,25 +918,25 @@ plus `clang lld zstd rustup patchelf python3-pip`, `rustup toolchain install 1.9
 # Release (Build/release); set BUILD_PRESET=Debug for Build/debug
 ./Meta/ladybird.py build            # everything, first time (vcpkg bootstraps, long)
 ./Meta/ladybird.py build Hub        # the headless process (links LibWebView)
-ninja -C Build/release Hub Ladybird # equivalent
-./Meta/ladybird.py test TestEmacsProtocol
+ninja -C Build/release Hub ladybird # equivalent
+Build/release/bin/TestLibWebView --suite TestEmacsProtocol
 ```
 
-Run (the `Ladybird` launcher `execv`s `Hub`; running `Hub` directly is equivalent):
+Run (the `ladybird` launcher `execv`s the hub, `ladybird-hub`; running that directly is equivalent):
 
 ```sh
 # macOS
-./Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird --headless=emacs https://ladybird.dev
-./Build/release/bin/Ladybird.app/Contents/MacOS/Hub --headless=emacs --emacs-socket=/tmp/ladybird.sock
-./Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird --headless=emacs --emacs-default-socket --emacs-background
+./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird --headless=emacs https://ladybird.dev
+./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird-hub --headless=emacs --emacs-socket=/tmp/ladybird.sock
+./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird --headless=emacs --emacs-default-socket --emacs-background
 # Linux
-./Build/release/bin/Ladybird --headless=emacs https://ladybird.dev
-./Build/release/bin/Hub --headless=emacs --emacs-socket=/tmp/ladybird.sock
-./Build/release/bin/Ladybird --headless=emacs --emacs-default-socket --emacs-background
+./Build/release/bin/ladybird --headless=emacs https://ladybird.dev
+./Build/release/libexec/ladybird-hub --headless=emacs --emacs-socket=/tmp/ladybird.sock
+./Build/release/bin/ladybird --headless=emacs --emacs-default-socket --emacs-background
 # Through ladybird.py (arguments after the target pass through)
-./Meta/ladybird.py run Ladybird --headless=emacs --device-pixel-ratio 2 https://ladybird.dev
+./Meta/ladybird.py run ladybird --headless=emacs --device-pixel-ratio 2 https://ladybird.dev
 # Test client
-python3 -I /Users/daniel/src/dakra/ladybird/tools/ladybird-client.py --server ./Build/release/bin/Ladybird --url https://ladybird.dev --png /tmp/out.png --dump
+python3 -I /Users/daniel/src/dakra/ladybird/tools/ladybird-client.py --server ./Build/release/bin/ladybird --url https://ladybird.dev --png /tmp/out.png --dump
 ```
 
 Do not use `open -W … Ladybird.app` for the stdio transport (`open` does not pass stdin).

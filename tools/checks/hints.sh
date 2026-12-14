@@ -30,7 +30,7 @@ for name in frames jack hung; do
     "${CLIENT[@]}" --socket "$FRAMES_SOCKET" --timeout 15 --url "http://127.0.0.1:$PORT/hints-$name.html" \
         --script "$CHECKS_DIR/hints-$name.txt" || fail "hints-$name script"
     if [ "$name" = frames ]; then
-        [ "$(pgrep -P "$FRAMES_SERVER_PID" WebContent | wc -l)" -ge 2 ] || fail "the frames of another site share the page's process"
+        [ "$(pgrep -P "$FRAMES_SERVER_PID" ladybird-render | wc -l)" -ge 2 ] || fail "the frames of another site share the page's process"
     fi
 done
 kill -TERM "$FRAMES_SERVER_PID"
@@ -71,7 +71,7 @@ wait $REPLACED || { cat "$WORK/replaced.out" >&2; fail "the replaced client was 
 "${CLIENT[@]}" --socket "$SOCKET" --no-view --script "$CHECKS_DIR/hints-crash.txt" 2>"$WORK/crash.out" &
 CRASHING=$!
 wait_for_line "$WORK/crash.out" "labels are shown"
-pkill -KILL -P "$SERVER_PID" WebContent
+pkill -KILL -P "$SERVER_PID" ladybird-render
 wait $CRASHING || { cat "$WORK/crash.out" >&2; fail "no hints_cancelled after the crash"; }
 
 kill -TERM "$SERVER_PID"

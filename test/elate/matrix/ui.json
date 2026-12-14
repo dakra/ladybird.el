@@ -122,7 +122,7 @@
     {"keys": "C-s", "delivery": "events"},
     {"wait": "prompt"},
     {"type": "o"},
-    {"wait": "until", "pred": "(ladybird-elate-logged \"find\" 'query \"o\" 'case_sensitive nil 'highlight_all t)", "comment": "sent after the debounce"},
+    {"wait": "until", "pred": "(ladybird-elate-logged \"find\" 'query \"o\" 'case_sensitive nil)", "comment": "sent after the debounce"},
     {"wait": "until", "pred": "(ladybird-elate-in-page (equal ladybird--find-result '(1 . 4)))"},
     {"assert": {"eval": "(equal (overlay-get ladybird--find-overlay 'after-string) \" [1/4]\")"}, "comment": "the count shows in the minibuffer"},
     {"keys": "C-s", "delivery": "events"},

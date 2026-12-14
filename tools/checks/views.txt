@@ -75,8 +75,8 @@ expect state view=1 title=closed
 {"type":"load","view":1,"url":"$pages/text.html"}
 expect state view=1 title=text loading=false
 sleep 0.3
-{"type":"find","view":1,"query":"emacs","case_sensitive":false,"highlight_all":true}
-{"type":"find","view":2,"query":"canvas","case_sensitive":false,"highlight_all":true}
+{"type":"find","view":1,"query":"emacs","case_sensitive":false}
+{"type":"find","view":2,"query":"canvas","case_sensitive":false}
 expect find_result view=1 query=emacs index=1 total=1
 expect find_result view=2 query=canvas index=1 total=1
 {"type":"hints","view":1,"id":11,"alphabet":"ab"}

@@ -78,7 +78,7 @@ for _ in $(seq 100); do
     grep -q "select is open" "$WORK/crash.out" && break
     sleep 0.1
 done
-pkill -KILL -P "$SERVER_PID" WebContent
+pkill -KILL -P "$SERVER_PID" ladybird-render
 wait $CRASHING || { cat "$WORK/crash.out" >&2; fail "no request_cancelled after the crash"; }
 
 kill -TERM "$SERVER_PID"

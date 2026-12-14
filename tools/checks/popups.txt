@@ -111,12 +111,12 @@ expect view_created opener=1
 keep download
 expect error view="$kept.download.view" "message=download blocked: popups-file.bin"
 expect view_closed view="$kept.download.view" reason=closed
-{"type":"find","view":1,"query":"download","case_sensitive":false,"highlight_all":false}
+{"type":"find","view":1,"query":"download","case_sensitive":false}
 expect find_result view=1 query=download index=1 total=1
 
 # A view opened by a page is a view like any other.
 use "$kept.unnamed.view"
-{"type":"find","query":"close","case_sensitive":false,"highlight_all":true}
+{"type":"find","query":"close","case_sensitive":false}
 expect find_result query=close index=1 total=1
 {"type":"set_visibility","visible":false}
 expect-no-frame 0.5 view="$kept.unnamed.view"
@@ -143,5 +143,5 @@ expect view_closed view=1 reason=client
 use "$kept.frame.view"
 click 400 60
 expect state view="$kept.frame.view" "title~=opener:"
-{"type":"find","view":"$kept.many.view","query":"close","case_sensitive":false,"highlight_all":false}
+{"type":"find","view":"$kept.many.view","query":"close","case_sensitive":false}
 expect find_result view="$kept.many.view" query=close index=1 total=1

@@ -11,7 +11,7 @@ outlive the Emacs that shows them.
 The Emacs side is in this repository: the Lisp package, the native module, a mock server
 and the tests.
 
-The Ladybird side, a headless mode =Ladybird --headless=emacs= that speaks the protocol
+The Ladybird side, a headless mode =ladybird --headless=emacs= that speaks the protocol
 of [[file:plans/01-protocol.md][plans/01-protocol.md]], is under development on the =emacs-headless= branch of the fork
 [[https://github.com/dakra/ladybird][dakra/ladybird]] and is in no Ladybird release.
 
@@ -97,8 +97,8 @@ builds the third-party libraries, takes long and needs some 20 GB of disk space.
 
 | System | Program, below the checkout                              |
 |--------+----------------------------------------------------------|
-| Linux  | =Build/release/bin/Ladybird=                             |
-| macOS  | =Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird= |
+| Linux  | =Build/release/bin/ladybird=                             |
+| macOS  | =Build/release/bin/Ladybird.app/Contents/MacOS/ladybird= |
 
 It runs from the build directory, whose libraries and helper programs it uses.  The branch
 is rebased onto upstream from time to time, so update a checkout with
@@ -113,7 +113,7 @@ git fetch && git reset --hard origin/emacs-headless   # discards local changes
 With the Ladybird of the fork:
 
 #+begin_src emacs-lisp
-(setq ladybird-program "/path/to/ladybird/Build/release/bin/Ladybird")
+(setq ladybird-program "/path/to/ladybird/Build/release/bin/ladybird")
 ;; M-x ladybird RET https://ladybird.org RET
 #+end_src
 
@@ -190,7 +190,7 @@ connections, and fails with the reason on standard error when the server cannot 
 for example because one listens there already:
 
 #+begin_src sh
-Ladybird --headless=emacs --emacs-default-socket --emacs-background
+ladybird --headless=emacs --emacs-default-socket --emacs-background
 #+end_src
 
 The server logs to =ladybird-emacs-PID.log= in the directory of the default socket, PID
@@ -219,7 +219,7 @@ directory that fails those checks.
 
 With systemd, the user units in =contrib/systemd= listen on the default socket and start
 the server on the first connection to it, so =M-x ladybird= finds a server without asking.
-=ExecStart= in =ladybird-emacs.service= runs =Ladybird= from =/usr/local/bin=, =/usr/bin=
+=ExecStart= in =ladybird-emacs.service= runs =ladybird= from =/usr/local/bin=, =/usr/bin=
 or the like; when Ladybird is elsewhere, set its full path there before enabling the
 socket:
 
@@ -227,7 +227,7 @@ socket:
 mkdir -p ~/.config/systemd/user
 cp contrib/systemd/ladybird-emacs.socket contrib/systemd/ladybird-emacs.service ~/.config/systemd/user/
 # Only when Ladybird is not in /usr/local/bin or /usr/bin:
-sed -i 's|^ExecStart=Ladybird|ExecStart=/path/to/Ladybird|' ~/.config/systemd/user/ladybird-emacs.service
+sed -i 's|^ExecStart=ladybird|ExecStart=/path/to/ladybird|' ~/.config/systemd/user/ladybird-emacs.service
 systemctl --user enable --now ladybird-emacs.socket
 #+end_src
 
@@ -238,7 +238,7 @@ After editing the installed units by hand, run =systemctl --user daemon-reload=.
 #+begin_src conf
 [Service]
 ExecStart=
-ExecStart=/path/to/Ladybird --headless=emacs --emacs-socket-activation
+ExecStart=/path/to/ladybird --headless=emacs --emacs-socket-activation
 #+end_src
 
 With a wrong =ExecStart= a connection to the socket waits for a server that never
@@ -316,7 +316,7 @@ endpoints, tried in order:
 (setq ladybird-hosts '(("devbox" . "/ssh:devbox:/run/user/1000/ladybird-emacs.sock")
                      ("work" "/tmp/work.sock"
                       "/ssh:work:/run/user/1000/ladybird-emacs.sock")
-                     ("scratch" :ssh "devbox" :program "/opt/ladybird/bin/Ladybird")))
+                     ("scratch" :ssh "devbox" :program "/opt/ladybird/bin/ladybird")))
 #+end_src
 
 The Ladybird server does not listen on TCP; =tcp://= and =tls://= need something in front
@@ -332,8 +332,8 @@ For pages that outlive Emacs on another machine, run the server there on a socke
 the systemd units above or in the background:
 
 #+begin_src sh
-# on devbox, or as ssh devbox Ladybird ... from here
-Ladybird --headless=emacs --emacs-socket=/run/user/1000/ladybird-emacs.sock --emacs-background
+# on devbox, or as ssh devbox ladybird ... from here
+ladybird --headless=emacs --emacs-socket=/run/user/1000/ladybird-emacs.sock --emacs-background
 #+end_src
 
 and name the socket as a remote file, =/ssh:devbox:/run/user/1000/ladybird-emacs.sock=.
@@ -390,7 +390,7 @@ which ssh starts and which ends with the connection:
 
 #+begin_src emacs-lisp
 (setq ladybird-hosts
-      '(("scratch" :ssh "devbox" :program "/opt/ladybird/bin/Ladybird")))
+      '(("scratch" :ssh "devbox" :program "/opt/ladybird/bin/ladybird")))
 #+end_src
 
 Without =:program= it is =ladybird-program= that runs on the other machine, and without
@@ -695,7 +695,7 @@ Elsewhere the default is nil.
 
 | Option                            | Default            | Meaning                                           |
 |-----------------------------------+--------------------+---------------------------------------------------|
-| =ladybird-program=                  | ="Ladybird"=       | the local server's program                        |
+| =ladybird-program=                  | ="ladybird"=       | the local server's program                        |
 | =ladybird-program-arguments=        | nil                | further arguments for it                          |
 | =ladybird-ssh-program=              | ="ssh"=            | program that reaches a remote server              |
 | =ladybird-hosts=                    | nil                | other servers                                     |

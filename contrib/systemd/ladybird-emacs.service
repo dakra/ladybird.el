@@ -1,5 +1,5 @@
 # Started by ladybird-emacs.socket on the first connection.  A command without a slash is looked up in
-# /usr/local/bin, /usr/bin and the like; give the full path of Ladybird when it is elsewhere.
+# /usr/local/bin, /usr/bin and the like; give the full path of ladybird when it is elsewhere.
 
 [Unit]
 Description=Ladybird server for Emacs
@@ -7,4 +7,4 @@ Requires=ladybird-emacs.socket
 After=ladybird-emacs.socket
 
 [Service]
-ExecStart=Ladybird --headless=emacs --emacs-socket-activation
+ExecStart=ladybird --headless=emacs --emacs-socket-activation

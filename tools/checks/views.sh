@@ -43,7 +43,7 @@ SOCKET="$WORK/v.sock"
 start_socket_server "$SOCKET"
 SERVER_PID="${SERVER_PIDS[${#SERVER_PIDS[@]} - 1]}"
 sleep 1
-BEFORE="$(pgrep -P "$SERVER_PID" WebContent | wc -l)"
+BEFORE="$(pgrep -P "$SERVER_PID" ladybird-render | wc -l)"
 cat >"$WORK/flood.py" <<'PY'
 import _posixshmem, json, os, socket, sys, time
 sys.path.insert(0, sys.argv[2])
@@ -108,7 +108,7 @@ PY
 flood() {
     python3 -I "$WORK/flood.py" "$SOCKET" "$TOOLS_DIR" >&2 || fail "flood of create_view"
     sleep 2
-    pgrep -P "$SERVER_PID" WebContent | wc -l
+    pgrep -P "$SERVER_PID" ladybird-render | wc -l
 }
 # NB: Ladybird keeps a spare WebContent process for the next page; there is no more of them after the second flood
 #     than after the first.

@@ -769,8 +769,7 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
    `xwidget-webkit-isearch-mode` but using `read-from-minibuffer` with a local keymap:
    `C-s`/`C-r` → `find_step next/previous`, `RET` exits keeping highlights, `C-g` ends
    (`find` with `""`). A `minibuffer-setup-hook` adds an `after-change-functions` entry that
-   debounces 0.1 s and sends `find query case_sensitive:(let ((case-fold-search …)))
-   highlight_all:true`. `find_result` → `(minibuffer-message " [%d/%d]" index total)` when
+   debounces 0.1 s and sends `find query case_sensitive:(let ((case-fold-search …)))`. `find_result` → `(minibuffer-message " [%d/%d]" index total)` when
    the minibuffer is active, else `message`. `ladybird-find-next`/`-previous` (`M-s n`/`M-s p`)
    step after exit.
 9. `browse-url`: `ladybird-browse-url` with `(function-put 'ladybird-browse-url

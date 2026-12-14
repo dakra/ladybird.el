@@ -27,15 +27,15 @@ SOCKET="$WORK/p.sock"
 start_socket_server "$SOCKET"
 SERVER_PID="${SERVER_PIDS[${#SERVER_PIDS[@]} - 1]}"
 sleep 1
-BEFORE="$(pgrep -P "$SERVER_PID" WebContent | wc -l)"
+BEFORE="$(pgrep -P "$SERVER_PID" ladybird-render | wc -l)"
 "${CLIENT[@]}" --socket "$SOCKET" --popups --shm --timeout 15 --url "http://127.0.0.1:$PORT/popups-cross.html" \
     --script "$CHECKS_DIR/popups-detach.txt" || fail "popups-detach script"
-DURING="$(pgrep -P "$SERVER_PID" WebContent | wc -l)"
+DURING="$(pgrep -P "$SERVER_PID" ladybird-render | wc -l)"
 [ "$DURING" -ge 2 ] || fail "the page and the window of another site it opened share a WebContent process"
 "${CLIENT[@]}" --socket "$SOCKET" --no-view --timeout 15 --script "$CHECKS_DIR/popups-reattach.txt" \
     || fail "popups-reattach script"
 sleep 2
-AFTER="$(pgrep -P "$SERVER_PID" WebContent | wc -l)"
+AFTER="$(pgrep -P "$SERVER_PID" ladybird-render | wc -l)"
 [ "$AFTER" -le "$((BEFORE + 1))" ] || fail "WebContent processes: $BEFORE before the popups, $AFTER after closing them"
 kill -TERM "$SERVER_PID"
 wait "$SERVER_PID"

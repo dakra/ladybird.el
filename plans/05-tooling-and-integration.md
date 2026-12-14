@@ -76,7 +76,7 @@ Each checkpoint names the tasks it needs and the command that proves it. Record 
 ```sh
 cd /Users/daniel/src/ladybird && ./Meta/ladybird.py build Hub   # first build: hours, tens of GiB
 python3 -I /Users/daniel/src/dakra/ladybird/tools/ladybird-client.py \
-  --server ./Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird \
+  --server ./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird \
   --url https://ladybird.dev --viewport 1600x1000@2 --png /tmp/i1.png --dump
 ```
 
@@ -101,7 +101,7 @@ With dpr 2 (if M-T0 passed) the gradient is crisp at 1:1 device pixels.
 ### I3 — real page in Emacs, local (S-T6/T7, M-T5/T6, E-C2/C3)
 
 ```elisp
-(setq ladybird-program "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird")
+(setq ladybird-program "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird")
 M-x ladybird-browse-url RET https://ladybird.dev RET
 ```
 

@@ -54,14 +54,19 @@ them:
 ```sh
 test/elate/run-live.sh                                   # every scenario, every variant
 test/elate/run-live.sh -v stdio test/elate/live/scenarios/live-dialogs.json
-LADYBIRD_LIVE_SSH_HOST=devbox LADYBIRD_LIVE_REMOTE_PROGRAM=/opt/ladybird/bin/Ladybird \
+LADYBIRD_LIVE_SSH_HOST=devbox LADYBIRD_LIVE_REMOTE_PROGRAM=/opt/ladybird/bin/ladybird \
     test/elate/run-live.sh -v ssh,forward
 ```
 
 It prints one line per scenario and variant, `PASS` or `FAIL` with the steps that
 failed, and exits non-zero when one failed.  Every scenario runs in a graphical elate
 session, because the page has the size of its window in pixels and the mouse acts on
-positions of the canvas; the sessions need no screenshot, so a locked screen is fine.
+positions of the canvas.  The sessions need no screenshot, but on macOS a graphical Emacs
+does not start while the screen is locked, so the screen has to stay unlocked.  The
+sessions that elate gave up on count as crashes, after which AppKit asks at every start
+whether to reopen Emacs's windows and the sessions hang on that question; an Emacs
+started with `-ApplePersistenceIgnoreState YES` (and that option added to
+`command-line-ns-option-alist`) skips it, see `elate run --emacs`.
 Each session, and an Emacs it starts, has an `XDG_RUNTIME_DIR` of its own named after
 the run, so a server on this machine's own default socket is never found.  Afterwards the runner stops the sessions, servers and ssh processes of its run and
 removes their sockets and temporary files, here and on the remote machine.  A server a

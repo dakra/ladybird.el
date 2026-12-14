@@ -99,7 +99,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
 
 DEFAULT_SERVER = ("/Users/daniel/src/ladybird/Build/release/bin/"
-                  "Ladybird.app/Contents/MacOS/Ladybird --headless=emacs")
+                  "Ladybird.app/Contents/MacOS/ladybird --headless=emacs")
 ENCODING_NAMES = {proto.ENCODING_RAW: "raw", proto.ENCODING_ZSTD: "zstd",
                   proto.ENCODING_SHM: "shm"}
 GLOBAL_TYPES = {"hello", "ping", "pong", "create_view"}
