@@ -459,7 +459,10 @@ old canvas stays; a window shrunk below the image shows a cropped image for ≤ 
   on the next motion.
 - `link_hover`: `(message "%s" url)` unless `(active-minibuffer-window)` or `cursor-in-echo-area`;
   `null` clears only if the echo area still shows our URL (compare `(current-message)`).
-- `tooltip`: `(tooltip-show text)` when `tooltip-mode`, else echo like a link.
+- `tooltip`: `(tooltip-show text)` when `tooltip-mode`, else echo like a link; while a tooltip
+  is in the echo area it is shown there instead of the URL, and the URL returns when it ends.
+- Emacs empties the echo area for every input event, mouse movements included, so
+  `ladybird-mouse-move` shows the echoed tooltip or URL again.
 
 ### 4.5 Title, favicon, mode line
 

@@ -737,6 +737,10 @@ Elsewhere the default is nil.
 =ladybird-track-hover= sets =track-mouse= and =mouse-fine-grained-tracking= while a page
 buffer's window is selected and restores them afterwards.
 
+A page's tooltips appear in a frame of their own when =tooltip-mode= is on and the frame is
+graphical, else in the echo area, where they take the place of the hovered link until
+they end.
+
 The page has the size of the smallest window that shows its buffer.  It keeps that size
 while the minibuffer or the echo area grows beyond one line and borrows lines from the
 window.

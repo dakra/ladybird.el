@@ -228,6 +228,7 @@ otherwise.")
 (defvar-local ladybird--cursor 'arrow "Pointer shape over the canvas.")
 (defvar-local ladybird--hover-url nil
   "URL of the link under the mouse, as the page reported it, or nil.")
+(defvar-local ladybird--tooltip nil "Text of the page's tooltip, or nil.")
 (defvar-local ladybird--buttons nil "Names of the mouse buttons held on the page.")
 (defvar-local ladybird--clicks 1 "Click count of the last button press.")
 (defvar-local ladybird--inside nil
@@ -1351,6 +1352,7 @@ the last one is always sent."
             (ladybird--send-mouse "leave" nil)))))
     (when buffer
       (with-current-buffer buffer
+        (ladybird--show-hover)
         (let ((wait (- (+ ladybird--last-move ladybird-hover-interval)
                        (float-time))))
           (if (<= wait 0)
@@ -3325,32 +3327,48 @@ A longer message would grow the echo area and with it resize the page."
    (ladybird--clean text)
    (max 1 (1- (window-width (minibuffer-window)))) nil nil t))
 
+(defun ladybird--tooltip-frame-p ()
+  "Return non-nil when tooltips are shown in frames of their own."
+  (and (bound-and-true-p tooltip-mode) (display-graphic-p)))
+
+(defun ladybird--show-hover ()
+  "Show the page's tooltip or the URL of the link under the mouse.
+The echo area shows the tooltip when it has no frame of its own, else
+the URL.  Emacs empties the echo area for each input event, mouse
+movements included, so every movement over the page shows it again."
+  (when-let* ((text (or (and (not (ladybird--tooltip-frame-p)) ladybird--tooltip)
+                        (and ladybird-show-link-hover ladybird--hover-url)))
+              ((ladybird--echo-free-p)))
+    (let ((message-log-max nil))
+      (message "%s" (ladybird--echo-line text)))))
+
+(defun ladybird--clear-hover (text)
+  "Empty the echo area if it shows TEXT, which went away on the page."
+  (when (and text (ladybird--echo-free-p)
+             (equal (current-message) (ladybird--echo-line text)))
+    (message nil)))
+
 (ladybird--defhandler "link_hover" (conn msg)
   "Show the URL of the link under the mouse in a page on CONN."
   (ladybird--with-view conn msg
-    (let ((url (alist-get 'url msg))
-          (message-log-max nil))
-      (when ladybird-show-link-hover
-        (cond
-         ((not (ladybird--echo-free-p)))
-         (url (message "%s" (ladybird--echo-line url)))
-         ((and ladybird--hover-url
-               (equal (current-message) (ladybird--echo-line ladybird--hover-url)))
-          (message nil))))
-      (setq ladybird--hover-url url))))
+    (let ((url (alist-get 'url msg)))
+      (unless url
+        (ladybird--clear-hover ladybird--hover-url))
+      (setq ladybird--hover-url url)
+      (ladybird--show-hover))))
 
 (ladybird--defhandler "tooltip" (conn msg)
   "Show the tooltip of a page on CONN."
   (ladybird--with-view conn msg
-    (let ((text (alist-get 'text msg))
-          (message-log-max nil))
+    (let ((text (alist-get 'text msg)))
       (cond
-       ((null text)
-        (when (and (bound-and-true-p tooltip-mode) (display-graphic-p))
-          (tooltip-hide)))
-       ((and (bound-and-true-p tooltip-mode) (display-graphic-p))
-        (tooltip-show text))
-       ((ladybird--echo-free-p) (message "%s" (ladybird--echo-line text)))))))
+       ((not (ladybird--tooltip-frame-p))
+        (unless text
+          (ladybird--clear-hover ladybird--tooltip)))
+       (text (tooltip-show text))
+       (t (tooltip-hide)))
+      (setq ladybird--tooltip text)
+      (ladybird--show-hover))))
 
 (ladybird--defhandler "favicon" (conn msg)
   "Take the icon of a page on CONN."
