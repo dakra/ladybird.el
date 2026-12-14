@@ -2527,6 +2527,111 @@ https://example.org? (allow once, allow always, deny) "))
         (should (equal shown "a tip"))
         (ladybird-test-receive conn '((type . "tooltip") (view . 1) (text)))))))
 
+(defmacro ladybird-render-test-with-files (&rest body)
+  "Run BODY with `dir', a temporary directory with the file `a b.txt'.
+The file has ten lines, \"line 1\" to \"line 10\".  `file' is its name;
+`pulsed' collects the regions `pulse-momentary-highlight-region' got.
+Buffers of files in `dir' are killed afterwards."
+  (declare (indent 0) (debug t))
+  `(let* ((dir (file-name-as-directory (make-temp-file "ladybird-test" t)))
+          (file (expand-file-name "a b.txt" dir))
+          (pulsed nil))
+     (ignore pulsed)
+     (with-temp-file file
+       (dotimes (i 10) (insert (format "line %d\n" (1+ i)))))
+     (unwind-protect
+         (cl-letf (((symbol-function 'pulse-momentary-highlight-region)
+                    (lambda (start end &rest _)
+                      (push (buffer-substring-no-properties start end) pulsed))))
+           ,@body)
+       (dolist (b (buffer-list))
+         (when (and (buffer-file-name b) (string-prefix-p dir (buffer-file-name b)))
+           (kill-buffer b)))
+       (delete-directory dir t))))
+
+(ert-deftest ladybird-render-test-file-link ()
+  (ladybird-render-test-with-view
+    (ladybird-render-test-with-files
+      (setq ladybird--host '(nil (:kind unix :path "/nonexistent")))
+      (let ((url (concat "http://localhost:6419" (url-hexify-string file url-path-allowed-chars))))
+        (should (string-match-p "%20" url))
+        (should (equal (ladybird--file-link url) (list file nil nil nil)))
+        (should (equal (ladybird--file-link (concat url "#L3")) (list file 3 nil nil)))
+        (should (equal (ladybird--file-link (concat url "#L3C5")) (list file 3 5 nil)))
+        (should (equal (ladybird--file-link (concat url "#L3-L5")) (list file 3 nil 5)))
+        (should (equal (ladybird--file-link (concat url "#4-2")) (list file 4 nil 2)))
+        (should (equal (ladybird--file-link (concat url "#readme")) (list file nil nil nil)))
+        (dolist (prefix '("https://127.0.0.1" "http://[::1]:80" "file://" "file://localhost"))
+          (should (equal (ladybird--file-link
+                          (concat prefix (url-hexify-string file url-path-allowed-chars)))
+                         (list file nil nil nil))))
+        ;; Not a file here: another host, a directory, a missing file, not a URL.
+        (dolist (other (list (concat "http://example.org" (url-hexify-string file url-path-allowed-chars))
+                             (concat "file://" (directory-file-name dir))
+                             (concat url ".missing")
+                             "http://localhost:6419/a/relative.md"
+                             nil))
+          (should-not (ladybird--file-link other)))
+        ;; Nor is it on another server.
+        (setq ladybird--host ladybird-test-host)
+        (should-not (ladybird--file-link url))))))
+
+(ert-deftest ladybird-render-test-file-link-click ()
+  (ladybird-render-test-with-view
+    (ladybird-render-test-with-files
+      (ladybird-render-test-show)
+      (setq ladybird--host '(nil (:kind unix :path "/nonexistent")))
+      (delete-other-windows)
+      (let ((url (concat "file://" file))
+            (ladybird-show-link-hover nil)
+            (transient-mark-mode t))
+        ;; The URL under the mouse is kept without being shown.
+        (ladybird-test-receive conn `((type . "link_hover") (view . 1) (url . ,(concat url "#L3"))))
+        (should (equal ladybird--hover-url (concat url "#L3")))
+        (ladybird-mouse-down `(down-mouse-1 ,(ladybird-render-test-posn 5 7)))
+        (ladybird-mouse-up `(mouse-1 ,(ladybird-render-test-posn 5 7)))
+        (should-not (ladybird-test-sent))
+        (should-not ladybird--buttons)
+        (should (equal (buffer-file-name (window-buffer)) file))
+        (should (eq (get-buffer-window buffer) (next-window)))
+        (with-current-buffer (window-buffer)
+          (should (= (line-number-at-pos) 3))
+          (should (bolp))
+          (should-not (region-active-p)))
+        (should (equal pulsed '("line 3\n")))
+        ;; A range becomes the region, a column moves point.
+        (select-window (get-buffer-window buffer))
+        (setq pulsed nil)
+        (ladybird-test-receive conn `((type . "link_hover") (view . 1) (url . ,(concat url "#L5-L7"))))
+        (ladybird-mouse-down `(down-mouse-1 ,(ladybird-render-test-posn 5 7)))
+        (with-current-buffer (window-buffer)
+          (should (= (line-number-at-pos) 5))
+          (should (region-active-p))
+          (should (equal (buffer-substring (region-beginning) (region-end))
+                         "line 5\nline 6\nline 7\n")))
+        (should (equal pulsed '("line 5\nline 6\nline 7\n")))
+        (select-window (get-buffer-window buffer))
+        (ladybird-test-receive conn `((type . "link_hover") (view . 1) (url . ,(concat url "#L2C4"))))
+        (ladybird-mouse-down `(down-mouse-1 ,(ladybird-render-test-posn 5 7)))
+        (with-current-buffer (window-buffer)
+          (should (= (line-number-at-pos) 2))
+          (should (= (current-column) 3))
+          (should-not (region-active-p)))
+        ;; Other buttons, modifiers and other links go to the page.
+        (select-window (get-buffer-window buffer))
+        (dolist (event '(down-mouse-2 C-down-mouse-1))
+          (setq ladybird-test-sent nil)
+          (ladybird-mouse-down `(,event ,(ladybird-render-test-posn 5 7)))
+          (should (equal (alist-get 'kind (car (ladybird-test-sent))) "down"))
+          (setq ladybird--buttons nil))
+        (ladybird-test-receive conn '((type . "link_hover") (view . 1) (url . "https://example.org/")))
+        (setq ladybird-test-sent nil)
+        (ladybird-mouse-down `(down-mouse-1 ,(ladybird-render-test-posn 5 7)))
+        (should (equal (alist-get 'kind (car (ladybird-test-sent))) "down"))
+        (setq ladybird--buttons nil)
+        (ladybird-test-receive conn '((type . "link_hover") (view . 1) (url)))
+        (should-not ladybird--hover-url)))))
+
 (ert-deftest ladybird-render-test-favicon ()
   (skip-unless (image-type-available-p 'png))
   (ladybird-render-test-with-view
@@ -3454,6 +3559,36 @@ ID defaults to the last one sent, ITEMS to the test items."
                      `(((type . "hints_narrow") (view . 1) (id . ,id) (prefix . "a"))
                        ((type . "hints_end") (view . 1) (id . ,id) (activate . 1)))))
       (should-not (ladybird-test-sent "create_view")))))
+
+(ert-deftest ladybird-render-test-hint-file-link ()
+  ;; A link to a file here shows the file instead of being activated.
+  (ladybird-render-test-with-hints
+    (ladybird-render-test-with-files
+      (setq ladybird--host '(nil (:kind unix :path "/nonexistent")))
+      (let* ((url (concat "http://localhost:6419"
+                          (url-hexify-string file url-path-allowed-chars) "#L4"))
+             (ladybird-render-test-hint-items
+              `(((index . 0) (label . "aa") (kind . "link") (text . "File")
+                 (url . ,url))
+                ((index . 1) (label . "as") (kind . "button") (text . "Send")))))
+        (let ((id (ladybird-render-test-hint-start)))
+          (ladybird-render-test-keys "aa")
+          (should (equal (ladybird-test-sent "hints_end")
+                         `(((type . "hints_end") (view . 1) (id . ,id) (activate)))))
+          (should (equal (buffer-file-name (window-buffer)) file))
+          (with-current-buffer (window-buffer)
+            (should (= (line-number-at-pos) 4)))
+          (should (equal pulsed '("line 4\n"))))
+        ;; With the prefix argument it opens in a new page buffer.
+        (select-window (get-buffer-window buffer))
+        (setq pulsed nil)
+        (let ((opened nil))
+          (cl-letf (((symbol-function 'ladybird--open)
+                     (lambda (url _host) (push url opened))))
+            (ladybird-render-test-hint-start "C-u C-c C-o")
+            (ladybird-render-test-keys "aa"))
+          (should (equal opened (list url)))
+          (should-not pulsed))))))
 
 (ert-deftest ladybird-render-test-hint-cancel ()
   (ladybird-render-test-with-hints

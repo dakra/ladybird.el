@@ -37,6 +37,9 @@
 (require 'subr-x)
 (require 'format-spec)
 (require 'face-remap)
+(require 'pulse)
+(require 'url-parse)
+(require 'url-util)
 (require 'ladybird-conn)
 (require 'ladybird-keys)
 (require 'ladybird-module-load nil t)
@@ -224,7 +227,7 @@ otherwise.")
 (defvar-local ladybird--favicon nil "The page's icon as an image, or nil.")
 (defvar-local ladybird--cursor 'arrow "Pointer shape over the canvas.")
 (defvar-local ladybird--hover-url nil
-  "The link URL last shown in the echo area, as it was shown.")
+  "URL of the link under the mouse, as the page reported it, or nil.")
 (defvar-local ladybird--buttons nil "Names of the mouse buttons held on the page.")
 (defvar-local ladybird--clicks 1 "Click count of the last button press.")
 (defvar-local ladybird--inside nil
@@ -1129,6 +1132,61 @@ The first says where keys go and switches that when clicked."
     (ladybird-command-mode 'toggle)))
 
 
+;;; File links
+
+(defconst ladybird--line-fragment-regexp
+  (concat "\\`L?\\([0-9]+\\)\\(?:C\\([0-9]+\\)\\)?"
+          "\\(?:-L?\\([0-9]+\\)\\(?:C[0-9]+\\)?\\)?\\'")
+  "Match a line fragment of a file link: line, column, end line (groups 1-3).")
+
+(defun ladybird--file-link (url)
+  "Return (FILE LINE COLUMN END-LINE) if URL is a link to a file here.
+It is when the current buffer's page is on the local server and URL is
+a `file:' URL or an http URL of localhost whose path is the absolute
+name of FILE, an existing file that is not a directory.  A fragment
+`#L23', `#L23C5' or `#L23-L42' gives LINE, COLUMN and END-LINE as
+numbers; the ones it does not give are nil.  Return nil otherwise."
+  (when (and (stringp url) (null (car ladybird--host)))
+    (let* ((parsed (url-generic-parse-url url))
+           (type (downcase (or (url-type parsed) "")))
+           (host (downcase (or (url-host parsed) "")))
+           (file (and (if (equal type "file")
+                          (member host '("" "localhost"))
+                        (and (member type '("http" "https"))
+                             (member host '("localhost" "127.0.0.1" "[::1]"))))
+                      (decode-coding-string
+                       (url-unhex-string (car (url-path-and-query parsed)))
+                       'utf-8)))
+           (fragment (url-target parsed))
+           (number (lambda (group)
+                     (and (match-string group fragment)
+                          (string-to-number (match-string group fragment))))))
+      (when (and file (file-name-absolute-p file) (file-regular-p file))
+        (if (and fragment (string-match ladybird--line-fragment-regexp fragment))
+            (list file (funcall number 1) (funcall number 2) (funcall number 3))
+          (list file nil nil nil))))))
+
+(defun ladybird--open-file-link (link)
+  "Show the file of LINK, a list from `ladybird--file-link', in another window.
+Point goes to its line and column, a line range becomes the region, and
+the line or the range pulses."
+  (pcase-let ((`(,file ,line ,column ,end-line) link))
+    (find-file-other-window file)
+    (when line
+      (deactivate-mark)
+      (goto-char (point-min))
+      (forward-line (1- (if end-line (min line end-line) line)))
+      (let ((start (point))
+            (end (save-excursion
+                   (forward-line (if end-line (1+ (abs (- end-line line))) 1))
+                   (point))))
+        (when end-line
+          (push-mark end t t))
+        (when column
+          (move-to-column (max 0 (1- column))))
+        (pulse-momentary-highlight-region start end)))))
+
+
 ;;; Mouse
 
 (defun ladybird--event-buffer (posn)
@@ -1198,7 +1256,10 @@ FIELDS are further fields, an alist.  XY is nil for a `leave'."
                        (ladybird--sync-tracking t))))
 
 (defun ladybird-mouse-down (event)
-  "Send the button press EVENT to the page."
+  "Send the button press EVENT to the page.
+A press of the left button without modifiers on a link to a file here,
+as `ladybird--file-link' finds it, shows the file in another window
+instead; the page gets neither the press nor its release."
   (interactive "e")
   (when-let* ((posn (event-start event))
               (buffer (ladybird--event-buffer posn)))
@@ -1206,17 +1267,22 @@ FIELDS are further fields, an alist.  XY is nil for a `leave'."
     (with-current-buffer buffer
       (when-let* ((button (ladybird-keys-button event))
                   (xy (ladybird--mouse-posn-xy posn)))
-        (ladybird--drop-pending-move)
-        (setq ladybird--last-buffer buffer
-              ladybird--clicks (max 1 (min 3 (event-click-count event))))
-        (cl-pushnew button ladybird--buttons :test #'equal)
-        (ladybird--send-mouse
-         "down" xy
-         `(button . ,button)
-         `(buttons . ,(vconcat ladybird--buttons))
-         `(modifiers . ,(ladybird-keys-modifiers (event-modifiers event)))
-         `(clicks . ,ladybird--clicks))
-        (ladybird--begin-drag-tracking)))))
+        (if-let* ((link (and (equal button "left")
+                             (zerop (ladybird-keys-modifiers
+                                     (event-modifiers event)))
+                             (ladybird--file-link ladybird--hover-url))))
+            (ladybird--open-file-link link)
+          (ladybird--drop-pending-move)
+          (setq ladybird--last-buffer buffer
+                ladybird--clicks (max 1 (min 3 (event-click-count event))))
+          (cl-pushnew button ladybird--buttons :test #'equal)
+          (ladybird--send-mouse
+           "down" xy
+           `(button . ,button)
+           `(buttons . ,(vconcat ladybird--buttons))
+           `(modifiers . ,(ladybird-keys-modifiers (event-modifiers event)))
+           `(clicks . ,ladybird--clicks))
+          (ladybird--begin-drag-tracking))))))
 
 (defun ladybird-mouse-up (event)
   "Send the button release EVENT to the page that saw the press.
@@ -3073,21 +3139,28 @@ With NEW-BUFFER it opens in a new page buffer.  A URL that
 (defun ladybird--hint-choose (hint item)
   "End the session HINT by activating ITEM.
 With HINT's prefix argument a link opens in a new buffer instead, as
-`ladybird--follow-link' allows; a text field gets the focus and
-`ladybird-command-mode' is turned off until `ladybird-follow-field-focus'
-turns it on again."
+`ladybird--follow-link' allows; without it a link to a file here, as
+`ladybird--file-link' finds it, shows the file in another window.  A
+text field gets the focus and `ladybird-command-mode' is turned off
+until `ladybird-follow-field-focus' turns it on again."
   (let* ((url (alist-get 'url item))
          (kind (alist-get 'kind item))
          (open (and (ladybird--hint-new-buffer hint) (equal kind "link")
                     url (not (string-empty-p url))))
-         (buffer (ladybird--hint-buffer hint)))
+         (buffer (ladybird--hint-buffer hint))
+         (file (and (not open) (equal kind "link") (buffer-live-p buffer)
+                    (with-current-buffer buffer (ladybird--file-link url)))))
     (ladybird--hint-stop)
     (ladybird--hint-send hint "hints_end"
-                         `(activate . ,(if open :null (alist-get 'index item))))
-    (when (buffer-live-p buffer)
+                         `(activate . ,(if (or open file)
+                                           :null
+                                         (alist-get 'index item))))
+    (cond
+     (file (ladybird--open-file-link file))
+     ((buffer-live-p buffer)
       (with-current-buffer buffer
         (cond (open (ladybird--follow-link url t))
-              ((equal kind "input") (ladybird--enter-field t)))))))
+              ((equal kind "input") (ladybird--enter-field t))))))))
 
 (defun ladybird--hint-add (char)
   "Add CHAR to the label typed in the hint session in progress.
@@ -3130,7 +3203,8 @@ process filter."
 The page labels what can be activated in its window with strings of
 the characters of `ladybird-hint-alphabet'.  Each character typed
 narrows the labels shown, and completing a label activates its
-element: a link or button is clicked, a text field gets the focus and
+element: a link or button is clicked, a link to a file here shows the
+file in another window, as a click does, a text field gets the focus and
 `ladybird-command-mode' turns off until `ladybird-follow-field-focus'
 turns it on again.
 \\<ladybird-hint-map>\\[ladybird-hint-delete-char] deletes the last character
@@ -3254,16 +3328,16 @@ A longer message would grow the echo area and with it resize the page."
 (ladybird--defhandler "link_hover" (conn msg)
   "Show the URL of the link under the mouse in a page on CONN."
   (ladybird--with-view conn msg
-    (when ladybird-show-link-hover
-      (let ((url (and-let* ((url (alist-get 'url msg)))
-                   (ladybird--echo-line url)))
-            (message-log-max nil))
+    (let ((url (alist-get 'url msg))
+          (message-log-max nil))
+      (when ladybird-show-link-hover
         (cond
          ((not (ladybird--echo-free-p)))
-         (url (message "%s" url))
-         ((and ladybird--hover-url (equal (current-message) ladybird--hover-url))
-          (message nil)))
-        (setq ladybird--hover-url url)))))
+         (url (message "%s" (ladybird--echo-line url)))
+         ((and ladybird--hover-url
+               (equal (current-message) (ladybird--echo-line ladybird--hover-url)))
+          (message nil))))
+      (setq ladybird--hover-url url))))
 
 (ladybird--defhandler "tooltip" (conn msg)
   "Show the tooltip of a page on CONN."

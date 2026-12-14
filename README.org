@@ -669,6 +669,14 @@ A right click pops up a menu for the link, image, selection or text field under 
 pointer.  Its "Open Link" and "Open Link in New Buffer" load the same URLs as
 =C-u C-c C-o=.
 
+On a page of the local server, a link to a file of this machine opens the file in another
+window, not in the page, when it is clicked with the left button and no modifier or its
+label of =C-c C-o= is typed.  Such a link is a =file:= URL, or an http or https URL of
+=localhost=, =127.0.0.1= or =[::1]= whose path is the absolute name of an existing file, as
+a Markdown preview server writes them.  A fragment =#L23= goes to line 23, =#L23C5= to its
+fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line or the lines pulse.
+=C-u C-c C-o= and the menu load such a link in a page as any other.
+
 The header line shows the page's URL first, at least its scheme and host, then the
 title in the room that is left.
 
