@@ -49,7 +49,10 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-hints          leave "hints" out of the welcome's features and answer
                       hints with an error
   --no-eval           leave "eval" out of the welcome's features and ignore
-                      eval, as a server that does not know it does
+                      eval and complete, as a server that does not know them
+                      does
+  --no-elements       leave "elements" out of the welcome's features and
+                      ignore click, fill and wait_for
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -121,6 +124,7 @@ import base64
 import heapq
 import json
 import os
+import re
 import selectors
 import socket
 import struct
@@ -267,6 +271,7 @@ class View:
         self.shm_announced = False
         self.hints = None  # {"id", "items", "prefix"} of the hint session
         self.evals = []  # the requests of the evals that have no answer yet
+        self.waits = []  # those of the clicks, fills and wait_fors
         self.loads = 0
         self.bands = []  # (x, y, w, h, flags) of the frame's bands not sent
         self.resize(width, height, dpr)
@@ -508,6 +513,7 @@ class Server:
             view.shm_announced = False
             # The next client gets no answer to what this one asked.
             view.evals = []
+            view.waits = []
             # A client that goes away ends its hint sessions.
             if view.hints:
                 view.hints = None
@@ -936,6 +942,7 @@ class Server:
             self.after(0.5, close_later)
         elif name == "crash":
             self.fail_evals(view, "the page crashed")
+            self.fail_waits(view, "the page crashed")
             self.tell({"type": "crashed", "view": v, "reason": "mock crash"})
         elif name == "hover":
             self.tell({"type": "cursor", "view": v, "cursor": "pointer"})
@@ -959,6 +966,7 @@ class Server:
         """Close VIEW as a page does with window.close()."""
         self.cancel_hints(view)
         self.fail_evals(view, "the view is closed")
+        self.fail_waits(view, "the view is closed")
         del self.views[view.id]
         self.drop_bands(view, "closed")
         for segment in (view.shm, view.old_shm):
@@ -1011,7 +1019,8 @@ class Server:
         client.popups = m.get("popups") is True
         client.ready = True
         names = [name for name, left_out in (("hints", self.args.no_hints),
-                                             ("eval", self.args.no_eval))
+                                             ("eval", self.args.no_eval),
+                                             ("elements", self.args.no_elements))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1068,6 +1077,7 @@ class Server:
         if view:
             view.hints = None
             self.fail_evals(view, "the view is closed")
+            self.fail_waits(view, "the view is closed")
             del self.views[view.id]
             if view.bands:
                 self.log({"type": "_bands_dropped", "view": view.id,
@@ -1242,9 +1252,11 @@ class Server:
             self.tell({"type": "selection", "view": view.id,
                        "request": m.get("request"), "text": "mock selection"})
 
-    def on_screenshot(self, _client, m):
+    def on_screenshot(self, client, m):
         view = self.view_of(m)
-        if view:
+        if view and m.get("kind") == "element":
+            self.on_element(client, m)
+        elif view:
             path = m.get("path") or os.path.join(
                 tempfile.gettempdir(), f"ladybird-mock-{os.getpid()}-{view.id}.png")
             if view.dirty:
@@ -1310,8 +1322,88 @@ class Server:
             except ValueError:
                 fail("SyntaxError: the mock does not know this source")
                 return
+            if m.get("print") is True:
+                value = json.dumps(value, ensure_ascii=False)
             self.tell({"type": "eval_result", "view": view.id,
                        "request": request, "value": value})
+
+    COMPLETIONS = {"": ["console", "document", "location", "window"],
+                   "document": ["URL", "body", "title"],
+                   "window": ["document", "location"]}
+
+    def on_complete(self, _client, m):
+        view = None if self.args.no_eval else self.view_of(m)
+        if not view:
+            return
+        source = m.get("source")
+        if m.get("request") is None or not isinstance(source, str):
+            self.tell({"type": "error", "view": view.id, **self.request_of(m),
+                       "message": "complete needs a request and a source"})
+            return
+        name = re.search(r"[\w$]*$", source).group()
+        chain = re.search(r"((?:[\w$]+\.)*)$", source[:len(source) - len(name)]).group(1)
+        names = self.COMPLETIONS.get(chain[:-1], []) if chain or name else []
+        if name[:1].islower():
+            matches = [n for n in names if n.lower().startswith(name.lower())]
+        else:
+            matches = [n for n in names if n.startswith(name)]
+        self.tell({"type": "completions", "view": view.id, "request": m["request"],
+                   "matches": matches, "prefix": name})
+
+    # Elements
+
+    def fail_waits(self, view, message):
+        for request in view.waits:
+            self.tell({"type": "error", "view": view.id, "request": request,
+                       "message": message})
+        view.waits = []
+
+    def on_element(self, client, m):
+        kind = m.get("type")
+        view = None if self.args.no_elements and kind != "screenshot" else self.view_of(m)
+        if not view:
+            return
+        request, selector = m.get("request"), m.get("selector")
+
+        def fail(message):
+            self.tell({"type": "error", "view": view.id, **self.request_of(m),
+                       "message": message})
+
+        def found():
+            if kind == "screenshot":
+                self.on_screenshot(client, {**m, "kind": "full"})
+            else:
+                self.tell({"type": "done", "view": view.id, "request": request})
+        if request is None:
+            fail(f"{kind} needs a request")
+        elif not isinstance(selector, str):
+            fail("a selector is needed")
+        elif kind == "fill" and not isinstance(m.get("text"), str):
+            fail("fill needs a text")
+        elif not selector or selector.startswith("["):
+            fail(f"{selector} is not a selector")
+        elif kind == "fill" and selector == "mock.checkbox":
+            fail(f"what {selector} finds is neither a text field nor a select")
+        elif selector in ("mock.missing", "mock.later"):
+            waits = view.waits
+            waits.append(request)
+
+            def end(message):
+                if view.waits is waits and request in waits:
+                    waits.remove(request)
+                    if message:
+                        fail(message)
+                    else:
+                        found()
+            milliseconds = 30000 if m.get("timeout") is None else m["timeout"]
+            self.after(milliseconds / 1000, lambda: end(
+                f"nothing matches {selector}, after {milliseconds} ms"))
+            if selector == "mock.later":
+                self.after(0.3, lambda: end(None))
+        else:
+            found()
+
+    on_click = on_fill = on_wait_for = on_element
 
     # Hints
 
@@ -1689,6 +1781,7 @@ def selftest():
 
     selftest_hints(serve, hello)
     selftest_eval(serve, hello)
+    selftest_elements(serve, hello)
     selftest_views(serve, hello)
     selftest_popups(serve, hello)
     selftest_takeover(hello)
@@ -2067,7 +2160,7 @@ def selftest_hints(serve, hello):
     client, thread = serve("--views", "1")
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["hints", "eval"]
+    assert welcome["features"] == ["hints", "eval", "elements"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2206,7 +2299,7 @@ def selftest_hints(serve, hello):
     client.sock.close()
     thread.join(5)
 
-    client, thread = serve("--no-hints", "--no-eval", "--views", "1")
+    client, thread = serve("--no-hints", "--no-eval", "--no-elements", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
     assert "features" not in welcome
@@ -2294,6 +2387,63 @@ def selftest_eval(serve, hello):
     thread.join(5)
 
 
+def selftest_elements(serve, hello):
+    client, thread = serve("--views", "1")
+    client.loads = True
+    client.send(hello)
+    view = client.expect("welcome")["views"][0]["view"]
+    client.control("state")
+
+    def ask(message_type, request, **fields):
+        client.send({"type": message_type, "view": view, "request": request, **fields})
+
+    def answer(kind):
+        message = client.control(kind)
+        assert message["view"] == view, message
+        return message
+
+    ask("eval", 1, source='"a"', print=True)
+    assert answer("eval_result")["value"] == '"a"'
+    ask("complete", 2, source="document.b")
+    assert answer("completions") == {"type": "completions", "view": view, "request": 2,
+                                     "matches": ["body"], "prefix": "b"}
+    ask("complete", 3, source="nothing.x")
+    assert answer("completions")["matches"] == []
+    ask("click", 4, selector="a")
+    assert answer("done")["request"] == 4
+    ask("fill", 5, selector="#q", text="x")
+    assert answer("done")["request"] == 5
+    ask("wait_for", 6, selector="mock.later")
+    assert answer("done")["request"] == 6
+    ask("click", 7, selector="mock.missing", timeout=100)
+    assert answer("error") == {"type": "error", "view": view, "request": 7,
+                               "message": "nothing matches mock.missing, after 100 ms"}
+    ask("fill", 8, selector="#q")
+    assert answer("error")["message"] == "fill needs a text"
+    ask("fill", 9, selector="mock.checkbox", text="x")
+    assert "neither" in answer("error")["message"]
+    ask("wait_for", 10, selector="[")
+    assert answer("error")["message"] == "[ is not a selector"
+    ask("screenshot", 11, kind="element", selector="b")
+    assert os.path.exists(answer("screenshot_saved")["path"])
+
+    # A wait goes on in the next document, and ends with the view.
+    ask("wait_for", 12, selector="mock.missing")
+    client.send({"type": "load", "view": view, "url": "mock://one"})
+    assert client.control("state")["loading"] is True
+    assert client.control("state")["loading"] is False
+    client.control("load_finished")
+    client.send({"type": "close_view", "view": view})
+    assert answer("error") == {"type": "error", "view": view, "request": 12,
+                               "message": "the view is closed"}
+    client.control("view_closed")
+    client.send({"type": "create_view", "request": 13, "url": "mock://two"})
+    view = client.control("view_created")["view"]
+    ask("eval", 14, source="mock.disconnect")
+    client.eof()
+    thread.join(5)
+
+
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(description="Mock ladybird server")
     parser.add_argument("--stdio", action="store_true")
@@ -2316,6 +2466,7 @@ def parse_arguments(argv):
     parser.add_argument("--hostname", metavar="NAME")
     parser.add_argument("--no-hints", action="store_true")
     parser.add_argument("--no-eval", action="store_true")
+    parser.add_argument("--no-elements", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

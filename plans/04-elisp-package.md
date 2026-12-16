@@ -111,8 +111,10 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-yank` (`C-y`, `C-c C-y`) | `paste` with `(current-kill 0)`. |
 | `ladybird-select-all` (`C-x h` via `[remap mark-whole-buffer]`) | `edit select_all`. |
 | `ladybird-view-source` | v2 (section 6.10); not defined in v1. |
-| `ladybird-screenshot` (`S`) | `read-string` server path, `read-multiple-choice` visible/full. |
+| `ladybird-screenshot` (`S`) | `read-string` server path, `read-multiple-choice` visible/full/element, a selector for element. |
 | `ladybird-eval` | Reads JavaScript, `eval` (protocol §6.2), shows the value. From Lisp: `(ladybird-eval SOURCE CALLBACK ARGS TIMEOUT)`, `ladybird-eval-sync`. |
+| `ladybird-click`, `ladybird-fill`, `ladybird-wait-for` | `click`, `fill`, `wait_for` (protocol §6.3). From Lisp they wait for `done` unless given a callback; interactively they read a selector and do not wait. |
+| `ladybird-repl` | `comint` buffer per page with a pipe process as its process; input goes out as `eval` with `print`, `completion-at-point` sends `complete`, and the page's console output (turned on) is inserted above the prompt. |
 | `bookmark-set`, `bookmark-jump` | `ladybird-bookmark-make-record` (title, URL, host label), `ladybird-bookmark-jump`. |
 | `ladybird-toggle-console` (`C-c C-t`) | `set_console`, pops the console buffer. |
 | `ladybird-new-buffer` (`c`) | New view on the same host with the current URL (like `xwidget-webkit-clone-and-split-*` without the split). |

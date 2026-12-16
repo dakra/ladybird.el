@@ -1,0 +1,132 @@
+# Elements (protocol section 6.3): run with --url elements.html.
+welcome features#=3
+# A wait for what is not there yet ends once it is.
+{"type":"wait_for","request":1,"selector":"#late"}
+expect done request=1
+
+# Filling replaces what a field holds, as typing would, and a click is the user's.
+{"type":"fill","request":2,"selector":"#q","text":"new text"}
+expect done request=2
+{"type":"click","request":3,"selector":"#go"}
+expect done request=3
+{"type":"eval","request":4,"source":"log.join('|')"}
+expect eval_result request=4 "value=input insertText true new text|change new text|go true true"
+{"type":"fill","request":5,"selector":"#area","text":"one\ntwo"}
+expect done request=5
+{"type":"fill","request":6,"selector":"#editable","text":"edited"}
+expect done request=6
+{"type":"fill","request":7,"selector":"#q","text":""}
+expect done request=7
+{"type":"eval","request":8,"source":"[q.value, area.value.replace('\\n', '/'), editable.textContent].join('|')"}
+expect eval_result request=8 "value=|one/two|edited"
+
+# An option is chosen by its label or its value, and a disabled one is not. The field that loses the focus to the
+# select changes.
+{"type":"eval","request":9,"source":"log = []; 0"}
+expect eval_result request=9
+{"type":"fill","request":10,"selector":"#pick","text":"Beta"}
+expect done request=10
+{"type":"fill","request":11,"selector":"#pick","text":"b"}
+expect done request=11
+{"type":"fill","request":12,"selector":"#pick","text":"c"}
+expect error request=12 "message=the select that #pick finds has no option c to choose"
+{"type":"eval","request":13,"source":"[pick.value, ...log].join('|')"}
+expect eval_result request=13 "value=b|change |select input b|select change b"
+
+# A click scrolls what is out of view into it.
+{"type":"click","request":14,"selector":"#bottom"}
+expect done request=14
+{"type":"eval","request":15,"source":"[scrollY > 1000, log.at(-1)].join('|')"}
+expect eval_result request=15 "value=true|bottom clicked"
+
+# What is in the way is waited out, and named when the time is over.
+{"type":"click","request":16,"selector":"#covered","timeout":300}
+expect error request=16 "message=what #covered finds is covered, after 300 ms"
+{"type":"click","request":17,"selector":"#off","timeout":300}
+expect error request=17 "message=what #off finds is disabled, after 300 ms"
+{"type":"wait_for","request":18,"selector":"#gone, #invisible","timeout":300}
+expect error request=18 "message=nothing that matches #gone, #invisible shows, after 300 ms"
+{"type":"fill","request":19,"selector":"#ro","text":"x","timeout":300}
+expect error request=19 "message=what #ro finds is read-only, after 300 ms"
+{"type":"click","request":20,"selector":"#nothing","timeout":300}
+expect error request=20 "message=nothing matches #nothing, after 300 ms"
+{"type":"eval","request":21,"source":"off.disabled = false; setTimeout(() => cover.remove(), 300); 0"}
+expect eval_result request=21
+{"type":"click","request":22,"selector":"#covered"}
+expect done request=22
+{"type":"click","request":23,"selector":"#off"}
+expect done request=23
+{"type":"eval","request":24,"source":"log.slice(-2).join('|')"}
+expect eval_result request=24 "value=covered clicked|off clicked"
+
+# What cannot become right is an error at once.
+{"type":"click","request":25,"selector":"[[["}
+expect error request=25 "message=[[[ is not a selector"
+{"type":"fill","request":26,"selector":"#box","text":"x"}
+expect error request=26 "message=what #box finds is neither a text field nor a select"
+{"type":"fill","request":27,"selector":"#q"}
+expect error request=27 "message=fill needs a text"
+{"type":"wait_for","request":28}
+expect error request=28 "message=a selector is needed"
+{"type":"click","selector":"#q"}
+expect error "message=click needs a request"
+{"type":"fill","request":38,"selector":"#steal","text":"x"}
+expect error request=38 "message=what #steal finds does not keep the focus"
+
+# Nothing is done while a dialog holds the page up.
+{"type":"eval","request":39,"source":"setTimeout(() => { alert('wait'); log.push('closed ' + q.value); }, 0); 0"}
+expect eval_result request=39
+expect dialog kind=alert
+keep alert
+{"type":"fill","request":40,"selector":"#q","text":"after"}
+expect-no done 0.5
+{"type":"wait_for","request":41,"selector":"#q","timeout":300}
+expect error request=41 "message=a dialog holds the page up, after 300 ms"
+{"type":"dialog_closed","id":"$kept.alert.id","accepted":true}
+expect done request=40
+{"type":"eval","request":42,"source":"log.slice(-2).join('|')"}
+expect eval_result request=42 "value=closed |input insertText true after"
+
+# Nor while a script of the process waits in a dialog of another page.
+{"type":"click","request":44,"selector":"#pop"}
+expect view_created opener=1
+keep pop
+expect dialog kind=alert "message=in popup"
+keep popup_alert
+{"type":"fill","request":45,"selector":"#q","text":"popped"}
+expect-no done 0.5
+{"type":"wait_for","request":46,"selector":"#q","timeout":300}
+expect error request=46 "message=a script of the page waits, after 300 ms"
+{"type":"dialog_closed","view":"$kept.popup_alert.view","id":"$kept.popup_alert.id","accepted":true}
+expect done request=45
+{"type":"eval","request":47,"source":"log.slice(-2).join('|')"}
+expect eval_result request=47 "value=popup closed|input insertText true popped"
+{"type":"close_view","view":"$kept.pop.view"}
+
+# A screenshot of an element is of its box.
+{"type":"screenshot","request":29,"kind":"element","selector":"#go","path":"$tmp/go.png"}
+expect screenshot_saved request=29 path=$tmp/go.png
+
+# Printed values, completions and console output.
+{"type":"eval","request":30,"source":"({a: 1, b: [1, 2], c: 'x', d: document.body})","print":true}
+expect eval_result request=30 "value=Object {\"a\": 1, \"b\": Array [1, 2], \"c\": \"x\", \"d\": HTMLBodyElement {}}"
+{"type":"eval","request":31,"source":"new Promise(resolve => setTimeout(() => resolve(undefined), 50))","print":true}
+expect eval_result request=31 value=undefined
+{"type":"complete","request":32,"source":"document.bo"}
+expect completions request=32 'matches=["body"]' prefix=bo
+{"type":"complete","request":33,"source":"'doc"}
+expect completions request=33 'matches=[]'
+{"type":"complete","request":34}
+expect error request=34 "message=complete needs a source"
+{"type":"set_console","enabled":true}
+{"type":"eval","request":35,"source":"console.log('plain', 42, {a: [1]}, document.body); 0"}
+expect console "text=plain 42 Object {\"a\": Array [1]} <body>"
+# Strings are as they are, without the quotes and escapes of the output, and are not cut before the text is full.
+{"type":"eval","request":43,"source":"console.log(...Array(8).fill('\\\\'.repeat(600)), 'end'); 0"}
+expect console text#=4811
+
+# A wait goes on in the document the page goes to.
+{"type":"wait_for","request":36,"selector":"#link"}
+{"type":"click","request":37,"selector":"#next"}
+expect done request=37
+expect done request=36

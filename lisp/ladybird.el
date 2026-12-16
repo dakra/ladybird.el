@@ -38,6 +38,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'comint)
 (require 'format-spec)
 (require 'face-remap)
 (require 'pulse)
@@ -246,7 +247,9 @@ otherwise.")
 (defvar-local ladybird--blocked-popup nil "URL of the last popup the page tried.")
 (defvar-local ladybird--opener nil "Id of the view whose page opened this one.")
 (defvar-local ladybird--console nil
-  "Non-nil while the page sends its console output.")
+  "Non-nil while `ladybird-toggle-console' has the page's console output on.")
+(defvar-local ladybird--repl nil "The REPL buffer of the page buffer.")
+(defvar-local ladybird--repl-page nil "The page buffer of the REPL buffer.")
 (defvar-local ladybird--find-string nil "The string last searched for in the page.")
 (defvar-local ladybird--find-result nil
   "The (INDEX . TOTAL) of the last search result, or nil.
@@ -271,6 +274,7 @@ has them set for a selected page window or a drag; else nil.")
 (defvar ladybird-url-history nil "History of URLs read by ladybird commands.")
 (defvar ladybird-find-history nil "History of strings searched for in pages.")
 (defvar ladybird-eval-history nil "History of JavaScript read by `ladybird-eval'.")
+(defvar ladybird-selector-history nil "History of CSS selectors read in the minibuffer.")
 (defvar ladybird--find-buffer nil "The page buffer `ladybird-find' searches.")
 (defvar ladybird--find-timer nil "Timer that sends the search string typed.")
 (defvar ladybird--find-overlay nil
@@ -1976,8 +1980,8 @@ See `ladybird-load-finished-functions' for how they are called."
   "Functions called with the console output of a page.
 The two arguments are strings: the level, one of \"log\", \"info\",
 \"warn\", \"error\", \"debug\" and \"trace\", and the text.  A page sends
-its output while `ladybird-toggle-console' has it on.  See
-`ladybird-load-finished-functions' for how they are called."
+its output while `ladybird-toggle-console' or `ladybird-repl' has it
+on.  See `ladybird-load-finished-functions' for how they are called."
   :type 'hook
   :group 'ladybird)
 
@@ -2833,14 +2837,15 @@ Interactively BYPASS-CACHE is the prefix argument."
   (interactive nil ladybird-mode)
   (ladybird--open (or (ladybird--url) ladybird-home-url) ladybird--host))
 
-(defun ladybird-screenshot (path kind &optional callback)
+(defun ladybird-screenshot (path kind &optional callback selector)
   "Have the server save a screenshot of the page as the PNG file PATH.
 PATH names a file on the server's machine; if it is nil or empty the
-server chooses one.  KIND is \"visible\" for what the window shows or
-\"full\" for the whole page.  The page is that of the current page
-buffer, else of the one used last.  While no window shows it,
-\"visible\" is what one showed last, an error if none did, and \"full\"
-waits until one does.
+server chooses one.  KIND is \"visible\" for what the window shows,
+\"full\" for the whole page, or \"element\" for the box of the element
+that the CSS SELECTOR finds, which is waited for as `ladybird-click'
+waits.  The page is that of the current page or REPL buffer, else of
+the one used last.  While no window shows it, \"visible\" is what one
+showed last, an error if none did, and the others wait until one does.
 
 CALLBACK, if non-nil, is called as that of `ladybird-eval' is, with the
 path of the file instead of a value.  Without it the echo area tells
@@ -2848,11 +2853,16 @@ how it went."
   (interactive
    (progn
      (ladybird--check-view)
-     (list (read-string (format "Save screenshot on %s as (empty: its choice): "
-                                (ladybird--conn-name ladybird--conn)))
-           (cadr (read-multiple-choice "Screenshot of"
-                                       '((?v "visible" "What the window shows")
-                                         (?f "full" "The whole page"))))))
+     (let ((path (read-string (format "Save screenshot on %s as (empty: its choice): "
+                                      (ladybird--conn-name ladybird--conn))))
+           (kind (cadr (read-multiple-choice
+                        "Screenshot of"
+                        '((?v "visible" "What the window shows")
+                          (?f "full" "The whole page")
+                          (?e "element" "The element a selector finds"))))))
+       (list path kind nil
+             (and (equal kind "element")
+                  (read-string "Selector: " nil 'ladybird-selector-history)))))
    ladybird-mode)
   (let* ((buffer (ladybird--target-buffer t))
          (conn (buffer-local-value 'ladybird--conn buffer))
@@ -2864,7 +2874,8 @@ how it went."
       (ladybird--request-value
        "screenshot"
        `((kind . ,kind)
-         ,@(unless (member path '(nil "")) `((path . ,path))))
+         ,@(unless (member path '(nil "")) `((path . ,path)))
+         ,@(when selector `((selector . ,selector))))
        'path
        (or callback
            (lambda (path error)
@@ -2877,12 +2888,12 @@ how it went."
 
 (defun ladybird--target-buffer (&optional connected)
   "Return the page buffer that functions called from Lisp act on.
-It is the current buffer if that is a page buffer, else the page buffer
-used last.  Without one, or with CONNECTED when its page is not
-connected, signal a `user-error'."
-  (let ((buffer (if (derived-mode-p 'ladybird-mode)
-                    (current-buffer)
-                  ladybird--last-buffer)))
+It is the current buffer if that is a page buffer, the REPL's page
+buffer in a REPL, else the page buffer used last.  Without one, or
+with CONNECTED when its page is not connected, signal a `user-error'."
+  (let ((buffer (cond ((derived-mode-p 'ladybird-mode) (current-buffer))
+                      ((derived-mode-p 'ladybird-repl-mode) ladybird--repl-page)
+                      (t ladybird--last-buffer))))
     (unless (buffer-live-p buffer)
       (user-error "No page buffer"))
     (when connected
@@ -2893,8 +2904,8 @@ connected, signal a `user-error'."
 (defun ladybird--request-value (type fields key callback)
   "Send a message of TYPE with FIELDS about the current buffer's view.
 CALLBACK is called in the buffer, while it is live, with two arguments:
-the field KEY of the answer and nil, or nil and the message of the error
-that came instead."
+the field KEY of the answer, or the answer if KEY is nil, and nil; or nil
+and the message of the error that came instead."
   (let ((buffer (current-buffer)))
     (ladybird--request
      ladybird--conn type `((view . ,ladybird--view) ,@fields)
@@ -2902,22 +2913,33 @@ that came instead."
        (with-current-buffer (if (buffer-live-p buffer) buffer (current-buffer))
          (if (equal (alist-get 'type msg) "error")
              (funcall callback nil (or (alist-get 'message msg) "unknown error"))
-           (funcall callback (alist-get key msg) nil)))))))
+           (funcall callback (if key (alist-get key msg) msg) nil)))))))
 
 (defun ladybird-current-url ()
-  "Return the URL of the current page buffer, else of the one used last."
+  "Return the URL of a page.
+The page is that of the current page or REPL buffer, else of the one
+used last."
   (with-current-buffer (ladybird--target-buffer)
     (ladybird--url)))
 
 (defun ladybird-current-title ()
-  "Return the title of the current page buffer, else of the one used last."
+  "Return the title of a page.
+The page is that of the current page or REPL buffer, else of the one
+used last."
   (with-current-buffer (ladybird--target-buffer)
     (alist-get 'title ladybird--state)))
 
 (defun ladybird-load-html (html)
-  "Show the string HTML in the current page buffer, else in the one used last."
+  "Show the string HTML in a page.
+The page is that of the current page or REPL buffer, else of the one
+used last."
   (with-current-buffer (ladybird--target-buffer t)
     (ladybird--send-view "load_html" `(html . ,html))))
+
+(defun ladybird--report-error (_value error)
+  "Show the message ERROR, if there is one."
+  (when error
+    (message "ladybird: %s" error)))
 
 (defun ladybird--show-value (value error)
   "Show VALUE, what a script returned, or the message ERROR."
@@ -2928,8 +2950,8 @@ that came instead."
 
 (defun ladybird-eval (source &optional callback args timeout)
   "Run the JavaScript SOURCE in a page and call CALLBACK with its value.
-The page is that of the current page buffer, else of the one used last;
-a frame of the page from another site is out of reach.  The value is
+The page is that of the current page or REPL buffer, else of the one
+used last; a frame of the page from another site is out of reach.  The value is
 that of the last expression in SOURCE, as in a browser's console:
 \"document.title\" has one without a return.  A promise is awaited.
 
@@ -2972,10 +2994,7 @@ Interactively, show the value."
            `((args . ,(vconcat (mapcar (lambda (arg) (or arg :null)) args)))))
        ,@(when timeout `((timeout . ,(round (* 1000 timeout))))))
      'value
-     (or callback
-         (lambda (_value error)
-           (when error
-             (message "ladybird: %s" error)))))
+     (or callback #'ladybird--report-error))
     nil))
 
 (defun ladybird-eval-sync (source &optional args timeout)
@@ -2986,21 +3005,245 @@ TIMEOUT seconds, by default 5.
 
 Emacs waits for the value.  This cannot be called in a callback of
 `ladybird-eval' or a function of the hooks about pages."
-  (let* ((timeout (or timeout 5))
-         (conn (buffer-local-value 'ladybird--conn (ladybird--target-buffer t)))
-         ;; The server answers at the timeout; this is for one that hangs.
+  (let ((timeout (or timeout 5)))
+    (ladybird--wait (lambda (callback) (ladybird-eval source callback args timeout))
+                    timeout)))
+
+(defun ladybird--wait (start timeout)
+  "Call START with a callback and wait until that is called.
+The callback takes a value and an error message, as that of
+`ladybird-eval' does.  Return the value, or signal the message as an
+error.  The page is that of `ladybird--target-buffer'.  The server is
+to answer within TIMEOUT seconds; after 2 more the wait ends with an
+error."
+  (let* ((conn (buffer-local-value 'ladybird--conn (ladybird--target-buffer t)))
          (deadline (+ (float-time) timeout 2))
          (answer nil))
     (when (ladybird--conn-draining conn)
       (error "Cannot wait for a page while a message of its server is handled"))
-    (ladybird-eval source (lambda (value error) (setq answer (list value error)))
-                   args timeout)
+    (funcall start (lambda (value error) (setq answer (list value error))))
     (while (and (not answer) (< (float-time) deadline))
       (accept-process-output (ladybird--conn-process conn) 0.1))
     (pcase answer
       ('nil (error "No answer from %s" (ladybird--conn-name conn)))
       (`(,value nil) value)
       (`(,_ ,error) (error "%s" error)))))
+
+
+;;; Elements
+
+(defun ladybird--act (type selector fields callback timeout)
+  "Send TYPE with FIELDS about the element that SELECTOR finds.
+CALLBACK and TIMEOUT are those of `ladybird-click'."
+  (if (not callback)
+      (ladybird--wait (lambda (callback)
+                        (ladybird--act type selector fields callback timeout))
+                      (or timeout 30))
+    (with-current-buffer (ladybird--target-buffer t)
+      (unless (ladybird--feature-p ladybird--conn "elements")
+        (user-error "The server on %s does not offer elements"
+                    (ladybird--conn-name ladybird--conn)))
+      (ladybird--request-value
+       type
+       `((selector . ,selector) ,@fields
+         ,@(when timeout `((timeout . ,(round (* 1000 timeout))))))
+       'type
+       (lambda (done error) (funcall callback (and done t) error))))
+    nil))
+
+(defun ladybird-click (selector &optional callback timeout)
+  "Click the element that the CSS SELECTOR finds.
+The page is that of the current page or REPL buffer, else of the one
+used last.
+The element is the first match in its top-level document that shows.
+It is scrolled into view and pressed and released in its middle, and
+the page takes that for a click of the user: it may open a window then,
+for example.  While nothing that matches shows, or the element is
+disabled or covered, it is waited for, also in the next document the
+page goes to.
+
+Without CALLBACK wait until it is done and return t, or signal an error
+that says what went wrong: TIMEOUT seconds passed, by default 30;
+SELECTOR is no selector; the page crashed or closed; the connection was
+lost.  Waiting is not possible where `ladybird-eval-sync' cannot wait.
+
+With CALLBACK return nil at once.  CALLBACK is called as that of
+`ladybird-eval' is, with t instead of a value.
+
+Interactively, read SELECTOR and do not wait."
+  (interactive (list (read-string "Click: " nil 'ladybird-selector-history)
+                     #'ladybird--report-error))
+  (ladybird--act "click" selector nil callback timeout))
+
+(defun ladybird-fill (selector text &optional callback timeout)
+  "Put TEXT in the field that the CSS SELECTOR finds, as if it was typed.
+The field is found and waited for as `ladybird-click' finds and waits
+for an element, also while it is read-only, and it gets the focus.  What
+a text field, a text area or an editable element holds is replaced with
+TEXT; an empty TEXT clears it.  A select chooses the option whose label
+is TEXT, else the one whose value is.  Another element, or a select
+without that option, is an error at once.  CALLBACK and TIMEOUT are
+those of `ladybird-click'.
+
+Interactively, read SELECTOR and TEXT and do not wait."
+  (interactive (list (read-string "Fill: " nil 'ladybird-selector-history)
+                     (read-string "Text: ")
+                     #'ladybird--report-error))
+  (ladybird--act "fill" selector `((text . ,text)) callback timeout))
+
+(defun ladybird-wait-for (selector &optional callback timeout)
+  "Wait until an element that the CSS SELECTOR finds shows in the page.
+The element is found as `ladybird-click' finds it.  CALLBACK and
+TIMEOUT are those of `ladybird-click'."
+  (ladybird--act "wait_for" selector nil callback timeout))
+
+
+;;; JavaScript REPL
+
+(defvar ladybird-repl-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map comint-mode-map)
+    (define-key map (kbd "TAB") #'completion-at-point)
+    map)
+  "Keymap of `ladybird-repl-mode'.")
+
+(define-derived-mode ladybird-repl-mode comint-mode "Ladybird REPL"
+  "Major mode of the JavaScript REPL of a page; see `ladybird-repl'."
+  (setq-local comint-input-sender #'ladybird--repl-send)
+  (setq-local comint-prompt-regexp "^js> ")
+  (setq-local comint-prompt-read-only t)
+  (setq-local completion-at-point-functions (list #'ladybird--repl-complete)))
+
+(defun ladybird-repl ()
+  "Show the JavaScript REPL of a page.
+The page is that of the current page or REPL buffer, else of the one
+used last.
+A line of input runs as `ladybird-eval' runs a script, and its value is
+shown as a browser's console shows it.  The page sends its console
+output while the REPL is there, and it shows up in the REPL too.
+\\<ladybird-repl-mode-map>\\[completion-at-point] completes the name of a global or a
+property before point."
+  (interactive)
+  (let ((page (ladybird--target-buffer t)))
+    (pop-to-buffer
+     (with-current-buffer page
+       (unless (buffer-live-p ladybird--repl)
+         (setq ladybird--repl (generate-new-buffer
+                               (format "*ladybird-repl: %s*" (buffer-name))))
+         (with-current-buffer ladybird--repl
+           (ladybird-repl-mode)
+           (setq ladybird--repl-page page)
+           (add-hook 'kill-buffer-hook #'ladybird--repl-killed nil t)
+           (comint-output-filter (make-pipe-process :name "ladybird-repl"
+                                                    :buffer (current-buffer)
+                                                    :noquery t)
+                                 "js> "))
+         (add-hook 'ladybird-console-functions #'ladybird--repl-console nil t)
+         (ladybird--send-console))
+       ladybird--repl))))
+
+(defun ladybird--send-console ()
+  "Have the page send its console output while the console or the REPL wants it."
+  (ladybird--send-view "set_console"
+                       `(enabled . ,(ladybird--bool (or ladybird--console
+                                                        (buffer-live-p ladybird--repl))))))
+
+(defun ladybird--repl-killed ()
+  "Let the page of the REPL that is killed stop sending what only it wanted."
+  (let ((repl (current-buffer)))
+    (when (buffer-live-p ladybird--repl-page)
+      (with-current-buffer ladybird--repl-page
+        (when (eq ladybird--repl repl)
+          (setq ladybird--repl nil)
+          (remove-hook 'ladybird-console-functions #'ladybird--repl-console t)
+          (when (and ladybird--view (ladybird--ready-p ladybird--conn))
+            (ladybird--send-console)))))))
+
+(defun ladybird--repl-show (process text)
+  "Show TEXT, unless it is nil, then a prompt in the REPL of PROCESS."
+  (when (buffer-live-p (process-buffer process))
+    (with-current-buffer (process-buffer process)
+      (comint-output-filter process (concat text (and text "\n") "js> ")))))
+
+(defun ladybird--repl-send (process input)
+  "Run INPUT in the page of the REPL of PROCESS and show its value."
+  (let ((page ladybird--repl-page)
+        (show (lambda (value error)
+                (ladybird--repl-show
+                 process (if error
+                             (propertize (bidi-string-strip-control-characters error)
+                                         'font-lock-face 'error)
+                           (bidi-string-strip-control-characters value))))))
+    (cond
+     ((string-blank-p input) (ladybird--repl-show process nil))
+     ((not (buffer-live-p page)) (funcall show nil "The page is closed"))
+     (t
+      (with-current-buffer page
+        (condition-case err
+            (progn
+              (ladybird--check-view)
+              (unless (ladybird--feature-p ladybird--conn "eval")
+                (user-error "The server on %s does not offer eval"
+                            (ladybird--conn-name ladybird--conn)))
+              (ladybird--request-value
+               "eval" `((source . ,input) (print . t)) 'value show))
+          (user-error (funcall show nil (error-message-string err)))))))))
+
+(defun ladybird--repl-console (level text)
+  "Show console output TEXT of LEVEL in the REPL of the current page buffer.
+It goes above a prompt that waits for input."
+  (when-let* (((buffer-live-p ladybird--repl))
+              (process (get-buffer-process ladybird--repl)))
+    (with-current-buffer ladybird--repl
+      (let ((inhibit-read-only t))
+        (save-excursion
+          (goto-char (if (and comint-last-prompt
+                              (= (cdr comint-last-prompt) (process-mark process)))
+                         (car comint-last-prompt)
+                       (process-mark process)))
+          (insert-before-markers
+           (propertize (concat (bidi-string-strip-control-characters text) "\n")
+                       'font-lock-face (pcase level
+                                         ("error" 'error)
+                                         ("warn" 'warning))
+                       'field 'output)))))))
+
+(defun ladybird--repl-complete ()
+  "Complete the name of a global or a property before point.
+The names are those of the REPL's page, which is asked for them once
+they are needed; a function of `completion-at-point-functions'."
+  (when-let* ((process (get-buffer-process (current-buffer)))
+              (mark (process-mark process))
+              ((>= (point) mark))
+              (page ladybird--repl-page)
+              ((buffer-live-p page)))
+    (let ((source (buffer-substring-no-properties mark (point)))
+          (matches 'unknown))
+      ;; Output can come before the input while the page is asked.
+      (list (copy-marker (save-excursion (skip-chars-backward "[:alnum:]_$" mark)
+                                         (point)))
+            (copy-marker (point) t)
+            ;; The page matches a name in lower case without regard to case.
+            (completion-table-case-fold
+             (lambda (string predicate action)
+               (when (eq matches 'unknown)
+                 (setq matches (ladybird--repl-matches page source)))
+               (complete-with-action action matches string predicate)))))))
+
+(defun ladybird--repl-matches (page source)
+  "Return the names that the page of the buffer PAGE has to complete SOURCE.
+Return nil when it has none or does not answer within a second."
+  (with-current-buffer page
+    (ignore-errors
+      (and (ladybird--feature-p ladybird--conn "eval")
+           (append (alist-get 'matches
+                              (ladybird--wait
+                               (lambda (callback)
+                                 (ladybird--request-value
+                                  "complete" `((source . ,source) (timeout . 1000))
+                                  nil callback))
+                               1))
+                   nil)))))
 
 
 ;;; Bookmarks
@@ -3034,7 +3277,7 @@ The output is collected in the buffer `ladybird-console-buffer'."
   (interactive nil ladybird-mode)
   (ladybird--check-view)
   (setq ladybird--console (not ladybird--console))
-  (ladybird--send-view "set_console" `(enabled . ,(ladybird--bool ladybird--console)))
+  (ladybird--send-console)
   (if (not ladybird--console)
       (message "Console output off")
     (with-current-buffer (get-buffer-create ladybird-console-buffer)
@@ -3637,26 +3880,29 @@ movements included, so every movement over the page shows it again."
 
 (ladybird--defhandler "console" (conn msg)
   "Append console output of a page on CONN to the console buffer.
-Run `ladybird-console-functions'."
+Run `ladybird-console-functions'.  The console buffer gets the output
+while `ladybird-toggle-console' has it on."
   (ladybird--with-view conn msg
     (ladybird--run-functions 'ladybird-console-functions
                              (alist-get 'level msg) (alist-get 'text msg)))
-  (let ((name (if-let* ((buffer (ladybird--view-buffer conn msg)))
-                  (buffer-name buffer)
-                (format "view %s" (alist-get 'view msg)))))
-    (with-current-buffer (get-buffer-create ladybird-console-buffer)
-      (unless (derived-mode-p 'special-mode)
-        (special-mode))
-      (let ((inhibit-read-only t)
-            (end (= (point) (point-max))))
-        (save-excursion
-          (goto-char (point-max))
-          (insert (format "%s [%s] %s\n" name (alist-get 'level msg)
-                          (alist-get 'text msg)))
-          (when (> (forward-line (- ladybird-console-max-lines)) -1)
-            (delete-region (point-min) (point))))
-        (when end
-          (goto-char (point-max)))))))
+  (let ((buffer (ladybird--view-buffer conn msg)))
+    (when (or (not buffer) (buffer-local-value 'ladybird--console buffer))
+      (let ((name (if buffer
+                      (buffer-name buffer)
+                    (format "view %s" (alist-get 'view msg)))))
+        (with-current-buffer (get-buffer-create ladybird-console-buffer)
+          (unless (derived-mode-p 'special-mode)
+            (special-mode))
+          (let ((inhibit-read-only t)
+                (end (= (point) (point-max))))
+            (save-excursion
+              (goto-char (point-max))
+              (insert (format "%s [%s] %s\n" name (alist-get 'level msg)
+                              (alist-get 'text msg)))
+              (when (> (forward-line (- ladybird-console-max-lines)) -1)
+                (delete-region (point-min) (point))))
+            (when end
+              (goto-char (point-max)))))))))
 
 (ladybird--defhandler "clipboard" (_conn msg)
   "Put text a page copied on the kill ring."

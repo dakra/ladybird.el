@@ -1,0 +1,8 @@
+# Run with --url http://127.0.0.1:PORT/elements.html#PORT: the page goes to another site, which is in another process,
+# while it waits for an element there.
+{"type":"wait_for","request":1,"selector":"#link"}
+{"type":"eval","request":2,"source":"location.href = 'http://localhost:' + location.hash.slice(1) + '/text.html'; 'gone'"}
+expect eval_result request=2 value=gone
+expect done request=1
+{"type":"click","request":3,"selector":"#link"}
+expect done request=3

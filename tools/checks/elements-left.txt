@@ -1,0 +1,4 @@
+# The client leaves while it waits for an element that comes later.
+{"type":"eval","request":1,"source":"setTimeout(() => document.body.append(Object.assign(document.createElement('p'), {id: 'later', textContent: 'later'})), 1000); 0"}
+expect eval_result request=1
+{"type":"wait_for","request":2,"selector":"#later"}

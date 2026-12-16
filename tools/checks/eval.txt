@@ -1,5 +1,5 @@
 # Eval (protocol section 6.2): run with --url eval.html.
-welcome features#=2
+welcome features#=3
 {"type":"eval","request":1,"source":"document.title"}
 expect eval_result request=1 value=Eval
 

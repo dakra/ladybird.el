@@ -149,6 +149,8 @@ Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
 | `request_source` | answer `error` in v1 (8.4) |
 | `screenshot` | `visible`: encode `displayed_frame()` bitmap with `PNGWriter` to `path`; `full`: `take_screenshot(ScreenshotType::Full)->when_resolved(LexicalPath)` then move the file to `path` with `FileSystem::move_file` (8.3) |
 | `eval` | IPC `evaluate_script` → `Web::evaluate_script` (`Libraries/LibWeb/Page/ScriptEvaluation.cpp`) in a queued global task of the active document; `did_evaluate_script` → `eval_result` or `error`. `EmacsWebView` keeps the requests that wait, with a timer each, and answers them itself at the timeout, on another document, a crash and `close_view` |
+| `complete` | `complete_js_console_input` → `completions`; a timer answers with an error at the timeout |
+| `click`, `fill`, `wait_for`, `screenshot` of kind `element` | IPC `act_on_element` → `PageElements::act` (`Services/WebContent/PageElements.cpp`), which finds the element in the top-level document and says what keeps it from being used; `EmacsWebView` asks again every 100 ms until the timeout, also of the next document's process, clicks with the guarded click of hints (`click_guarded`) and takes the screenshot with `take_dom_node_screenshot` |
 | `set_console` | `start_sending_console_output(enabled, enabled)` |
 | `frame_ack` | 2.4 |
 | `shm_failed` | drop the segment (unlink), disable shm for this client, `m_frame_in_flight = false`, `m_frame_needs_full = true`, flush |

@@ -1,0 +1,5 @@
+# The next client gets no answer to what the one before it waited for, and its own.
+expect-no done 2
+expect-no error 0.1
+{"type":"wait_for","request":3,"selector":"#later"}
+expect done request=3

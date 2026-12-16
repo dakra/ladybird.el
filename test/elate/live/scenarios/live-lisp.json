@@ -1,0 +1,212 @@
+{
+  "name": "live-lisp",
+  "comment": "Pages from Lisp: filling, clicking and waiting by selector, an element's screenshot, and the JavaScript REPL with completion and console output.",
+  "params": {
+    "server": "stdio"
+  },
+  "variants": {
+    "stdio": {
+      "server": "stdio"
+    },
+    "socket": {
+      "server": "socket"
+    },
+    "ssh": {
+      "server": "ssh"
+    },
+    "forward": {
+      "server": "forward"
+    }
+  },
+  "defaults": {
+    "timeout": 20
+  },
+  "session": {
+    "ui": "gui",
+    "size": "100x35",
+    "eval_file": [
+      "../lib/ladybird-live.el"
+    ]
+  },
+  "steps": [
+    {
+      "group": "setup"
+    },
+    {
+      "eval": "(progn (ladybird-live-start \"{{server}}\" \"form.html\") t)",
+      "timeout": 120
+    },
+    {
+      "wait": "until",
+      "pred": "(ladybird-live-page-p \"form\")",
+      "timeout": 60
+    },
+    {
+      "group": "fill",
+      "comment": "text replaces what a field holds, as typed text does"
+    },
+    {
+      "assert": {
+        "eval": "(eq (ladybird-fill \"#t\" \"two\\nlines\") t)"
+      }
+    },
+    {
+      "assert": {
+        "eval": "(equal (ladybird-eval-sync \"document.getElementById('t').value\") \"two\\nlines\")"
+      }
+    },
+    {
+      "assert": {
+        "eval": "(equal (ladybird-eval-sync \"document.activeElement.id\") \"t\")"
+      },
+      "comment": "the field has the focus"
+    },
+    {
+      "group": "click",
+      "comment": "a click by selector is one of the user"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.getElementById('b').addEventListener('click', e => { window.clicked = e.isTrusted && navigator.userActivation.isActive; }); 0\") t)"
+    },
+    {
+      "assert": {
+        "eval": "(eq (ladybird-click \"#b\") t)"
+      }
+    },
+    {
+      "assert": {
+        "eval": "(eq (ladybird-eval-sync \"window.clicked\") t)"
+      }
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"document.activeElement.id\") \"i\")",
+      "comment": "the button's handler moves the focus"
+    },
+    {
+      "group": "wait",
+      "comment": "what comes later is waited for; what never comes is an error at the timeout"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"setTimeout(() => document.body.append(Object.assign(document.createElement('p'), {id: 'late', textContent: 'late'})), 500); 0\") t)"
+    },
+    {
+      "assert": {
+        "eval": "(eq (ladybird-wait-for \"#late\" nil 5) t)"
+      }
+    },
+    {
+      "assert": {
+        "eval": "(equal (condition-case err (ladybird-click \"#none\" nil 0.3) (error (cadr err))) \"nothing matches #none, after 300 ms\")"
+      }
+    },
+    {
+      "group": "screenshot",
+      "comment": "a screenshot of one element"
+    },
+    {
+      "eval": "(progn (setq ladybird-live-scratch (ladybird-live-server-file \"button.png\")) (ladybird-live-in-page (ladybird-screenshot ladybird-live-scratch \"element\" nil \"#b\")) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(ladybird-live-received \"screenshot_saved\" (quote path) ladybird-live-scratch)"
+    },
+    {
+      "assert": {
+        "eval": "(> (ladybird-live-server-file-size ladybird-live-scratch) 0)"
+      }
+    },
+    {
+      "group": "repl",
+      "comment": "a line runs in the page and its value shows as a console shows it"
+    },
+    {
+      "eval": "(progn (ladybird-live-in-page (ladybird-repl)) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (string-suffix-p \"js> \" (buffer-substring-no-properties (point-min) (point-max))))"
+    },
+    {
+      "assert": {
+        "eval": "(eq (window-buffer (selected-window)) (ladybird-live-in-page ladybird--repl))"
+      }
+    },
+    {
+      "type": "1 + 1"
+    },
+    {
+      "keys": "RET"
+    },
+    {
+      "wait": "until",
+      "pred": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (string-suffix-p \"js> 1 + 1\\n2\\njs> \" (buffer-substring-no-properties (point-min) (point-max))))"
+    },
+    {
+      "type": "document.bo"
+    },
+    {
+      "keys": "TAB",
+      "comment": "the one name that fits is completed"
+    },
+    {
+      "wait": "until",
+      "pred": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (string-suffix-p \"js> document.body\" (buffer-substring-no-properties (point-min) (point-max))))"
+    },
+    {
+      "keys": "RET"
+    },
+    {
+      "wait": "until",
+      "pred": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (string-suffix-p \"js> document.body\\n<body>\\njs> \" (buffer-substring-no-properties (point-min) (point-max))))"
+    },
+    {
+      "type": "nothing"
+    },
+    {
+      "keys": "RET"
+    },
+    {
+      "wait": "until",
+      "pred": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (string-suffix-p \"\\nReferenceError: 'nothing' is not defined\\njs> \" (buffer-substring-no-properties (point-min) (point-max))))"
+    },
+    {
+      "group": "console",
+      "comment": "console output goes above the prompt that waits"
+    },
+    {
+      "type": "setTimeout(() => console.warn('later'), 300) && 'set'"
+    },
+    {
+      "keys": "RET"
+    },
+    {
+      "wait": "until",
+      "pred": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (string-suffix-p \"\\\"set\\\"\\nlater\\njs> \" (buffer-substring-no-properties (point-min) (point-max))))"
+    },
+    {
+      "assert": {
+        "eval": "(with-current-buffer (ladybird-live-in-page ladybird--repl) (eq (get-text-property (- (point-max) 8) (quote font-lock-face)) (quote warning)))"
+      }
+    },
+    {
+      "group": "health",
+      "comment": "every frame was acknowledged and none dropped"
+    },
+    {
+      "eval": "(progn (sleep-for 0.5) t)"
+    },
+    {
+      "assert": {
+        "eval": "(ladybird-live-healthy-p)"
+      }
+    },
+    {
+      "group": "cleanup"
+    },
+    {
+      "eval": "(progn (kill-buffer (ladybird-live-in-page ladybird--repl)) (ladybird-live-cleanup))",
+      "timeout": 60
+    }
+  ]
+}

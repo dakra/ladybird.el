@@ -1,0 +1,5 @@
+# Run while something kills the page's WebContent process after the echo.
+{"type":"wait_for","request":1,"selector":"#never"}
+echo wait_for is waiting
+expect error request=1 message~=crashed timeout=20
+expect crashed

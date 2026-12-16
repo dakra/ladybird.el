@@ -9,10 +9,10 @@ expect state title#=1048576
 expect state 'title="T�X"'
 {"type":"set_console","enabled":true}
 {"type":"load_html","html":"<script>console.log('\\u0001'.repeat(12 << 20)); console.log('C\\udfffX')</script>console"}
-# The page process cuts a logged string to 1024 characters and an ellipsis.
-expect console text#=1027
-# Console text arrives from the page as bytes, in which an unpaired surrogate takes three.
-expect console 'text="C���X"'
+# The page process cuts console text to 8192 UTF-16 code units and " ...".
+expect console text#=8196
+# An unpaired surrogate in a logged string becomes one replacement character.
+expect console 'text="C�X"'
 {"type":"set_console","enabled":false}
 {"type":"load_html","html":"<title>big alert</title><script>setTimeout(() => { alert('A'.repeat(65 << 20)); document.title = 'after big alert' }, 100)</script>alert"}
 expect dialog kind=alert message#=1048576 timeout=30

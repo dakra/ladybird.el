@@ -696,8 +696,8 @@ its title as the description.  It is enabled with
 
 * Pages from Lisp
 
-These functions act on the page of the current buffer or, called in a buffer that shows
-no page, on the page used last.  Without one they signal an error, and those that need the
+These functions act on the page of the current buffer, in a REPL on the REPL's page,
+and elsewhere on the page used last.  Without one they signal an error, and those that need the
 server also while its connection is down.
 
 | Function                                         | What it does                                    |
@@ -706,7 +706,10 @@ server also while its connection is down.
 | =(ladybird-eval-sync SOURCE &optional ARGS TIMEOUT)= | run it, wait for the value and return it    |
 | =(ladybird-current-url)=, =(ladybird-current-title)= | the page's URL and title                    |
 | =(ladybird-load-html HTML)=                      | show a string of HTML                           |
-| =(ladybird-screenshot PATH KIND &optional CALLBACK)= | save a PNG of the page: KIND ="visible"= or ="full"=, PATH nil for a file the server chooses |
+| =(ladybird-screenshot PATH KIND &optional CALLBACK SELECTOR)= | save a PNG of the page: KIND ="visible"=, ="full"= or ="element"= for what SELECTOR finds, PATH nil for a file the server chooses |
+| =(ladybird-click SELECTOR &optional CALLBACK TIMEOUT)= | click the element that a CSS selector finds |
+| =(ladybird-fill SELECTOR TEXT &optional CALLBACK TIMEOUT)= | put TEXT in the field it finds, as typing does, or choose an option of a select |
+| =(ladybird-wait-for SELECTOR &optional CALLBACK TIMEOUT)= | wait until an element it finds shows |
 
 The value of a script is that of its last expression, as in a browser's console, and a
 promise is awaited.  It arrives as Lisp: an object as an alist, an array as a vector, and
@@ -716,8 +719,11 @@ to be quoted into it; the script is a function then.
 #+begin_src emacs-lisp
 (ladybird-eval-sync "document.title")
 
-;; Click what a selector finds.
-(ladybird-eval-sync "(s) => { document.querySelector(s).click(); }" '("button.more"))
+;; Log in, waiting for each step.
+(ladybird-fill "#user" "me")
+(ladybird-fill "#password" (auth-source-pick-first-password :host "example.com"))
+(ladybird-click "button[type=submit]")
+(ladybird-wait-for "#account")
 
 ;; The links of a page, without waiting for them.
 (ladybird-eval "[...document.links].map(a => a.href)"
@@ -736,11 +742,32 @@ gets no user activation from it, so it may not open windows, for example.  Frame
 other sites are out of a script's reach.  The page can make the value anything, so it is
 not to be trusted.
 
+=ladybird-click=, =ladybird-fill= and =ladybird-wait-for= act on the first element in
+the page's top-level document that the selector finds and that shows.  While there is
+none, or it is disabled, read-only or covered, they wait for it, also in the document the
+page goes to next.  They also wait while a script of the page waits, in a dialog for
+instance.  Without CALLBACK they wait, return t and signal what went wrong as an error;
+with it they return at once.  Either way they give up after TIMEOUT seconds, 30 by
+default.  A click is a press and a release in the middle of the element, which is
+scrolled into view first, and the page takes it for one of the user.  =ladybird-fill=
+replaces what a text field, a text area or an editable element holds, with the events of
+typed text but without key events; a select chooses the option with the label TEXT, or
+else with the value TEXT.  =M-x ladybird-click= reads a selector and =M-x ladybird-fill=
+a selector and a text; they do not wait.  These need a server whose welcome lists the
+=elements= feature.
+
 A page in no window renders nothing: a ="visible"= screenshot of it has what a window
-showed last, or fails if none did, and a ="full"= one is saved once a window shows it.
+showed last, or fails if none did, and the other kinds are saved once a window shows it.
 
 =M-x ladybird-eval= reads a script in the minibuffer and shows its value.  It needs a
 server whose welcome lists the =eval= feature.
+
+=M-x ladybird-repl= shows the JavaScript REPL of the page, a =comint= buffer.  A line of
+input runs as =ladybird-eval= runs a script, and its value is shown as a browser's console
+shows it: =<body>= for an element, =Object {"a": 1}= for an object.  =TAB= completes the
+name of a global or a property.  While the REPL is there the page sends its console
+output, and the REPL shows it too, errors and warnings in the faces =error= and =warning=;
+the console buffer of =C-c C-t= gets it only while that is on.
 
 A program outside Emacs, an agent for example, gets at the page through =emacsclient=:
 
@@ -755,7 +782,7 @@ The hooks say what a page does.  Their functions are called in the page buffer:
 | =ladybird-load-finished-functions= | the URL, when a page has loaded or its load ended in an error |
 | =ladybird-url-changed-functions=   | the new URL, which changes as a load starts                   |
 | =ladybird-title-changed-functions= | the new title                                                 |
-| =ladybird-console-functions=       | the level and the text of console output, while =C-c C-t= has it on |
+| =ladybird-console-functions=       | the level and the text of console output, while =C-c C-t= or the REPL has it on |
 | =ladybird-view-closed-functions=   | the reason, when the page was closed, before its buffer goes  |
 | =ladybird-field-focus-functions=   | whether a text field has the focus, and whether the user gave it |
 

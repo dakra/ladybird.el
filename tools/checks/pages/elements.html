@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Elements</title>
+<style>
+body { margin: 0; font: 16px sans-serif; }
+#far { margin-top: 3000px; }
+#cover { position: fixed; left: 0; top: 0; width: 200px; height: 60px; background: #ccc; }
+#covered { position: fixed; left: 10px; top: 10px; }
+#invisible { visibility: hidden; }
+</style>
+<button id="covered" onclick="log.push('covered clicked')">covered</button>
+<div id="cover"></div>
+<p style="margin-top: 80px">
+<input id="q" value="old" oninput="log.push(`input ${event.inputType} ${event.isTrusted} ${this.value}`)"
+       onchange="log.push(`change ${this.value}`)">
+<input id="ro" readonly value="fixed">
+<textarea id="area">some
+lines</textarea>
+<div id="editable" contenteditable>edit me</div>
+<input id="box" type="checkbox">
+<input id="steal" onfocus="document.getElementById('box').focus()">
+<select id="pick" oninput="log.push(`select input ${this.value}`)" onchange="log.push(`select change ${this.value}`)">
+<option value="a">Alpha</option><option value="b">Beta</option><option value="c" disabled>Gamma</option>
+</select>
+<button id="go" onclick="log.push(`go ${event.isTrusted} ${navigator.userActivation.isActive}`)">go</button>
+<button id="off" disabled onclick="log.push('off clicked')">off</button>
+<button id="gone" style="display: none">gone</button>
+<button id="invisible">invisible</button>
+<button id="pop" onclick="const w = window.open('', 'pop'); setTimeout(() => { w.alert('in popup'); log.push('popup closed'); }, 0)">pop</button>
+<a id="next" href="text.html">next</a>
+<p id="far"><button id="bottom" onclick="log.push('bottom clicked')">bottom</button>
+<script>
+var log = [];
+setTimeout(() => {
+    const late = document.createElement("p");
+    late.id = "late";
+    late.textContent = "late";
+    document.body.prepend(late);
+}, 500);
+</script>

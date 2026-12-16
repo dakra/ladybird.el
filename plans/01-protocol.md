@@ -101,7 +101,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval"],"max_views":16,
+ "features":["hints","eval","elements"],"max_views":16,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
            "width":1600,"height":1000,"dpr":2.0}]}
@@ -110,7 +110,7 @@ Server answers:
 `encoding` is the one the server will use; `shm` is `true` when both sides agreed to
 use shared memory (the segment itself is announced with `shm` messages, §4.3). `log` is
 the server's log file on its machine. `features` names the optional parts of the
-protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2); a server without any
+protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3); a server without any
 may leave it out. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -371,7 +371,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
 | `paste` | `view`, `text` | Paste `text` at the caret (Emacs owns the clipboard) |
 | `request_selection` | `view`, `request` | Server answers `selection` `{view, request, text}` |
-| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). Of a hidden view `"visible"` is the last frame it had, an `error` if it had none, and `"full"` waits until the view is visible, or ends in an `error` when a page of another process takes over, WebContent crashes or the view closes before that |
+| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). Of a hidden view `"visible"` is the last frame it had, an `error` if it had none, and `"full"` waits until the view is visible, or ends in an `error` when a page of another process takes over, WebContent crashes or the view closes before that |
 | `set_console` | `view`, `enabled` | Turns `console` messages on or off |
 
 | Server → client | Fields | Meaning |
@@ -384,7 +384,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `find_result` | `view`, `query`, `index`, `total` | `index` is the current match counted from 1, 0 without a match; `total` is null when unknown. `query` lets the client drop stale results |
 | `ime` | `view`, `enabled`, `activation`, `caret`: `{x,y,width,height}` or null | `enabled` is true while a mutable textarea, a mutable input of a type with a text field (text, search, tel, url, email, password, number), or an editable element or document has the focus; `activation` is true while the focused document has transient user activation (a key or button pressed in it or in a related frame, a hint chosen or a paste, in the last few seconds), so false for a focus moved by autofocus or a script alone. Sent after input events, paste, IME edits, a focus move, a change of whether the focused element takes text and a new active document, and not when it would repeat the last `ime` sent; to a new client and on `set_focus` true it is sent even then, with the `activation` of the last state. A focus that a key in one document moves into a cross-origin frame has no `activation` there. `caret` places the Emacs cursor / IME candidate window |
 | `clipboard` | `view`, `text` | The page put text on the clipboard (cut, copy, `navigator.clipboard`); the client adds it to the kill ring |
-| `console` | `view`, `level`, `text` | Page console output, when enabled |
+| `console` | `view`, `level`, `text` | Page console output, when enabled. `text` has the arguments with spaces between them, a string as it is and another value as `print` (§6.2) gives it, cut at 8192 UTF-16 code units with ` ...` after them. Output from before `set_console` turned it on, which the page process kept, comes first |
 | `error` | `view`, `message`, `request` (when it answers a message that has one) | A command failed (bad URL, unknown view, unsupported in v1). With a `request` it is the answer to that message (§8), otherwise informational |
 
 `request_source` is **v2**: Ladybird's `get_source()` opens a view-source tab, which a
@@ -472,16 +472,18 @@ Rules:
 
 ### 6.2 Eval
 
-`eval` runs a script in the page and returns its value. A server that implements it lists
-`"eval"` in `welcome.features` (§2).
+`eval` runs a script in the page and returns its value, and `complete` completes the end of
+one. A server that implements them lists `"eval"` in `welcome.features` (§2).
 
 | Client → server | Fields | Meaning |
 | --- | --- | --- |
-| `eval` | `view`, `request`, `source`, `args` (optional array), `timeout` (optional, milliseconds) | Run `source` in the page and answer `eval_result`, or `error` with the `request` |
+| `eval` | `view`, `request`, `source`, `args` (optional array), `print` (optional, default false), `timeout` (optional, milliseconds) | Run `source` in the page and answer `eval_result`, or `error` with the `request` |
+| `complete` | `view`, `request`, `source`, `timeout` (optional) | Answer `completions` for the name `source` ends with |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `eval_result` | `view`, `request`, `value` | `value` is the script's value as JSON |
+| `eval_result` | `view`, `request`, `value` | `value` is the script's value as JSON, or with `print` a string |
+| `completions` | `view`, `request`, `matches`, `prefix` | `matches` is an array of names in the order a console lists them, `prefix` the end of `source` that each of them replaces. Without any, `matches` is empty |
 
 ```json
 {"type":"eval","view":1,"request":7,"source":"document.title"}
@@ -502,12 +504,17 @@ Rules:
   that is called can use it.
 - `value` is what `JSON.stringify` makes of the value, and null where that is nothing
   (`undefined`, a function). A lone surrogate in a string becomes U+FFFD.
+- With `print`, `value` is the text a console shows for the value, which says something of
+  any value: `undefined`, `"a string"`, `<body>`, `Object {"a": 1, "b": Array [1, 2]}`. A
+  string in it is cut at 1024 UTF-16 code units and the whole at about 8 KiB, and it shows
+  only the outer levels and first items of an object.
+  Making it runs none of the page's code.
 - `error` answers a script that throws or whose promise is rejected, with the name and
-  the message of the error it threw, or a string for another value; a syntax error; a value `JSON.stringify` throws for (a
-  cycle, a BigInt), one whose JSON is longer than 16 MiB or nested deeper than the server
-  reads; a timeout; a crash of WebContent, another document becoming active and the view
-  closing before the script is done; and a document that may run no scripts. A result is
-  never cut.
+  the message of the error it threw, or a string for another value; a syntax error; a
+  value `JSON.stringify` throws for (a cycle, a BigInt), one whose JSON is longer than
+  16 MiB or nested deeper than the server reads; a timeout; a crash of WebContent, another
+  document becoming active and the view closing before the script is done; and a document
+  that may run no scripts. A result is never cut.
 - `timeout` is the time the answer may take, 30 000 unless given and brought within 1 to
   3 600 000. The server keeps it also when the page hangs. A script that takes longer is
   not stopped, its value is dropped.
@@ -517,6 +524,62 @@ Rules:
   out of its reach, as they are for the page.
 - `value` is the page's content, and the page can make it anything: it can replace the
   functions `source` calls. The client treats it like any other string from a page.
+- `complete` completes a global, or a property of the object a chain of names and periods
+  leads to. A `source` that ends in anything else, such as a string or a call, has no
+  completions.
+
+### 6.3 Elements
+
+These act on an element that a CSS selector finds, once it is there. A server that
+implements them lists `"elements"` in `welcome.features` (§2).
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `wait_for` | `view`, `request`, `selector`, `timeout` (optional, as in §6.2) | Wait until an element shows |
+| `click` | as `wait_for` | Click it |
+| `fill` | as `wait_for`, and `text` | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected |
+| `screenshot` | `view`, `request`, `kind` `"element"`, `selector`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `done` | `view`, `request` | The `wait_for`, `click` or `fill` with this `request` is done |
+
+```json
+{"type":"fill","view":1,"request":9,"selector":"input[name=q]","text":"ladybird"}
+{"type":"done","view":1,"request":9}
+{"type":"click","view":1,"request":10,"selector":"button[type=submit]"}
+{"type":"error","view":1,"request":10,"message":"nothing matches button[type=submit]"}
+```
+
+Rules:
+
+- `selector` is looked up in the active top-level document, not in its frames or shadow
+  roots. The element is the first match, in document order, that shows: it has a box that
+  is not empty and is not hidden by `visibility`.
+- The server looks until there is an element it can act on, or `timeout` is over; the
+  `error` then says what was in the way: nothing matched, no match showed, the element was
+  disabled, covered or read-only, or a dialog (§7) or a script that waits held the page
+  up. It goes on in the next document when the page goes
+  to one, so a `wait_for` can follow a `click` that leads to another page. One sent right
+  after such a `click` can still find its element in the page that is left.
+- A `selector` that is none, an element `fill` cannot fill, a `select` without the option
+  and a field that does not keep the focus `fill` gives it are an `error` at once. So are a crash of WebContent and the view closing.
+- `click` and `fill` scroll the element into view when it is out of it.
+- `click` is a press and a release of the left button at a point of the element, as those
+  of a chosen hint (§6.1): the page takes them for the user's, and they are delivered only
+  while the hit test lands on the element. They are sent once; an element that moves away
+  from under them is an `error`. `done` says that the release reached the element, and
+  comes also when the click opens a dialog or leaves the page.
+- `fill` gives the field the focus and selects all of its text, which typing `text` then
+  replaces: the page gets a `beforeinput` and an `input` of type `insertText`, but no key
+  events, and `change` follows when the field loses the focus. An option is named by its
+  label or else by its value, and a disabled one is not chosen; a choice that changes what
+  is selected fires `input` and `change`. A field keeps what the page makes of the text,
+  which can be something else. Both give the page user activation, as a click does.
+- Nothing is done to the page while one of its scripts waits: in a dialog (§7), of this
+  page or of another in the same process, or for a synchronous `XMLHttpRequest`.
+- A page in a hidden view is acted on too; only a `screenshot` waits until it is visible,
+  as one of kind `"full"` does.
 
 ## 7. Dialogs and pickers
 
@@ -542,8 +605,8 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 `error` (§6) reports a failed command; the connection stays up. Framing errors (§1)
 end the connection.
 
-`create_view`, `request_selection`, `screenshot` and `eval` take a `request`, an integer
-the client chooses. Each that has one is answered once, with its result or with an
+`create_view`, `request_selection`, `screenshot`, `eval`, `complete`, `click`, `fill` and
+`wait_for` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
 `error`, and the answer carries the `request`. The answers of a view that closes come
 before its `view_closed`. A connection that ends takes the answers still to come with it:
 the next client gets none of them.
@@ -629,3 +692,6 @@ written against the draft; read their bodies with these corrections.
 20. Eval (§6.2): `eval`, `eval_result` and `"eval"` in `welcome.features`. `load_finished`
     (§3). Every message with a `request` is answered once, and an `error` that answers it
     carries the `request` (§8).
+21. Elements (§6.3): `click`, `fill`, `wait_for`, `done`, `screenshot` of `kind`
+    `"element"`, and `"elements"` in `welcome.features`. `eval` takes `print`; `complete`
+    and `completions` (§6.2). `console.text` shows objects as `print` does.

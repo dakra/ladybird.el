@@ -2696,10 +2696,16 @@ Buffers of files in `dir' are killed afterwards."
     (let ((ladybird-console-buffer " *ladybird-test-console*"))
       (unwind-protect
           (progn
+            (setq ladybird--console t)
             (ladybird-test-receive conn '((type . "console") (view . 1)
                                         (level . "log") (text . "one")))
             (ladybird-test-receive conn '((type . "console") (view . 9)
                                         (level . "error") (text . "two")))
+            ;; Output of a page whose console is off, which a REPL asked
+            ;; for, stays out.
+            (setq ladybird--console nil)
+            (ladybird-test-receive conn '((type . "console") (view . 1)
+                                        (level . "log") (text . "three")))
             (with-current-buffer ladybird-console-buffer
               (should (derived-mode-p 'special-mode))
               (should (equal (buffer-string)
@@ -2871,7 +2877,7 @@ Buffers of files in `dir' are killed afterwards."
 argument as type and the others as fields."
   (declare (indent 0) (debug t))
   `(ladybird-render-test-with-view
-     (push '(features . ["hints" "eval"]) (ladybird--conn-server-info conn))
+     (push '(features . ["hints" "eval" "elements"]) (ladybird--conn-server-info conn))
      (let* ((answers nil)
             (callback (lambda (&rest arguments) (push arguments answers)))
             (answer (lambda (type &rest fields)
@@ -2967,6 +2973,140 @@ argument as type and the others as fields."
         (ladybird--show-value "%s" nil))
       (should (equal shown '("\"%s\"" "((a . [1 nil]))"))))))
 
+(ert-deftest ladybird-render-test-elements ()
+  (ladybird-render-test-with-eval
+    (let ((sent (lambda () (map-delete (copy-alist (car ladybird-test-sent)) 'request))))
+      (should-not (ladybird-click "#go" callback))
+      (should (equal (funcall sent) '((type . "click") (view . 1) (selector . "#go"))))
+      (funcall answer "done")
+      (should (equal answers '((t nil))))
+      (ladybird-fill "#q" "é" callback 0.5)
+      (should (equal (funcall sent) '((type . "fill") (view . 1) (selector . "#q")
+                                      (text . "é") (timeout . 500))))
+      (funcall answer "error" '(message . "nothing matches #q, after 500 ms"))
+      (should (equal (car answers) '(nil "nothing matches #q, after 500 ms")))
+      (ladybird-wait-for "#late" callback)
+      (should (equal (funcall sent) '((type . "wait_for") (view . 1) (selector . "#late"))))
+      (ladybird-screenshot "/tmp/a.png" "element" callback "#go")
+      (should (equal (funcall sent) '((type . "screenshot") (view . 1) (kind . "element")
+                                      (path . "/tmp/a.png") (selector . "#go"))))
+      ;; Interactively only an error is told.
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "#go")))
+        (call-interactively #'ladybird-click)
+        (should (equal (funcall sent) '((type . "click") (view . 1) (selector . "#go"))))
+        (should-not (ladybird-render-test-messages (funcall answer "done")))
+        (call-interactively #'ladybird-fill)
+        (should (equal (funcall sent) '((type . "fill") (view . 1) (selector . "#go")
+                                        (text . "#go"))))
+        (should (equal (ladybird-render-test-messages
+                         (funcall answer "error" '(message . "no")))
+                       '("ladybird: no"))))))
+  ;; A server without elements is not asked.
+  (ladybird-render-test-with-view
+    (push '(features . ["eval"]) (ladybird--conn-server-info conn))
+    (should-error (ladybird-click "a" #'ignore) :type 'user-error)
+    (should-error (ladybird-wait-for "a" #'ignore) :type 'user-error)
+    (should-not (ladybird-test-sent))))
+
+(ert-deftest ladybird-render-test-repl ()
+  (ladybird-render-test-with-eval
+    (let ((ladybird-console-buffer " *ladybird-test-console*")
+          (console (lambda (level text)
+                     (ladybird-test-receive conn `((type . "console") (view . 1)
+                                                   (level . ,level) (text . ,text)))))
+          (input (lambda (text)
+                   (goto-char (point-max))
+                   (insert text)
+                   (comint-send-input))))
+      (save-window-excursion
+        (ladybird-repl)
+        (should (eq (current-buffer) (buffer-local-value 'ladybird--repl buffer)))
+        (should (eq ladybird--repl-page buffer)))
+      (let ((repl (buffer-local-value 'ladybird--repl buffer)))
+        (unwind-protect
+            (with-current-buffer repl
+              ;; The page's console output is turned on once.
+              (should (equal (ladybird-test-sent "set_console")
+                             '(((type . "set_console") (view . 1) (enabled . t)))))
+              (should (equal (buffer-string) "js> "))
+              (should (eq (key-binding (kbd "TAB")) #'completion-at-point))
+              (funcall input "document.title")
+              (should (equal (map-delete (copy-alist (car ladybird-test-sent)) 'request)
+                             '((type . "eval") (view . 1) (source . "document.title")
+                               (print . t))))
+              ;; Output while the script runs comes before its value.
+              (funcall console "log" "during")
+              (funcall answer "eval_result" '(value . "\"One\""))
+              (should (equal (buffer-string) "js> document.title\nduring\n\"One\"\njs> "))
+              ;; Output while a prompt waits goes above it.
+              (insert "doc")
+              (funcall console "warn" "later")
+              (should (equal (buffer-string)
+                             "js> document.title\nduring\n\"One\"\nlater\njs> doc"))
+              (should (eq (get-text-property (- (point-max) 10) 'font-lock-face) 'warning))
+              (should (= (point) (point-max)))
+              (should (= (marker-position (process-mark (get-buffer-process repl)))
+                         (- (point-max) 3)))
+              (funcall input "")
+              (funcall answer "error" '(message . "ReferenceError: doc"))
+              (should (string-suffix-p "js> doc\nReferenceError: doc\njs> " (buffer-string)))
+              (should (eq (get-text-property (- (point-max) 6) 'font-lock-face) 'error))
+              ;; A blank line asks nothing.
+              (setq ladybird-test-sent nil)
+              (funcall input " ")
+              (should (string-suffix-p "js>  \njs> " (buffer-string)))
+              (should-not ladybird-test-sent)
+              ;; Output that comes while the page is asked for names goes
+              ;; before the input that is completed.
+              (insert "document.bo")
+              (cl-letf (((symbol-function 'ladybird--repl-matches)
+                         (lambda (&rest _)
+                           (funcall console "log" "tick")
+                           '("body" "bgColor"))))
+                (completion-at-point))
+              (should (string-suffix-p "tick\njs> document.body" (buffer-string)))
+              (delete-region (process-mark (get-buffer-process repl)) (point-max))
+              ;; The REPL of a page is kept, and acts on that page.
+              (with-current-buffer buffer
+                (save-window-excursion (ladybird-repl))
+                (should (eq ladybird--repl repl)))
+              (should (= (length (ladybird-test-sent "set_console")) 0))
+              (let ((ladybird--last-buffer nil))
+                (should (eq (ladybird--target-buffer) buffer)))
+              ;; Output of the page goes to the console buffer only while
+              ;; the console is on, which the REPL keeps the page sending.
+              (should-not (get-buffer ladybird-console-buffer))
+              (with-current-buffer buffer
+                (save-window-excursion (ladybird-toggle-console))
+                (funcall console "log" "both")
+                (ladybird-toggle-console))
+              (should (string-suffix-p "both\njs> " (buffer-string)))
+              (should (with-current-buffer ladybird-console-buffer
+                        (string-suffix-p "[log] both\n" (buffer-string))))
+              (should (equal (mapcar (lambda (m) (alist-get 'enabled m))
+                                     (ladybird-test-sent "set_console"))
+                             '(t t)))
+              ;; Without the page there is nothing to run input in.
+              (kill-buffer buffer)
+              (let ((ladybird--last-buffer (current-buffer)))
+                (should-error (ladybird--target-buffer) :type 'user-error))
+              (funcall input "1")
+              (should (string-suffix-p "js> 1\nThe page is closed\njs> " (buffer-string))))
+          (kill-buffer repl)
+          (when (get-buffer ladybird-console-buffer)
+            (kill-buffer ladybird-console-buffer))))))
+  ;; Killing the REPL stops the output only it wanted.
+  (ladybird-render-test-with-eval
+    (save-window-excursion (ladybird-repl))
+    (let ((repl (buffer-local-value 'ladybird--repl buffer)))
+      (setq ladybird-test-sent nil)
+      (kill-buffer repl)
+      (should-not (buffer-local-value 'ladybird--repl buffer))
+      (should (equal (ladybird-test-sent "set_console")
+                     '(((type . "set_console") (view . 1) (enabled)))))
+      (should-not (memq #'ladybird--repl-console
+                        (buffer-local-value 'ladybird-console-functions buffer))))))
+
 (ert-deftest ladybird-render-test-page-hooks ()
   (ladybird-render-test-with-view
     (let* ((calls nil)
@@ -3001,7 +3141,8 @@ argument as type and the others as fields."
           (should (equal (funcall receive '((type . "console") (view . 1)
                                             (level . "warn") (text . "careful")))
                          '((console "warn" "careful"))))
-        (kill-buffer ladybird-console-buffer))
+        (when (get-buffer ladybird-console-buffer)
+          (kill-buffer ladybird-console-buffer)))
       ;; A view without a buffer calls nothing.
       (should-not (funcall receive '((type . "load_finished") (view . 2)
                                      (url . "mock://two"))))
@@ -6971,6 +7112,81 @@ returns once the server has seen the child go."
         (mapc #'kill-buffer (ladybird--buffers))
         (delete-file log)))))
 
+(ert-deftest ladybird-mock-test-elements ()
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (let* ((log (make-temp-file "ladybird-mock" nil ".log"))
+         (ladybird--conns nil)
+         (ladybird--keepalive-timer nil)
+         (ladybird--last-buffer nil)
+         (ladybird-device-pixel-ratio 1.0)
+         (ladybird-console-buffer " *ladybird-test-console*")
+         (inhibit-message t)
+         (answers nil)
+         (callback (lambda (value error) (push (or error value) answers)))
+         buffer repl)
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (setq buffer (ladybird "mock://one" (ladybird-test-mock-host log)))
+            (with-current-buffer buffer
+              (ladybird-test-wait ladybird--conn (lambda () ladybird--canvas)))
+            ;; As from emacsclient, in a buffer that shows no page.
+            (with-temp-buffer
+              (should (eq (ladybird-click "a") t))
+              (should (eq (ladybird-fill "#q" "é") t))
+              (should (eq (ladybird-wait-for "mock.later") t))
+              (should (equal (should-error (ladybird-click "mock.missing" nil 0.1))
+                             '(error "nothing matches mock.missing, after 100 ms")))
+              (should (equal (should-error (ladybird-fill "[" "x"))
+                             '(error "[ is not a selector"))))
+            (with-current-buffer buffer
+              (ladybird-screenshot nil "element" callback "b")
+              (ladybird-test-wait ladybird--conn (lambda () answers))
+              (should (file-exists-p (car answers)))
+              (delete-file (car answers))
+              (setq answers nil)
+              ;; The REPL runs input, completes names and shows console output.
+              (setq repl (ladybird-repl))
+              (with-current-buffer repl
+                (ladybird-test-wait (buffer-local-value 'ladybird--conn buffer)
+                                    (lambda () (equal (buffer-string)
+                                                      "console enabled\njs> ")))
+                (goto-char (point-max))
+                (insert "document.title")
+                (comint-send-input)
+                (ladybird-test-wait (buffer-local-value 'ladybird--conn buffer)
+                                    (lambda () (string-suffix-p "\njs> " (buffer-string))))
+                (should (equal (buffer-string) (concat "console enabled\njs> document.title\n"
+                                                       "\"Mock: mock://one\"\njs> ")))
+                ;; Names are asked for once they are needed, the case of
+                ;; one in lower case aside, and nothing else is completed.
+                (insert "document.b")
+                (let ((sent (ladybird-test-log log)))
+                  (should (= (nth 0 (ladybird--repl-complete)) (1- (point))))
+                  (should (equal (ladybird-test-log log) sent)))
+                (completion-at-point)
+                (should (string-suffix-p "js> document.body" (buffer-string)))
+                (insert ".x")
+                (completion-at-point)
+                (should (string-suffix-p "js> document.body.x" (buffer-string)))
+                (delete-region (process-mark (get-buffer-process repl)) (point-max))
+                (insert "document.u")
+                (completion-at-point)
+                (should (string-suffix-p "js> document.URL" (buffer-string))))
+              (set-buffer buffer)
+              ;; A wait ends with the view.
+              (ladybird-wait-for "mock.missing" callback)
+              (ladybird-goto-url "mock://close")
+              (ladybird-test-wait ladybird--conn (lambda () answers))
+              (should (equal answers '("the view is closed")))))
+        (when (buffer-live-p repl)
+          (kill-buffer repl))
+        (when (get-buffer ladybird-console-buffer)
+          (kill-buffer ladybird-console-buffer))
+        (mapc #'kill-buffer (ladybird--buffers))
+        (delete-file log)))))
+
 (ert-deftest ladybird-mock-test-no-hints ()
   ;; A server whose welcome lacks the feature gets nothing.
   :tags '(mock)
@@ -6987,11 +7203,13 @@ returns once the server has seen the child go."
           (progn
             (setq buffer (ladybird "mock://one"
                                    (ladybird-test-mock-host log "--no-hints"
-                                                            "--no-eval")))
+                                                            "--no-eval"
+                                                            "--no-elements")))
             (with-current-buffer buffer
               (ladybird-test-wait ladybird--conn (lambda () ladybird--canvas))
               (should-error (ladybird-follow-hint) :type 'user-error)
               (should-error (ladybird-eval "1") :type 'user-error)
+              (should-error (ladybird-click "a") :type 'user-error)
               (should-not ladybird--hint)
               (ladybird--request ladybird--conn "request_selection"
                                  `((view . ,ladybird--view)) #'ignore)
@@ -7001,7 +7219,8 @@ returns once the server has seen the child go."
                                                        "request_selection"))
                                     (ladybird-test-log log))))
               (should-not (seq-find (lambda (m)
-                                      (member (alist-get 'type m) '("hints" "eval")))
+                                      (member (alist-get 'type m)
+                                              '("hints" "eval" "click")))
                                     (ladybird-test-log log)))))
         (mapc #'kill-buffer (ladybird--buffers))
         (delete-file log)))))
