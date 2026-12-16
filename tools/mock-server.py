@@ -46,8 +46,10 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --band-pause S      wait S seconds before each band after the first
   --max-area PIXELS   refuse a create_view or set_viewport that would make
                       the views cover more pixels with an error
-  --no-hints          leave "hints" out of the welcome's features (there are
-                      none then) and answer hints with an error
+  --no-hints          leave "hints" out of the welcome's features and answer
+                      hints with an error
+  --no-eval           leave "eval" out of the welcome's features and ignore
+                      eval, as a server that does not know it does
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -101,6 +103,17 @@ close_view ends it without one.  An error that answers a hints message
 carries its id.  An activated item is logged as
 {"type":"_hint_activated","view","id","index","kind","label"}, and an
 activated link loads its URL.
+
+Eval (protocol section 6.2) runs no JavaScript.  The value of
+"document.title" is the view's title and that of "location.href" its URL,
+a source that is JSON has that value, and with args the value is the args.
+"mock.throw" is an error, "mock.hang" is answered by the timeout,
+"mock.disconnect" drops the client instead of an answer, and any other
+source is a syntax error.  A load, a crash and the view closing end the
+evals of the view that have no answer yet, each with an error.
+
+A load, which takes 0.2 seconds, and a view being created send
+load_finished after the state, unless the load was stopped.
 """
 
 import argparse
@@ -253,6 +266,8 @@ class View:
         self.old_shm = None
         self.shm_announced = False
         self.hints = None  # {"id", "items", "prefix"} of the hint session
+        self.evals = []  # the requests of the evals that have no answer yet
+        self.loads = 0
         self.bands = []  # (x, y, w, h, flags) of the frame's bands not sent
         self.resize(width, height, dpr)
 
@@ -491,6 +506,8 @@ class Server:
         for view in self.views.values():
             view.in_flight = None
             view.shm_announced = False
+            # The next client gets no answer to what this one asked.
+            view.evals = []
             # A client that goes away ends its hint sessions.
             if view.hints:
                 view.hints = None
@@ -674,8 +691,13 @@ class Server:
         view = self.views.get(message.get("view"))
         if not view:
             self.tell({"type": "error", "view": message.get("view"),
-                       "message": "unknown view"})
+                       **self.request_of(message), "message": "unknown view"})
         return view
+
+    def request_of(self, message):
+        """Return the field with which an answer names MESSAGE."""
+        request = message.get("request")
+        return {} if request is None else {"request": request}
 
     def release(self, segment):
         if segment:
@@ -819,8 +841,15 @@ class Server:
     def max_views(self):
         return 1 if self.args.no_max_views else self.args.max_views
 
+    def finish_load(self, view):
+        self.send_state(view)
+        self.tell({"type": "load_finished", "view": view.id, "url": view.url})
+
     def navigate(self, view, url):
         self.cancel_hints(view)
+        self.fail_evals(view, "the page went to another document")
+        view.loads += 1
+        load = view.loads
         view.url = url
         view.title = self.title_for(url)
         view.loading = True
@@ -829,9 +858,9 @@ class Server:
         self.send_state(view)
 
         def loaded():
-            if self.views.get(view.id) is view:
+            if self.views.get(view.id) is view and view.loads == load:
                 view.loading = False
-                self.send_state(view)
+                self.finish_load(view)
         self.after(0.2, loaded)
         if url.startswith("mock://"):
             self.emit(view, url[len("mock://"):])
@@ -906,6 +935,7 @@ class Server:
                     self.close_by_page(view)
             self.after(0.5, close_later)
         elif name == "crash":
+            self.fail_evals(view, "the page crashed")
             self.tell({"type": "crashed", "view": v, "reason": "mock crash"})
         elif name == "hover":
             self.tell({"type": "cursor", "view": v, "cursor": "pointer"})
@@ -928,6 +958,7 @@ class Server:
     def close_by_page(self, view):
         """Close VIEW as a page does with window.close()."""
         self.cancel_hints(view)
+        self.fail_evals(view, "the view is closed")
         del self.views[view.id]
         self.drop_bands(view, "closed")
         for segment in (view.shm, view.old_shm):
@@ -979,7 +1010,10 @@ class Server:
         client.shm = bool(self.args.shm and m.get("shm"))
         client.popups = m.get("popups") is True
         client.ready = True
-        features = {} if self.args.no_hints else {"features": ["hints"]}
+        names = [name for name, left_out in (("hints", self.args.no_hints),
+                                             ("eval", self.args.no_eval))
+                 if not left_out]
+        features = {"features": names} if names else {}
         if not self.args.no_max_views:
             features["max_views"] = self.args.max_views
         self.send(client, {
@@ -1001,8 +1035,7 @@ class Server:
             self.send(client, {"type": "pong", "id": m.get("id")})
 
     def on_create_view(self, client, m):
-        # The answer names the request when the client numbered it.
-        request = {} if m.get("request") is None else {"request": m["request"]}
+        request = self.request_of(m)
         width, height, _ = client.viewport
         area = (int(m.get("width", width)) * int(m.get("height", height))
                 + sum(v.width * v.height for v in self.views.values()))
@@ -1025,7 +1058,7 @@ class Server:
         self.tell({"type": "view_created", "view": view.id, **request,
                    "url": view.url, "title": view.title, "width": view.width,
                    "height": view.height, "dpr": view.dpr})
-        self.send_state(view)
+        self.finish_load(view)
         self.pump(view)
         if url.startswith("mock://"):
             self.emit(view, url[len("mock://"):])
@@ -1034,6 +1067,7 @@ class Server:
         view = self.view_of(m)
         if view:
             view.hints = None
+            self.fail_evals(view, "the view is closed")
             del self.views[view.id]
             if view.bands:
                 self.log({"type": "_bands_dropped", "view": view.id,
@@ -1154,6 +1188,7 @@ class Server:
     def on_stop(self, _client, m):
         view = self.view_of(m)
         if view:
+            view.loads += 1
             view.loading = False
             self.send_state(view)
 
@@ -1217,7 +1252,8 @@ class Server:
             try:
                 lp.write_png(path, view.width, view.height, bytes(view.framebuffer))
             except OSError as e:
-                self.tell({"type": "error", "view": view.id, "message": str(e)})
+                self.tell({"type": "error", "view": view.id,
+                           **self.request_of(m), "message": str(e)})
                 return
             self.tell({"type": "screenshot_saved", "view": view.id,
                        "request": m.get("request"), "path": path})
@@ -1227,6 +1263,55 @@ class Server:
         if view and m.get("enabled"):
             self.tell({"type": "console", "view": view.id, "level": "log",
                        "text": "console enabled"})
+
+    # Eval
+
+    def fail_evals(self, view, message):
+        for request in view.evals:
+            self.tell({"type": "error", "view": view.id, "request": request,
+                       "message": message})
+        view.evals = []
+
+    def on_eval(self, _client, m):
+        view = None if self.args.no_eval else self.view_of(m)
+        if not view:
+            return
+        request, source, args = m.get("request"), m.get("source"), m.get("args")
+
+        def fail(message):
+            self.tell({"type": "error", "view": view.id, **self.request_of(m),
+                       "message": message})
+        if request is None:
+            fail("eval needs a request")
+        elif not isinstance(source, str):
+            fail("eval needs a source")
+        elif not (args is None or isinstance(args, list)):
+            fail("the args of an eval are an array")
+        elif source == "mock.throw":
+            fail("Error: mock error")
+        elif source == "mock.disconnect":
+            self.hang_up()
+        elif source == "mock.hang":
+            evals = view.evals
+            evals.append(request)
+
+            def timeout():
+                if view.evals is evals and request in evals:
+                    evals.remove(request)
+                    fail(f"the script gave no value within {milliseconds} ms")
+            milliseconds = 30000 if m.get("timeout") is None else m["timeout"]
+            self.after(milliseconds / 1000, timeout)
+        else:
+            try:
+                value = (args if args is not None else
+                         view.title if source == "document.title" else
+                         view.url if source == "location.href" else
+                         json.loads(source))
+            except ValueError:
+                fail("SyntaxError: the mock does not know this source")
+                return
+            self.tell({"type": "eval_result", "view": view.id,
+                       "request": request, "value": value})
 
     # Hints
 
@@ -1345,6 +1430,8 @@ class SelftestClient:
         self.sock = sock
         self.reader = lp.RecordReader()
         self.queue = []
+        # Whether load_finished is returned like any other record.
+        self.loads = False
         sock.settimeout(5)
 
     def send(self, obj):
@@ -1360,7 +1447,10 @@ class SelftestClient:
             self.queue += self.reader.feed(data)
         kind, payload = self.queue.pop(0)
         if kind == lp.KIND_CONTROL:
-            return json.loads(payload)
+            record = json.loads(payload)
+            if record["type"] == "load_finished" and not self.loads:
+                return self.receive(timeout)
+            return record
         header, body = lp.FrameHeader.parse(payload)
         header.validate(len(body))
         return header, body
@@ -1598,6 +1688,7 @@ def selftest():
     assert not thread.is_alive()
 
     selftest_hints(serve, hello)
+    selftest_eval(serve, hello)
     selftest_views(serve, hello)
     selftest_popups(serve, hello)
     selftest_takeover(hello)
@@ -1976,7 +2067,7 @@ def selftest_hints(serve, hello):
     client, thread = serve("--views", "1")
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["hints"]
+    assert welcome["features"] == ["hints", "eval"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2115,7 +2206,7 @@ def selftest_hints(serve, hello):
     client.sock.close()
     thread.join(5)
 
-    client, thread = serve("--no-hints", "--views", "1")
+    client, thread = serve("--no-hints", "--no-eval", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
     assert "features" not in welcome
@@ -2126,6 +2217,80 @@ def selftest_hints(serve, hello):
     assert error == {"type": "error", "view": view, "id": 1,
                      "message": "hints are not supported"}, error
     client.sock.close()
+    thread.join(5)
+
+
+def selftest_eval(serve, hello):
+    client, thread = serve("--views", "1", "--max-views", "2")
+    client.loads = True
+    client.send(hello)
+    view = client.expect("welcome")["views"][0]["view"]
+    client.control("state")
+
+    def ask(request, source, **fields):
+        client.send({"type": "eval", "view": view, "request": request,
+                     "source": source, **fields})
+
+    def value(request, source, **fields):
+        ask(request, source, **fields)
+        answer = client.control("eval_result")
+        assert answer["view"] == view and answer["request"] == request, answer
+        return answer["value"]
+
+    def refused(request):
+        answer = client.control("error")
+        assert answer["view"] == view and answer["request"] == request, answer
+        return answer["message"]
+
+    url = value(1, "location.href")
+    assert url.startswith("mock://") and value(2, "document.title") == "Mock: " + url
+    assert value(3, '{"a": [1, null, "b"]}') == {"a": [1, None, "b"]}
+    assert value(4, "null") is None
+    assert value(5, "(a, b) => a", args=["q", {"c": 1}]) == ["q", {"c": 1}]
+    ask(6, "mock.throw")
+    assert refused(6) == "Error: mock error"
+    ask(7, "1 +")
+    assert refused(7).startswith("SyntaxError")
+    ask(8, "1", args={})
+    assert "args" in refused(8)
+    client.send({"type": "eval", "view": view, "source": "1"})
+    assert "request" not in client.control("error")
+    client.send({"type": "eval", "view": 99, "request": 9, "source": "1"})
+    assert client.control("error") == {"type": "error", "view": 99, "request": 9,
+                                       "message": "unknown view"}
+    ask(10, "mock.hang", timeout=100)
+    assert "100 ms" in refused(10)
+
+    # A load that finishes, and one that is stopped.
+    ask(11, "mock.hang", timeout=100)
+    client.send({"type": "load", "view": view, "url": "mock://one"})
+    assert "another document" in refused(11)
+    assert client.control("state")["loading"] is True
+    assert client.control("state")["loading"] is False
+    assert client.control("load_finished") == {
+        "type": "load_finished", "view": view, "url": "mock://one"}
+    client.send({"type": "load", "view": view, "url": "mock://two"})
+    client.control("state")
+    client.send({"type": "stop", "view": view})
+    assert client.control("state")["loading"] is False
+    client.quiet()
+
+    # The errors of a view that closes come before its view_closed.
+    client.send({"type": "create_view", "request": 12, "url": "mock://three"})
+    created = client.control("view_created")["view"]
+    client.control("state")
+    assert client.control("load_finished")["view"] == created
+    ask(13, "mock.hang")
+    ask(14, "mock.hang")
+    client.send({"type": "close_view", "view": view})
+    assert "closed" in refused(13) and "closed" in refused(14)
+    client.control("view_closed")
+    view = created
+    client.send({"type": "screenshot", "view": view, "request": 15,
+                 "path": "/nonexistent/a.png"})
+    refused(15)
+    ask(16, "mock.disconnect")
+    client.eof()
     thread.join(5)
 
 
@@ -2150,6 +2315,7 @@ def parse_arguments(argv):
     parser.add_argument("--max-area", type=int, metavar="PIXELS")
     parser.add_argument("--hostname", metavar="NAME")
     parser.add_argument("--no-hints", action="store_true")
+    parser.add_argument("--no-eval", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

@@ -547,24 +547,25 @@ if it has not exited two seconds later."
 Return non-nil if it was written.  A connection that is not ready
 takes only the handshake and frame acknowledgements; input is dropped
 silently and anything else with a message.  A write that fails drops
-the connection and returns nil."
+the connection and returns nil.  A MESSAGE that is no JSON signals the
+error of `json-serialize'."
   (let ((type (alist-get 'type message))
         (process (and conn (ladybird--conn-process conn))))
     (cond
      ((and (process-live-p process)
            (or (eq (ladybird--conn-state conn) 'ready)
                (member type '("hello" "frame_ack" "pong" "shm_failed"))))
-      (condition-case nil
-          (progn
-            (ladybird--write conn (ladybird--encode-record
-                                 1 (encode-coding-string
-                                    (json-serialize message) 'utf-8 t)))
-            t)
-        ;; A broken pipe is a plain `error', not a `file-error'.
-        (error
-         (when (eq process (ladybird--conn-process conn))
-           (ladybird--drop conn))
-         nil)))
+      (let ((record (ladybird--encode-record
+                     1 (encode-coding-string (json-serialize message) 'utf-8 t))))
+        (condition-case nil
+            (progn
+              (ladybird--write conn record)
+              t)
+          ;; A broken pipe is a plain `error', not a `file-error'.
+          (error
+           (when (eq process (ladybird--conn-process conn))
+             (ladybird--drop conn))
+           nil))))
      ((member type '("mouse" "key" "text" "frame_ack" "pong" "shm_failed")) nil)
      (t (message "ladybird: not connected%s; %s dropped"
                  (if conn (concat " to " (ladybird--conn-name conn)) "")
@@ -573,12 +574,45 @@ the connection and returns nil."
 
 (defun ladybird--request (conn type fields callback)
   "Send a message of TYPE with the alist FIELDS and a request id on CONN.
-CALLBACK is called once with the message that answers it."
-  (let ((id (cl-incf (ladybird--conn-next-request conn))))
-    (puthash id callback (ladybird--conn-pending conn))
-    (unless (ladybird--send conn `((type . ,type) (request . ,id) ,@fields))
-      (remhash id (ladybird--conn-pending conn)))
+CALLBACK is called once with the message that answers it, and with an
+`error' when the connection is lost before that or the message cannot be
+sent.  Only the callback of a `create_view' is not called then: its
+buffer asks again on the next connection."
+  (let* ((id (cl-incf (ladybird--conn-next-request conn)))
+         (pending (ladybird--conn-pending conn))
+         (request (cons type callback))
+         (sent nil))
+    (puthash id request pending)
+    (unwind-protect
+        (setq sent (ladybird--send conn `((type . ,type) (request . ,id) ,@fields)))
+      (unless sent
+        ;; A write that lost the connection has answered the request.
+        (setq request (gethash id pending))
+        (remhash id pending)))
+    (unless (or sent (null request) (equal type "create_view"))
+      (ladybird--fail-requests conn (list callback)))
     id))
+
+(defun ladybird--take-pending (conn)
+  "Forget the requests on CONN that have no answer and return their callbacks.
+Those of `create_view' messages are left out."
+  (let (callbacks)
+    (maphash (pcase-lambda (_id `(,type . ,callback))
+               (unless (equal type "create_view")
+                 (push callback callbacks)))
+             (ladybird--conn-pending conn))
+    (clrhash (ladybird--conn-pending conn))
+    (nreverse callbacks)))
+
+(defun ladybird--fail-requests (conn callbacks)
+  "Answer CALLBACKS with the error that the connection of CONN is lost.
+An error in a callback is reported and the others are still called."
+  (dolist (callback callbacks)
+    (condition-case err
+        (funcall callback `((type . "error")
+                            (message . ,(format "the connection to %s was lost"
+                                                (ladybird--conn-name conn)))))
+      (error (message "ladybird: %S" err)))))
 
 (defun ladybird--send-hello (conn)
   "Send the hello that opens CONN and await the welcome."
@@ -799,12 +833,12 @@ views, or buffers waiting for one, is dialled again as
 `ladybird-reconnect' says, whether it was ready or still opening."
   (let ((state (ladybird--conn-state conn))
         (server-exit (and process (ladybird--server-exit-p conn process)))
-        (stderr-start (ladybird--conn-stderr-start conn)))
+        (stderr-start (ladybird--conn-stderr-start conn))
+        (callbacks (ladybird--take-pending conn)))
     (ladybird--cancel-timers conn)
     (setf (ladybird--conn-process conn) nil
           (ladybird--conn-queue conn) nil
           (ladybird--conn-input conn) nil)
-    (clrhash (ladybird--conn-pending conn))
     (when (ladybird--conn-stable-timer conn)
       (cancel-timer (ladybird--conn-stable-timer conn))
       (setf (ladybird--conn-stable-timer conn) nil))
@@ -834,7 +868,8 @@ views, or buffers waiting for one, is dialled again as
       ('ready
        (if (ladybird--redial-p conn server-exit)
            (ladybird--reconnect conn)
-         (ladybird--set-state conn 'closed))))))
+         (ladybird--set-state conn 'closed))))
+    (ladybird--fail-requests conn callbacks)))
 
 (defun ladybird--drop (conn)
   "Delete CONN's process and handle the loss of the connection."
@@ -860,16 +895,17 @@ The prompts for its requests end without an answer."
   (when-let* ((decoder (ladybird--conn-decoder conn)))
     (setf (ladybird--conn-decoder conn) nil)
     (ignore-errors (ladybird-module-close decoder)))
-  (clrhash (ladybird--conn-pending conn))
-  (setf (ladybird--conn-on-ready conn) nil
-        (ladybird--conn-creating conn) nil
-        (ladybird--conn-closing conn) nil
-        (ladybird--conn-delay conn) nil
-        (ladybird--conn-queue conn) nil
-        (ladybird--conn-input conn) nil)
-  (ladybird--cancel-conn-prompts conn)
-  (setq ladybird--conns (delq conn ladybird--conns))
-  (ladybird--set-state conn 'closed))
+  (let ((callbacks (ladybird--take-pending conn)))
+    (setf (ladybird--conn-on-ready conn) nil
+          (ladybird--conn-creating conn) nil
+          (ladybird--conn-closing conn) nil
+          (ladybird--conn-delay conn) nil
+          (ladybird--conn-queue conn) nil
+          (ladybird--conn-input conn) nil)
+    (ladybird--cancel-conn-prompts conn)
+    (setq ladybird--conns (delq conn ladybird--conns))
+    (ladybird--set-state conn 'closed)
+    (ladybird--fail-requests conn callbacks)))
 
 (defun ladybird--sentinel (process _change)
   "Follow the status of PROCESS, the process of a connection."
@@ -949,7 +985,8 @@ it."
 The answer to a request goes to the request's callback; other messages
 go to the handler of their type, and unknown types are ignored."
   (let* ((request (alist-get 'request msg))
-         (callback (and request (gethash request (ladybird--conn-pending conn)))))
+         (callback (and request
+                        (cdr (gethash request (ladybird--conn-pending conn))))))
     (if callback
         (progn (remhash request (ladybird--conn-pending conn))
                (funcall callback msg))

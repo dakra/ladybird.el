@@ -1,0 +1,160 @@
+# Eval (protocol section 6.2): run with --url eval.html.
+welcome features#=2
+{"type":"eval","request":1,"source":"document.title"}
+expect eval_result request=1 value=Eval
+
+# Values are those of JSON.stringify(), and null where it gives nothing.
+{"type":"eval","request":1,"source":"({b: [1, null, 'é'], a: {c: 0.1 + 0.2, d: -1e21, e: undefined}, f: new Date(0)})"}
+expect eval_result request=1 value.b='[1, null, "é"]' value.a='{"c": 0.30000000000000004, "d": -1e21}' value.f=1970-01-01T00:00:00.000Z
+{"type":"eval","request":1,"source":"undefined"}
+expect eval_result request=1 value=null
+{"type":"eval","request":1,"source":"(() => 1)"}
+expect eval_result request=1 value=null
+{"type":"eval","request":1,"source":""}
+expect eval_result request=1 value=null
+{"type":"eval","request":1,"source":"NaN"}
+expect eval_result request=1 value=null
+{"type":"eval","request":1,"source":"9007199254740991"}
+expect eval_result request=1 value=9007199254740991
+{"type":"eval","request":1,"source":"'a\\ud800b\\n\\u0001'"}
+expect eval_result request=1 'value="a�b\n\u0001"'
+{"type":"eval","request":1,"source":"({'\\udc00': 1})"}
+expect eval_result request=1 'value={"�": 1}'
+
+# The script shares the scope of the page's scripts, and what it declares stays.
+{"type":"eval","request":1,"source":"declared + 1"}
+expect eval_result request=1 value=42
+{"type":"eval","request":1,"source":"let later = 1; if (later) 'completion'"}
+expect eval_result request=1 value=completion
+{"type":"eval","request":1,"source":"later"}
+expect eval_result request=1 value=1
+{"type":"eval","request":1,"source":"let later = 2"}
+expect error request=1 message~=SyntaxError
+
+# Arguments.
+{"type":"eval","request":1,"source":"(sel) => document.querySelector(sel).href // a comment","args":["a.next"]}
+expect eval_result request=1 value~=/pages/text.html
+{"type":"eval","request":1,"source":"(...all) => all","args":["\"'`</script>\\", {"a": [1.5, null, true]}, "é"]}
+expect eval_result request=1 'value=["\"'"'"'`</script>\\", {"a": [1.5, null, true]}, "é"]'
+{"type":"eval","request":1,"source":"() => arguments","args":[]}
+expect error request=1 message~=ReferenceError
+{"type":"eval","request":1,"source":"1","args":[]}
+expect error request=1 message~=TypeError
+{"type":"eval","request":1,"source":"1","args":"a"}
+expect error request=1 message~=args
+
+# Promises.
+{"type":"eval","request":1,"source":"new Promise(resolve => setTimeout(() => resolve({done: true}), 100))"}
+expect eval_result request=1 value.done=true
+{"type":"eval","request":1,"source":"(async () => { await null; return document.getElementById('text').textContent })()"}
+expect eval_result request=1 value=héllo
+{"type":"eval","request":1,"source":"Promise.reject(new RangeError('no'))"}
+expect error request=1 "message=RangeError: no"
+{"type":"eval","request":1,"source":"Promise.reject('plain')"}
+expect error request=1 message=plain
+{"type":"eval","request":1,"source":"(async () => 1n)()"}
+expect error request=1 message~=TypeError
+
+# Errors.
+{"type":"eval","request":1,"source":"nowhere"}
+expect error request=1 message~=ReferenceError:
+{"type":"eval","request":1,"source":"document.querySelector('[')"}
+expect error request=1 message~=SyntaxError:
+{"type":"eval","request":1,"source":"throw 5"}
+expect error request=1 'message="5"'
+{"type":"eval","request":1,"source":"1 +"}
+expect error request=1 message~=SyntaxError:
+{"type":"eval","request":1,"source":"await null"}
+expect error request=1 message~=SyntaxError:
+{"type":"eval","request":1,"source":"var cycle = {}; cycle.cycle = cycle"}
+expect error request=1 message~=TypeError:
+{"type":"eval","request":1,"source":"10n"}
+expect error request=1 message~=TypeError:
+{"type":"eval","request":1,"source":"({get a() { throw new Error('getter') }})"}
+expect error request=1 "message=Error: getter"
+{"type":"eval","request":1,"source":"errors.length > 3"}
+expect eval_result request=1 value=true
+{"type":"eval","request":1}
+expect error request=1 message~=source
+{"type":"eval","request":1,"source":"1","timeout":"soon"}
+expect error request=1 message~=timeout
+{"type":"eval","source":"1"}
+expect error message~=request
+{"type":"eval","view":99,"request":7,"source":"1"}
+expect error request=7 view=99 "message=unknown view"
+
+# Limits.
+{"type":"eval","request":1,"source":"'a'.repeat((16 << 20) - 2)"}
+expect eval_result request=1 value#=16777214
+{"type":"eval","request":1,"source":"'a'.repeat((16 << 20) - 1)"}
+expect error request=1 message~=long
+{"type":"eval","request":1,"source":"var deep = []; for (let i = 0; i < 2000; i++) deep = [deep]; deep"}
+expect error request=1 message~=nesting
+{"type":"eval","request":1,"source":"throw 'x'.repeat(5 << 20)"}
+expect error request=1 message#=1048576
+
+# A timeout does not stop the script, whose value is dropped.
+{"type":"eval","request":1,"source":"new Promise(resolve => setTimeout(() => { window.late = 1; resolve(1) }, 600))","timeout":200}
+expect error request=1 "message~=200 ms"
+expect-no eval_result 0.8
+{"type":"eval","request":1,"source":"late"}
+expect eval_result request=1 value=1
+# It comes also while the page hangs.
+{"type":"eval","request":1,"source":"for (const end = Date.now() + 2000; Date.now() < end;); 1","timeout":200}
+expect error request=1 "message~=200 ms" timeout=1.5
+{"type":"eval","request":1,"source":"'back'"}
+expect eval_result request=1 value=back
+
+# A script that waits in a dialog is answered after it, and those after it wait for that.
+{"type":"eval","request":1,"source":"confirm('sure?')"}
+expect dialog kind=confirm
+{"type":"eval","request":2,"source":"'after'"}
+expect-no eval_result 0.5
+{"type":"dialog_closed","id":"$id","accepted":true}
+expect eval_result request=1 value=true
+expect eval_result request=2 value=after
+
+# Another document ends what waits; each request is answered once.
+{"type":"eval","request":1,"source":"new Promise(() => {})"}
+{"type":"eval","request":2,"source":"new Promise(() => {})"}
+{"type":"load","url":"$pages/text.html"}
+expect error request=1 "message~=another document"
+expect error request=2 "message~=another document"
+expect-no error 0.5
+{"type":"eval","request":1,"source":"typeof later"}
+expect eval_result request=1 value=undefined
+# So does leaving the page from the script, whose own value comes first.
+{"type":"eval","request":1,"source":"location.reload(); 'going'"}
+expect eval_result request=1 value=going
+
+# A load that finishes tells so after its state, one that is stopped does not.
+sleep 0.5
+{"type":"load","url":"$pages/eval.html"}
+expect load_finished url~=eval.html
+sleep 0.5
+{"type":"load_html","html":"<title>From a string</title>"}
+expect state "title=From a string" loading=false
+expect load_finished
+{"type":"eval","request":1,"source":"[document.title, location.href, origin]"}
+expect eval_result request=1 value.0="From a string"
+
+# An error that answers a screenshot or a selection names its request.
+{"type":"screenshot","request":3,"kind":"none"}
+expect error request=3 message~=kind
+{"type":"screenshot","request":4,"kind":"visible","path":"/nonexistent/a.png"}
+expect error request=4 "message~=cannot save"
+{"type":"request_source","request":5}
+expect error request=5
+{"type":"request_selection","request":6}
+expect selection request=6
+
+# A lone surrogate in a message is one replacement character.
+{"type":"eval","request":1,"source":"throw 'a\\ud800b'"}
+expect error request=1 message=a�b
+{"type":"eval","request":1,"source":"1","timeout":null}
+expect eval_result request=1 value=1
+
+# The answers of a view that closes come before its view_closed.
+{"type":"eval","request":1,"source":"new Promise(() => {})"}
+{"type":"close_view"}
+expect-order error view_closed

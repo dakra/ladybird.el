@@ -1221,6 +1221,60 @@ session.  A canvas of the first frame's size is attached to view 1."
       (should (= (hash-table-count (ladybird--conn-pending conn)) 0))
       (should (/= id (ladybird--request conn "screenshot" nil #'ignore))))))
 
+(ert-deftest ladybird-conn-test-request-lost ()
+  ;; The callbacks of requests hear of a lost connection, once, and an
+  ;; error in one does not keep the others from it.  That of a
+  ;; `create_view' does not: its buffer asks again.
+  (dolist (lose '(ladybird--drop ladybird--disconnect))
+    (ladybird-test-with-env
+      (let* ((conn (ladybird-test-connect))
+             (answers nil)
+             (callback (lambda (msg)
+                         (push (cons (ladybird--conn-state conn) msg) answers)
+                         (error "Boom"))))
+        (ladybird--request conn "eval" '((view . 1)) callback)
+        (ladybird--request conn "create_view" nil
+                           (lambda (_) (push 'create-view answers)))
+        (ladybird--request conn "screenshot" '((view . 1)) callback)
+        (funcall lose conn)
+        (should (equal answers
+                       (make-list 2 '(closed (type . "error")
+                                             (message . "the connection to test was lost")))))
+        (should (= (hash-table-count (ladybird--conn-pending conn)) 0))
+        (ladybird--disconnect conn)
+        (should (= (length answers) 2))))))
+
+(ert-deftest ladybird-conn-test-request-not-sent ()
+  ;; A request that cannot be written is answered too, but for that of a
+  ;; buffer that waits for its view.
+  (pcase-dolist (`(,function . ,stand-in)
+                 `((ladybird--write . ,(lambda (&rest _) (error "Broken pipe")))
+                   ;; The process is dead and its sentinel has yet to run.
+                   (process-live-p . ,#'ignore)))
+    (ladybird-test-with-env
+      (let ((conn (ladybird-test-connect))
+            (answers nil))
+        (cl-letf (((symbol-function function) stand-in))
+          (ladybird--request conn "eval" '((view . 1))
+                             (lambda (msg) (push (alist-get 'message msg) answers)))
+          (setf (ladybird--conn-state conn) 'ready)
+          (ladybird--request conn "create_view" nil
+                             (lambda (_) (push 'create-view answers))))
+        (should (equal answers '("the connection to test was lost")))
+        (should (= (hash-table-count (ladybird--conn-pending conn)) 0))))))
+
+(ert-deftest ladybird-conn-test-request-not-json ()
+  ;; A value that is no JSON is an error of the caller, not of the connection.
+  (ladybird-test-with-env
+    (let ((conn (ladybird-test-connect))
+          (called nil))
+      (should-error (ladybird--request conn "eval" `((args . [,(current-buffer)]))
+                                       (lambda (_) (setq called t))))
+      (should-not called)
+      (should (ladybird--ready-p conn))
+      (should (= (hash-table-count (ladybird--conn-pending conn)) 0))
+      (should-not (ladybird-test-sent)))))
+
 (ert-deftest ladybird-conn-test-send-states ()
   (ladybird-test-with-env
     (let ((conn (ladybird--connect ladybird-test-host #'ignore))

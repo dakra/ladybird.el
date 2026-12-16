@@ -1,0 +1,10 @@
+# Run while something kills the page's WebContent process after the echo.
+{"type":"eval","request":1,"source":"new Promise(() => {})"}
+echo eval is waiting
+expect error request=1 message~=crashed timeout=20
+expect crashed
+sleep 1
+{"type":"load","url":"$pages/eval.html"}
+expect load_finished url~=eval.html
+{"type":"eval","request":2,"source":"document.title"}
+expect eval_result request=2 value=Eval

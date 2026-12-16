@@ -2839,6 +2839,260 @@ Buffers of files in `dir' are killed afterwards."
                                (path . "/tmp/shot.png"))))
                      '("ladybird: screenshot saved on test as /tmp/shot.png"))))))
 
+(ert-deftest ladybird-render-test-screenshot-callback ()
+  (ladybird-render-test-with-view
+    (let* ((answers nil)
+           (callback (lambda (path error) (push (list path error) answers)))
+           (answer (lambda (type &rest fields)
+                     (ladybird-test-receive
+                      conn `((type . ,type) (view . 1)
+                             (request . ,(alist-get 'request (car ladybird-test-sent)))
+                             ,@fields)))))
+      (ladybird-screenshot nil "visible" callback)
+      (should-not (assq 'path (car ladybird-test-sent)))
+      (funcall answer "screenshot_saved" '(path . "/tmp/a.png"))
+      (ladybird-screenshot nil "visible" callback)
+      (funcall answer "error" '(message . "no frame"))
+      (should (equal answers '((nil "no frame") ("/tmp/a.png" nil))))
+      ;; Without one the echo area has the error.
+      (ladybird-screenshot nil "visible")
+      (should (equal (ladybird-render-test-messages
+                       (funcall answer "error" '(message . "no frame")))
+                     '("ladybird: no frame")))
+      (ladybird-copy-selection)
+      (should (equal (ladybird-render-test-messages
+                       (funcall answer "error" '(message . "no selection")))
+                     '("ladybird: no selection"))))))
+
+(defmacro ladybird-render-test-with-eval (&rest body)
+  "Run BODY as `ladybird-render-test-with-view' does, on a server with eval.
+`answers' has the argument lists of `callback', newest first, and
+`answer' answers the last message sent with a message of its first
+argument as type and the others as fields."
+  (declare (indent 0) (debug t))
+  `(ladybird-render-test-with-view
+     (push '(features . ["hints" "eval"]) (ladybird--conn-server-info conn))
+     (let* ((answers nil)
+            (callback (lambda (&rest arguments) (push arguments answers)))
+            (answer (lambda (type &rest fields)
+                      (ladybird-test-receive
+                       conn `((type . ,type) (view . 1)
+                              (request . ,(alist-get 'request
+                                                     (car ladybird-test-sent)))
+                              ,@fields)))))
+       (ignore answers callback answer)
+       ,@body)))
+
+(ert-deftest ladybird-render-test-eval ()
+  (ladybird-render-test-with-eval
+    (should-not (ladybird-eval "document.title" callback))
+    (should (equal (map-delete (copy-alist (car (ladybird-test-sent))) 'request)
+                   '((type . "eval") (view . 1) (source . "document.title"))))
+    ;; The value arrives in the page buffer.
+    (with-temp-buffer
+      (funcall answer "eval_result"
+               '(value . ((a . [1 :null :false t]) (b . "é")))))
+    (should (equal answers '((((a . [1 nil nil t]) (b . "é")) nil))))
+    (ladybird-eval "nowhere" callback)
+    (funcall answer "error" '(message . "ReferenceError: no"))
+    (should (equal (car answers) '(nil "ReferenceError: no")))
+    (let ((seen nil))
+      (ladybird-eval "1" (lambda (&rest _) (setq seen (current-buffer))))
+      (with-temp-buffer
+        (funcall answer "eval_result" '(value . 1)))
+      (should (eq seen buffer)))
+    ;; Arguments and the time in milliseconds.
+    (ladybird-eval "f" callback '("a.next" nil 5 ((k . "v")) [1]) 0.25)
+    (should (equal (map-delete (copy-alist (car ladybird-test-sent)) 'request)
+                   '((type . "eval") (view . 1) (source . "f")
+                     (args . ["a.next" nil 5 ((k . "v")) [1]]) (timeout . 250))))
+    ;; Without a callback only an error is told.
+    (ladybird-eval "1")
+    (should-not (ladybird-render-test-messages
+                  (funcall answer "eval_result" '(value . 1))))
+    (ladybird-eval "1")
+    (should (equal (ladybird-render-test-messages
+                     (funcall answer "error" '(message . "100% wrong")))
+                   '("ladybird: 100% wrong")))
+    ;; Arguments that are no JSON leave the connection alone.
+    (should-error (ladybird-eval "f" callback (list buffer)))
+    (should (ladybird--ready-p conn))))
+
+(ert-deftest ladybird-render-test-eval-page ()
+  ;; Away from a page buffer the page used last is meant.
+  (ladybird-render-test-with-eval
+    (with-temp-buffer
+      (dolist (call (list (lambda () (ladybird-eval "1"))
+                          (lambda () (ladybird-eval-sync "1"))
+                          (lambda () (ladybird-load-html "a"))
+                          (lambda () (ladybird-screenshot nil "full"))
+                          #'ladybird-current-url #'ladybird-current-title))
+        (should-error (funcall call) :type 'user-error))
+      (should-not (ladybird-test-sent))
+      (setq ladybird--last-buffer buffer)
+      (ladybird-eval "1" callback)
+      (ladybird-load-html "<p>é")
+      (should (equal (mapcar (lambda (m) (map-delete (copy-alist m) 'request))
+                             (ladybird-test-sent))
+                     '(((type . "eval") (view . 1) (source . "1"))
+                       ((type . "load_html") (view . 1) (html . "<p>é")))))
+      (ladybird-test-receive conn (ladybird-render-test-state))
+      (ladybird--drop conn)
+      (should (equal answers '((nil "the connection to test was lost"))))
+      ;; The page has its URL and title while the connection is down.
+      (should-error (ladybird-eval "1") :type 'user-error)
+      (should (equal (ladybird-current-url) "mock://one"))
+      (should (equal (ladybird-current-title) "One"))))
+  ;; The callback of a page whose buffer is killed is called too.
+  (ladybird-render-test-with-eval
+    (ladybird-eval "1" callback)
+    (kill-buffer buffer)
+    (should (equal answers '((nil "the connection to test was lost")))))
+  ;; A server without eval is not asked.
+  (ladybird-render-test-with-view
+    (should-error (ladybird-eval "1") :type 'user-error)
+    (should-not (ladybird-test-sent))))
+
+(ert-deftest ladybird-render-test-eval-command ()
+  (ladybird-render-test-with-eval
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "1")))
+      (call-interactively #'ladybird-eval))
+    (should (equal (ladybird-render-test-messages
+                     (funcall answer "error" '(message . "TypeError: no")))
+                   '("ladybird: TypeError: no")))
+    (let ((shown nil))
+      (cl-letf (((symbol-function 'display-message-or-buffer)
+                 (lambda (text &rest _) (push text shown))))
+        (ladybird--show-value '((a . [1 nil])) nil)
+        (ladybird--show-value "%s" nil))
+      (should (equal shown '("\"%s\"" "((a . [1 nil]))"))))))
+
+(ert-deftest ladybird-render-test-page-hooks ()
+  (ladybird-render-test-with-view
+    (let* ((calls nil)
+           (record (lambda (name)
+                     (lambda (&rest arguments)
+                       (push (cons name arguments) calls)
+                       (should (eq (current-buffer) buffer)))))
+           (ladybird-console-buffer " *ladybird-test-console*")
+           (ladybird-load-finished-functions
+            (list (lambda (_) (error "Boom")) (funcall record 'finished)))
+           (ladybird-url-changed-functions (list (funcall record 'url)))
+           (ladybird-title-changed-functions (list (funcall record 'title)))
+           (ladybird-console-functions (list (funcall record 'console)))
+           (ladybird-view-closed-functions (list (funcall record 'closed)))
+           (receive (lambda (&rest messages)
+                      (setq calls nil)
+                      (with-temp-buffer
+                        (apply #'ladybird-test-receive conn messages))
+                      (reverse calls))))
+      (should (equal (funcall receive (ladybird-render-test-state))
+                     '((url "mock://one") (title "One"))))
+      (should-not (funcall receive (ladybird-render-test-state '(loading . t))))
+      (should (equal (funcall receive (ladybird-render-test-state '(title . "Two")))
+                     '((title "Two"))))
+      (should (equal (ladybird-render-test-messages
+                       (should (equal (funcall receive
+                                               '((type . "load_finished") (view . 1)
+                                                 (url . "mock://one")))
+                                      '((finished "mock://one")))))
+                     '("ladybird-load-finished-functions: (error \"Boom\")")))
+      (unwind-protect
+          (should (equal (funcall receive '((type . "console") (view . 1)
+                                            (level . "warn") (text . "careful")))
+                         '((console "warn" "careful"))))
+        (kill-buffer ladybird-console-buffer))
+      ;; A view without a buffer calls nothing.
+      (should-not (funcall receive '((type . "load_finished") (view . 2)
+                                     (url . "mock://two"))))
+      (should (equal (funcall receive '((type . "view_closed") (view . 1)
+                                        (reason . "closed")))
+                     '((closed "closed"))))
+      (should-not (buffer-live-p buffer)))))
+
+(ert-deftest ladybird-render-test-page-hook-kills ()
+  (ladybird-render-test-with-view
+    (let ((ladybird-url-changed-functions (list (lambda (_) (kill-buffer))))
+          (ladybird-title-changed-functions (list (lambda (_) (ert-fail "called")))))
+      (should-not (ladybird-render-test-messages
+                    (ladybird-test-receive conn (ladybird-render-test-state))))
+      (should-not (buffer-live-p buffer))))
+  ;; The server is not asked to close a view that is closed.
+  (ladybird-render-test-with-view
+    (let ((ladybird-view-closed-functions (list (lambda (_) (kill-buffer)))))
+      (ladybird-test-receive conn (ladybird-render-test-state)
+                             '((type . "view_closed") (view . 1) (reason . "client")))
+      (should-not (buffer-live-p buffer))
+      (should-not (ladybird-test-sent "close_view")))))
+
+(ert-deftest ladybird-render-test-create-view-not-sent ()
+  ;; A buffer whose `create_view' cannot be written stays and asks again.
+  (ladybird-render-test-with-view
+    (let ((new (ladybird--make-view-buffer conn nil "mock://two")))
+      (cl-letf (((symbol-function 'ladybird--write)
+                 (lambda (&rest _) (error "Broken pipe"))))
+        (with-current-buffer new
+          (ladybird--create-view)
+          (should-not ladybird--creating)))
+      (should (buffer-live-p new)))))
+
+(ert-deftest ladybird-render-test-screenshot-path ()
+  ;; The directory of the buffer the caller is in counts.
+  (ladybird-render-test-with-view
+    (setq default-directory "/page/"
+          ladybird--last-buffer buffer)
+    (cl-letf (((symbol-function 'ladybird--local-server-p) #'always))
+      (with-temp-buffer
+        (setq default-directory "/caller/")
+        (ladybird-screenshot "shot.png" "visible")))
+    (should (equal (alist-get 'path (car ladybird-test-sent)) "/caller/shot.png"))))
+
+(ert-deftest ladybird-render-test-bookmark ()
+  (require 'bookmark)
+  (ladybird-render-test-with-view
+    (setq ladybird--host '("one" (:kind ssh :host "one")))
+    (let ((record (funcall bookmark-make-record-function)))
+      (should (equal record '("mock://one" (location . "mock://one") (host . "one")
+                              (handler . ladybird-bookmark-jump))))
+      (ladybird-test-receive conn (ladybird-render-test-state '(title . "A\nb")))
+      (should (equal (car (funcall bookmark-make-record-function)) "A b"))
+      ;; The page opens on its host and the command that jumps shows it.
+      (let ((bookmark-alist (list record))
+            (bookmark-use-annotations nil)
+            (ladybird-hosts '(("one" . "ssh:one")))
+            (opened nil)
+            (page (generate-new-buffer " *ladybird-test-page*")))
+        (unwind-protect
+            (save-window-excursion
+              (delete-other-windows)
+              (cl-letf (((symbol-function 'ladybird--open)
+                         (lambda (&rest arguments)
+                           (push arguments opened)
+                           (switch-to-buffer page))))
+                (let ((before (window-buffer)))
+                  (bookmark-jump-other-window "mock://one")
+                  (should (equal opened
+                                 '(("mock://one" ("one" (:kind ssh :host "one"))))))
+                  (should (eq (window-buffer) page))
+                  (should (eq (window-buffer (next-window)) before)))))
+          (kill-buffer page))))))
+
+(ert-deftest ladybird-render-test-org-link ()
+  (require 'ladybird-org)
+  (defvar org-stored-links)
+  (defvar org-store-link-plist)
+  (ladybird-render-test-with-view
+    (let ((org-stored-links nil)
+          (org-store-link-plist nil))
+      (ladybird-test-receive conn (ladybird-render-test-state
+                                   '(url . "https://mock.invalid/a?b=c")
+                                   '(title . "A [title]")))
+      (call-interactively #'org-store-link)
+      (should (equal org-stored-links
+                     '(("https://mock.invalid/a?b=c" "A [title]"))))
+      (with-temp-buffer
+        (should-not (ladybird-org-store-link))))))
+
 (ert-deftest ladybird-render-test-toggle-console ()
   (ladybird-render-test-with-view
     (let ((ladybird-console-buffer " *ladybird-test-console*"))
@@ -6660,6 +6914,63 @@ returns once the server has seen the child go."
         (mapc #'kill-buffer (ladybird--buffers))
         (delete-file log)))))
 
+(ert-deftest ladybird-mock-test-eval ()
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (let* ((log (make-temp-file "ladybird-mock" nil ".log"))
+         (ladybird--conns nil)
+         (ladybird--keepalive-timer nil)
+         (ladybird--last-buffer nil)
+         (ladybird-device-pixel-ratio 1.0)
+         (inhibit-message t)
+         (events nil)
+         (answers nil)
+         (callback (lambda (value error) (push (or error value) answers)))
+         (ladybird-load-finished-functions
+          (list (lambda (url)
+                  (push url events)
+                  ;; Waiting here would never end.
+                  (push (condition-case err
+                            (ladybird-eval-sync "document.title")
+                          (error (car err)))
+                        events)
+                  (ladybird-eval "document.title"
+                                 (lambda (title _) (push title events))))))
+         buffer)
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (setq buffer (ladybird "mock://one" (ladybird-test-mock-host log)))
+            (ladybird-test-wait (buffer-local-value 'ladybird--conn buffer)
+                                (lambda () (= (length events) 3)))
+            (should (equal events '("Mock: mock://one" error "mock://one")))
+            (setq ladybird-load-finished-functions nil)
+            ;; As from emacsclient, in a buffer that shows no page.
+            (with-temp-buffer
+              (should (equal (ladybird-eval-sync "document.title") "Mock: mock://one"))
+              (should (equal (ladybird-eval-sync "{\"a\":[1,null],\"b\":{\"request\":1}}")
+                             '((a . [1 nil]) (b . ((request . 1))))))
+              (should (equal (ladybird-eval-sync "f" '("é" nil ((a . 1.5))))
+                             ["é" nil ((a . 1.5))]))
+              (should-not (ladybird-eval-sync "null"))
+              (should (equal (should-error (ladybird-eval-sync "mock.throw"))
+                             '(error "Error: mock error")))
+              (should (equal (should-error (ladybird-eval-sync "mock.hang" nil 0.1))
+                             '(error "the script gave no value within 100 ms"))))
+            ;; Another page ends what waits, as does the end of the connection.
+            (with-current-buffer buffer
+              (ladybird-eval "mock.hang" callback)
+              (ladybird-goto-url "mock://two")
+              (ladybird-test-wait ladybird--conn (lambda () answers))
+              (should (equal answers '("the page went to another document")))
+              (ladybird-eval "mock.hang" callback)
+              (ladybird-eval "mock.disconnect" callback)
+              (ladybird-test-wait ladybird--conn (lambda () (cddr answers)))
+              (should (equal (take 2 answers)
+                             (make-list 2 "the connection to mock was lost")))))
+        (mapc #'kill-buffer (ladybird--buffers))
+        (delete-file log)))))
+
 (ert-deftest ladybird-mock-test-no-hints ()
   ;; A server whose welcome lacks the feature gets nothing.
   :tags '(mock)
@@ -6675,10 +6986,12 @@ returns once the server has seen the child go."
       (unwind-protect
           (progn
             (setq buffer (ladybird "mock://one"
-                                   (ladybird-test-mock-host log "--no-hints")))
+                                   (ladybird-test-mock-host log "--no-hints"
+                                                            "--no-eval")))
             (with-current-buffer buffer
               (ladybird-test-wait ladybird--conn (lambda () ladybird--canvas))
               (should-error (ladybird-follow-hint) :type 'user-error)
+              (should-error (ladybird-eval "1") :type 'user-error)
               (should-not ladybird--hint)
               (ladybird--request ladybird--conn "request_selection"
                                  `((view . ,ladybird--view)) #'ignore)
@@ -6687,7 +7000,8 @@ returns once the server has seen the child go."
                (lambda () (seq-find (lambda (m) (equal (alist-get 'type m)
                                                        "request_selection"))
                                     (ladybird-test-log log))))
-              (should-not (seq-find (lambda (m) (equal (alist-get 'type m) "hints"))
+              (should-not (seq-find (lambda (m)
+                                      (member (alist-get 'type m) '("hints" "eval")))
                                     (ladybird-test-log log)))))
         (mapc #'kill-buffer (ladybird--buffers))
         (delete-file log)))))

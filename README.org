@@ -52,7 +52,7 @@ both servers over all four connections (=live-popups=): a link with =target=_bla
 a blocked popup, and a hinted click.
 
 Not there yet: view source, uploads from this machine (the file picker returns paths on
-the server's machine), downloads, bookmarks and profiles.
+the server's machine), downloads and profiles.
 
 * Requirements
 
@@ -680,6 +680,95 @@ fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line or the li
 The header line shows the page's URL first, at least its scheme and host, then the
 title in the room that is left.
 
+* Bookmarks and Org links
+
+=C-x r m= (=bookmark-set=) in a page buffer bookmarks the page under its title, and
+=C-x r b= (=bookmark-jump=) opens it in a new page buffer.  The bookmark keeps the label
+the page's host has in =ladybird-hosts= and opens there; a page of the local server opens
+where =M-x ladybird= opens pages.
+
+=lisp/ladybird-org.el= makes =org-store-link= in a page buffer store the page's URL, with
+its title as the description.  It is enabled with
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org (require 'ladybird-org))
+#+end_src
+
+* Pages from Lisp
+
+These functions act on the page of the current buffer or, called in a buffer that shows
+no page, on the page used last.  Without one they signal an error, and those that need the
+server also while its connection is down.
+
+| Function                                         | What it does                                    |
+|--------------------------------------------------+-------------------------------------------------|
+| =(ladybird-eval SOURCE &optional CALLBACK ARGS TIMEOUT)= | run JavaScript in the page and call CALLBACK with its value |
+| =(ladybird-eval-sync SOURCE &optional ARGS TIMEOUT)= | run it, wait for the value and return it    |
+| =(ladybird-current-url)=, =(ladybird-current-title)= | the page's URL and title                    |
+| =(ladybird-load-html HTML)=                      | show a string of HTML                           |
+| =(ladybird-screenshot PATH KIND &optional CALLBACK)= | save a PNG of the page: KIND ="visible"= or ="full"=, PATH nil for a file the server chooses |
+
+The value of a script is that of its last expression, as in a browser's console, and a
+promise is awaited.  It arrives as Lisp: an object as an alist, an array as a vector, and
+null, false and undefined as nil.  ARGS are passed to the script as data, so nothing has
+to be quoted into it; the script is a function then.
+
+#+begin_src emacs-lisp
+(ladybird-eval-sync "document.title")
+
+;; Click what a selector finds.
+(ladybird-eval-sync "(s) => { document.querySelector(s).click(); }" '("button.more"))
+
+;; The links of a page, without waiting for them.
+(ladybird-eval "[...document.links].map(a => a.href)"
+               (lambda (links error)
+                 (if error (message "%s" error) (message "%d links" (length links)))))
+
+;; The file of a screenshot.
+(ladybird-screenshot nil "visible" (lambda (path error) (message "%s" (or path error))))
+#+end_src
+
+CALLBACK gets the value and nil, or nil and what went wrong: an error of the script, no
+value in time (30 seconds, TIMEOUT for another number), another page in the buffer, a
+crash, a closed page or a lost connection.  =ladybird-eval-sync= signals that as an error
+and waits 5 seconds by default.  A click made by a script is not one of the user: the page
+gets no user activation from it, so it may not open windows, for example.  Frames from
+other sites are out of a script's reach.  The page can make the value anything, so it is
+not to be trusted.
+
+A page in no window renders nothing: a ="visible"= screenshot of it has what a window
+showed last, or fails if none did, and a ="full"= one is saved once a window shows it.
+
+=M-x ladybird-eval= reads a script in the minibuffer and shows its value.  It needs a
+server whose welcome lists the =eval= feature.
+
+A program outside Emacs, an agent for example, gets at the page through =emacsclient=:
+
+#+begin_src sh
+emacsclient --eval '(ladybird-eval-sync "document.body.innerText")'
+#+end_src
+
+The hooks say what a page does.  Their functions are called in the page buffer:
+
+| Hook                               | Called with                                                   |
+|------------------------------------+---------------------------------------------------------------|
+| =ladybird-load-finished-functions= | the URL, when a page has loaded or its load ended in an error |
+| =ladybird-url-changed-functions=   | the new URL, which changes as a load starts                   |
+| =ladybird-title-changed-functions= | the new title                                                 |
+| =ladybird-console-functions=       | the level and the text of console output, while =C-c C-t= has it on |
+| =ladybird-view-closed-functions=   | the reason, when the page was closed, before its buffer goes  |
+| =ladybird-field-focus-functions=   | whether a text field has the focus, and whether the user gave it |
+
+#+begin_src emacs-lisp
+(add-hook 'ladybird-load-finished-functions
+          (lambda (url)
+            (when (string-prefix-p "https://news.example/" url)
+              (ladybird-eval "document.querySelector('#banner')?.remove()"))))
+#+end_src
+
+The hooks run in a process filter, as callbacks mostly do, and waiting is not possible
+there: =ladybird-eval= works, =ladybird-eval-sync= signals an error.
+
 * Display resolution
 
 =ladybird-device-pixel-ratio= is the number of device pixels the server renders per Emacs
@@ -724,6 +813,7 @@ Elsewhere the default is nil.
 | =ladybird-emacs-keys=               | =<f1>= =<f3>= =<f4>= =<f10>= =<f11>= | keys that keep their Emacs meaning |
 | =ladybird-initial-mode=             | =command=          | =command= or =page=: where a new buffer's keys go |
 | =ladybird-field-focus-functions=    | see above          | called when a text field gets or loses the focus  |
+| =ladybird-load-finished-functions=, =ladybird-url-changed-functions=, =ladybird-title-changed-functions=, =ladybird-console-functions=, =ladybird-view-closed-functions= | nil | see [[*Pages from Lisp][Pages from Lisp]] |
 | =ladybird-keep-view-on-kill=        | nil                | leave the page open when its buffer is killed     |
 | =ladybird-new-page-display=         | =selected-window=  | where a page a command opens appears: =selected-window=, =other-window=, =background= |
 | =ladybird-hint-alphabet=            | ="asdfghjkl"=      | characters of the labels of =C-c C-o=; 2 to 36 of a-z and 0-9 |
@@ -791,7 +881,8 @@ python3 -I tools/mock-server.py --help
 - =lisp/ladybird-conn.el= has the hosts, the transports, the connection state machine and
   the dispatch of incoming records.
 - =lisp/ladybird.el= has the major mode, the canvas and its sizing, input, the page's
-  dialogs and the commands.
+  dialogs, the commands and the functions for Lisp.
+- =lisp/ladybird-org.el= stores Org links to pages.
 - =src/= is the native module: it parses the stream, decodes zstd and shared memory
   frames and copies pixels into the canvas.
 - =test/ladybird-fake-module.el= implements the module's functions in Lisp; the ERT tests

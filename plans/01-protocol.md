@@ -101,7 +101,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints"],"max_views":16,
+ "features":["hints","eval"],"max_views":16,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
            "width":1600,"height":1000,"dpr":2.0}]}
@@ -110,8 +110,8 @@ Server answers:
 `encoding` is the one the server will use; `shm` is `true` when both sides agreed to
 use shared memory (the segment itself is announced with `shm` messages, §4.3). `log` is
 the server's log file on its machine. `features` names the optional parts of the
-protocol the server implements (`"hints"`, §6.1); a server without any may leave it
-out. `max_views` is the number of views the server can have at a time (§3). `popups` in
+protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2); a server without any
+may leave it out. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
 
@@ -147,8 +147,8 @@ that has no bands stalls that view alone. Hiding or closing a view, and a crash 
 WebContent, end its frame early: the bands still to come are not sent, another view's
 frame can follow, and the view's next frame is a full one.
 
-When the connection is busy the server keeps only the latest `state`, `cursor`,
-`link_hover`, `tooltip`, `favicon`, `background_color` and `ime` of a view, so a page
+When the connection is busy the server keeps only the latest `state`, `load_finished`,
+`cursor`, `link_hover`, `tooltip`, `favicon`, `background_color` and `ime` of a view, so a page
 that changes them in a loop does not fill it.
 
 All viewports of a server together have at most 256 000 000 device pixels. A
@@ -174,6 +174,7 @@ input and output until the client disconnects.
 | `popup_blocked` | `view`, `url` (null when unknown) | A page tried to open a window with user activation (also middle click and "open in new tab") and the server made no view for it (§3.1); the client may offer to `create_view` with that URL. Ladybird drops popups without user activation silently |
 | `view_closed` | `view`, `reason` (`"closed"`, `"crashed"`, `"client"`) | |
 | `state` | `view`, `url`, `title`, `loading`, `can_go_back`, `can_go_forward`, `zoom` | Whole state, sent whenever any of it changes. Sending the whole thing keeps the client stateless |
+| `load_finished` | `view`, `url` | A load of the page is over; the `state` sent before it has the page's URL and title and `loading` false, unless another load has started. Also sent for a load that was cancelled and for one that ended on an error page, but not after `stop`, nor for a load that another one replaced |
 | `crashed` | `view`, `reason` | WebContent died; the view shows Ladybird's crash page and keeps working |
 
 ### 3.1 Views opened by pages
@@ -370,7 +371,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
 | `paste` | `view`, `text` | Paste `text` at the caret (Emacs owns the clipboard) |
 | `request_selection` | `view`, `request` | Server answers `selection` `{view, request, text}` |
-| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server) |
+| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). Of a hidden view `"visible"` is the last frame it had, an `error` if it had none, and `"full"` waits until the view is visible, or ends in an `error` when a page of another process takes over, WebContent crashes or the view closes before that |
 | `set_console` | `view`, `enabled` | Turns `console` messages on or off |
 
 | Server → client | Fields | Meaning |
@@ -384,7 +385,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `ime` | `view`, `enabled`, `activation`, `caret`: `{x,y,width,height}` or null | `enabled` is true while a mutable textarea, a mutable input of a type with a text field (text, search, tel, url, email, password, number), or an editable element or document has the focus; `activation` is true while the focused document has transient user activation (a key or button pressed in it or in a related frame, a hint chosen or a paste, in the last few seconds), so false for a focus moved by autofocus or a script alone. Sent after input events, paste, IME edits, a focus move, a change of whether the focused element takes text and a new active document, and not when it would repeat the last `ime` sent; to a new client and on `set_focus` true it is sent even then, with the `activation` of the last state. A focus that a key in one document moves into a cross-origin frame has no `activation` there. `caret` places the Emacs cursor / IME candidate window |
 | `clipboard` | `view`, `text` | The page put text on the clipboard (cut, copy, `navigator.clipboard`); the client adds it to the kill ring |
 | `console` | `view`, `level`, `text` | Page console output, when enabled |
-| `error` | `view`, `message` | A command failed (bad URL, unknown view, unsupported in v1). Informational |
+| `error` | `view`, `message`, `request` (when it answers a message that has one) | A command failed (bad URL, unknown view, unsupported in v1). With a `request` it is the answer to that message (§8), otherwise informational |
 
 `request_source` is **v2**: Ladybird's `get_source()` opens a view-source tab, which a
 headless view cannot show. v2 will define it as serialized DOM or page text.
@@ -469,6 +470,54 @@ Rules:
   page's content; the client treats them like any other strings from a page, and
   loads a `url` the user chose under the rules it has for a link the user clicked.
 
+### 6.2 Eval
+
+`eval` runs a script in the page and returns its value. A server that implements it lists
+`"eval"` in `welcome.features` (§2).
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `eval` | `view`, `request`, `source`, `args` (optional array), `timeout` (optional, milliseconds) | Run `source` in the page and answer `eval_result`, or `error` with the `request` |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `eval_result` | `view`, `request`, `value` | `value` is the script's value as JSON |
+
+```json
+{"type":"eval","view":1,"request":7,"source":"document.title"}
+{"type":"eval_result","view":1,"request":7,"value":"Ladybird"}
+{"type":"eval","view":1,"request":8,"source":"(sel) => document.querySelector(sel).href","args":["a.next"]}
+```
+
+Rules:
+
+- `source` runs as a classic script of the active top-level document, with the globals of
+  the page's own scripts. Its value is that of its last expression, as in a console:
+  `document.title`, without a `return`. What it declares at the top level stays in the
+  page, so a second `let` or `const` of a name is a syntax error.
+- With `args`, `source` is an expression whose value is a function, which is called with
+  the items of `args`. Nothing has to be quoted into `source` then. A key `__proto__` of
+  an object in `args` sets its prototype, as in an object literal.
+- A promise is awaited. `await` at the top level is a syntax error; an `async` function
+  that is called can use it.
+- `value` is what `JSON.stringify` makes of the value, and null where that is nothing
+  (`undefined`, a function). A lone surrogate in a string becomes U+FFFD.
+- `error` answers a script that throws or whose promise is rejected, with the name and
+  the message of the error it threw, or a string for another value; a syntax error; a value `JSON.stringify` throws for (a
+  cycle, a BigInt), one whose JSON is longer than 16 MiB or nested deeper than the server
+  reads; a timeout; a crash of WebContent, another document becoming active and the view
+  closing before the script is done; and a document that may run no scripts. A result is
+  never cut.
+- `timeout` is the time the answer may take, 30 000 unless given and brought within 1 to
+  3 600 000. The server keeps it also when the page hangs. A script that takes longer is
+  not stopped, its value is dropped.
+- A script that waits in a dialog it opened (§7) is answered once the dialog is closed.
+- The page's error handlers and console hear of what a script throws.
+- The script gives the page no user activation. Documents of frames of another origin are
+  out of its reach, as they are for the page.
+- `value` is the page's content, and the page can make it anything: it can replace the
+  functions `source` calls. The client treats it like any other string from a page.
+
 ## 7. Dialogs and pickers
 
 Every request has an `id` the client echoes. The server leaves the page blocked until
@@ -492,6 +541,12 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 
 `error` (§6) reports a failed command; the connection stays up. Framing errors (§1)
 end the connection.
+
+`create_view`, `request_selection`, `screenshot` and `eval` take a `request`, an integer
+the client chooses. Each that has one is answered once, with its result or with an
+`error`, and the answer carries the `request`. The answers of a view that closes come
+before its `view_closed`. A connection that ends takes the answers still to come with it:
+the next client gets none of them.
 
 Limits the server enforces: every string that comes from a page (title, URL, dialog and
 console text, tooltip, selection, clipboard, select labels) is cut to 1 MiB of UTF-8 and
@@ -571,3 +626,6 @@ written against the draft; read their bodies with these corrections.
     of an absolute `TMPDIR` or `/tmp`, which the server creates with mode 0700 and
     refuses when it or its parent is not private; a client asked for the local server
     tries it before stdio, outside `XDG_RUNTIME_DIR` only in a private directory.
+20. Eval (§6.2): `eval`, `eval_result` and `"eval"` in `welcome.features`. `load_finished`
+    (§3). Every message with a `request` is answered once, and an `error` that answers it
+    carries the `request` (§8).

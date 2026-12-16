@@ -1,0 +1,9 @@
+# The next client gets no answer to what the one before it asked, and its own.
+{"type":"set_visibility","visible":true}
+expect-no eval_result 1.5
+expect-no screenshot_saved 0.1
+expect-no error 0.1
+{"type":"eval","request":1,"source":"1 + 1"}
+expect eval_result request=1 value=2
+{"type":"screenshot","request":2,"kind":"full","path":"$tmp/full.png"}
+expect screenshot_saved request=2

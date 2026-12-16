@@ -29,7 +29,7 @@ re-attachment to surviving views, ERT tests, a Python mock server, elate scenari
 
 Non-goals for v1: a tabs UI, view source (`request_source` is protocol v2), file
 uploads (the file picker returns server-side paths), downloads UI, IME caret placement,
-bookmarks, cookies/profile management, `context_menu_action`, TRAMP path translation,
+cookies/profile management, `context_menu_action`, TRAMP path translation,
 Windows.
 
 ## 2. Package layout, options, commands, keymaps
@@ -112,6 +112,8 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-select-all` (`C-x h` via `[remap mark-whole-buffer]`) | `edit select_all`. |
 | `ladybird-view-source` | v2 (section 6.10); not defined in v1. |
 | `ladybird-screenshot` (`S`) | `read-string` server path, `read-multiple-choice` visible/full. |
+| `ladybird-eval` | Reads JavaScript, `eval` (protocol §6.2), shows the value. From Lisp: `(ladybird-eval SOURCE CALLBACK ARGS TIMEOUT)`, `ladybird-eval-sync`. |
+| `bookmark-set`, `bookmark-jump` | `ladybird-bookmark-make-record` (title, URL, host label), `ladybird-bookmark-jump`. |
 | `ladybird-toggle-console` (`C-c C-t`) | `set_console`, pops the console buffer. |
 | `ladybird-new-buffer` (`c`) | New view on the same host with the current URL (like `xwidget-webkit-clone-and-split-*` without the split). |
 | `ladybird-quit` (`q`) | `quit-window`; `Q` = `ladybird-close` (sends `close_view`, kills buffer). |

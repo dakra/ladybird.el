@@ -1,0 +1,5 @@
+# The client leaves while a script runs and a screenshot is taken.
+{"type":"eval","request":1,"source":"new Promise(resolve => setTimeout(() => resolve('late'), 1000))"}
+# A hidden page takes no screenshot of the whole page until it is shown.
+{"type":"set_visibility","visible":false}
+{"type":"screenshot","request":2,"kind":"full"}

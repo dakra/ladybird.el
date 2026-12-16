@@ -30,6 +30,9 @@
 ;; package's commands are also under C-c: C-c C-l opens a URL, C-c C-o
 ;; follows a label, C-c C-b and C-c C-f go back and forward.  The mouse
 ;; and the wheel always go to the page.
+;;
+;; `ladybird-eval' and `ladybird-eval-sync' run JavaScript in a page, and
+;; hooks such as `ladybird-load-finished-functions' say what a page does.
 
 ;;; Code:
 
@@ -54,6 +57,7 @@
 (declare-function ladybird-module-repaint "ext:ladybird-module" (session view))
 
 (declare-function browse-url-interactive-arg "browse-url" (prompt))
+(declare-function bookmark-prop-get "bookmark" (bookmark-name-or-record prop))
 
 (defvar tooltip-mode)
 
@@ -266,6 +270,7 @@ has them set for a selected page window or a drag; else nil.")
 (defvar ladybird--last-buffer nil "The page buffer used last.")
 (defvar ladybird-url-history nil "History of URLs read by ladybird commands.")
 (defvar ladybird-find-history nil "History of strings searched for in pages.")
+(defvar ladybird-eval-history nil "History of JavaScript read by `ladybird-eval'.")
 (defvar ladybird--find-buffer nil "The page buffer `ladybird-find' searches.")
 (defvar ladybird--find-timer nil "Timer that sends the search string typed.")
 (defvar ladybird--find-overlay nil
@@ -327,6 +332,28 @@ FIELDS are the other fields, an alist.  Return non-nil if it was sent."
 (defun ladybird--url ()
   "Return the URL of the current buffer's page."
   (or (alist-get 'url ladybird--state) ladybird--url-at-create))
+
+(defun ladybird--feature-p (conn name)
+  "Return non-nil if CONN's server lists the feature NAME in its welcome."
+  (seq-contains-p (alist-get 'features (ladybird--conn-server-info conn)) name))
+
+(defun ladybird--run-function (function hook buffer &rest args)
+  "Call FUNCTION of HOOK with ARGS in BUFFER and report an error it signals.
+Return non-nil once BUFFER is dead, which ends `run-hook-wrapped'."
+  (if (not (buffer-live-p buffer))
+      t
+    (with-current-buffer buffer
+      (condition-case err
+          (apply function args)
+        (error (message "%s: %S" hook err))))
+    nil))
+
+(defun ladybird--run-functions (hook &rest args)
+  "Call the functions of HOOK with ARGS in the current page buffer.
+An error one signals is reported and the others still run; once one
+kills the buffer, the rest are not called."
+  (apply #'run-hook-wrapped hook #'ladybird--run-function hook (current-buffer)
+         args))
 
 (defun ladybird--clean (text)
   "Return TEXT, a string from a page, fit to show in Emacs.
@@ -957,7 +984,22 @@ later."
   (if-let* ((kept (assq (alist-get 'view msg) (ladybird--conn-kept conn))))
       (setcdr kept msg)
     (ladybird--with-view conn msg
-      (ladybird--apply-state msg))))
+      (let ((url (alist-get 'url ladybird--state))
+            (title (alist-get 'title ladybird--state)))
+        (ladybird--apply-state msg)
+        (unless (equal url (alist-get 'url msg))
+          (ladybird--run-functions 'ladybird-url-changed-functions
+                                   (alist-get 'url msg)))
+        (unless (or (not (buffer-live-p buffer))
+                    (equal title (alist-get 'title msg)))
+          (ladybird--run-functions 'ladybird-title-changed-functions
+                                   (alist-get 'title msg)))))))
+
+(ladybird--defhandler "load_finished" (conn msg)
+  "Run `ladybird-load-finished-functions' for the page of a view on CONN."
+  (ladybird--with-view conn msg
+    (ladybird--run-functions 'ladybird-load-finished-functions
+                             (alist-get 'url msg))))
 
 (ladybird--defhandler "view_closed" (conn msg)
   "Kill the buffer of a view the server closed on CONN.
@@ -977,12 +1019,15 @@ a buffer here is forgotten."
                   (message "ladybird: %s was closed by its page" (buffer-name))))
       (reason (message "ladybird: %s closed (%s)" (buffer-name) reason)))
     (ladybird--forget-view t)
-    ;; The page closes when it likes: the selection stays where the user
-    ;; has it, unless that window goes.
-    (save-selected-window
-      (dolist (window (get-buffer-window-list buffer nil t))
-        (quit-restore-window window)))
-    (kill-buffer buffer))
+    (ladybird--run-functions 'ladybird-view-closed-functions
+                             (alist-get 'reason msg))
+    (when (buffer-live-p buffer)
+      ;; The page closes when it likes: the selection stays where the
+      ;; user has it, unless that window goes.
+      (save-selected-window
+        (dolist (window (get-buffer-window-list buffer nil t))
+          (quit-restore-window window)))
+      (kill-buffer buffer)))
   (when (ladybird--conn-lingering conn)
     (ladybird--linger-end conn)))
 
@@ -1615,10 +1660,13 @@ event is handled as usual."
   (ladybird--request ladybird--conn "request_selection" `((view . ,ladybird--view))
                    (lambda (msg)
                      (let ((text (or (alist-get 'text msg) "")))
-                       (if (string-empty-p text)
-                           (message "The page has no selection")
-                         (kill-new text)
-                         (message "Copied the page's selection"))))))
+                       (cond
+                        ((equal (alist-get 'type msg) "error")
+                         (message "ladybird: %s" (alist-get 'message msg)))
+                        ((string-empty-p text)
+                         (message "The page has no selection"))
+                        (t (kill-new text)
+                           (message "Copied the page's selection")))))))
 
 (defun ladybird-select-all ()
   "Select everything in the page, or in its focused field."
@@ -1867,16 +1915,6 @@ field has the focus stays.  For `ladybird-field-focus-functions'."
   (cond (focused (ladybird--enter-field))
         ((eq ladybird--field-page-mode t) (ladybird-command-mode 1))))
 
-(defun ladybird--run-field-focus-function (function buffer &rest args)
-  "Call FUNCTION with ARGS in BUFFER and report an error it signals.
-Return non-nil once BUFFER is dead, which ends `run-hook-wrapped'."
-  (if (not (buffer-live-p buffer))
-      t
-    (with-current-buffer buffer
-      (with-demoted-errors "ladybird-field-focus-functions: %S"
-        (apply function args)))
-    nil))
-
 (defun ladybird--set-field-focus (enabled activation)
   "Take ENABLED and ACTIVATION of `ime' as the state of the page's fields.
 Run `ladybird-field-focus-functions' when that changes."
@@ -1887,9 +1925,8 @@ Run `ladybird-field-focus-functions' when that changes."
       (setq ladybird--field-focused focus)
       (when (and (not focus) (eq ladybird--field-page-mode 'hand))
         (setq ladybird--field-page-mode nil))
-      (run-hook-wrapped 'ladybird-field-focus-functions
-                        #'ladybird--run-field-focus-function
-                        (current-buffer) (and focus t) activation))))
+      (ladybird--run-functions 'ladybird-field-focus-functions
+                               (and focus t) activation))))
 
 (ladybird--defhandler "ime" (conn msg)
   "Follow the focus into and out of the text fields of a page on CONN.
@@ -1903,6 +1940,55 @@ See `ladybird-field-focus-functions'."
   (interactive nil ladybird-mode)
   (when ladybird-command-mode
     (ladybird-command-mode -1)))
+
+
+;;; Page hooks
+
+(defcustom ladybird-load-finished-functions nil
+  "Functions called when a page has finished loading, with its URL.
+Each is called in the page buffer, where the URL and the title are those
+of the page.  A load that was cancelled and one that ended on an error
+page call them too, one ended by `ladybird-stop' does not.
+
+Like those of the other hooks about pages the functions run in a
+process filter: they can call `ladybird-eval', but neither wait, as
+`ladybird-eval-sync' does, nor ask the user something.  An error one
+signals is reported and the others still run; once one kills the
+buffer, the rest are not called."
+  :type 'hook
+  :group 'ladybird)
+
+(defcustom ladybird-url-changed-functions nil
+  "Functions called when the URL of a page changes, with the new URL.
+A load changes the URL as it starts, when the buffer still shows the
+page before it; see `ladybird-load-finished-functions' for its end and
+for how the functions are called."
+  :type 'hook
+  :group 'ladybird)
+
+(defcustom ladybird-title-changed-functions nil
+  "Functions called when the title of a page changes, with the new title.
+See `ladybird-load-finished-functions' for how they are called."
+  :type 'hook
+  :group 'ladybird)
+
+(defcustom ladybird-console-functions nil
+  "Functions called with the console output of a page.
+The two arguments are strings: the level, one of \"log\", \"info\",
+\"warn\", \"error\", \"debug\" and \"trace\", and the text.  A page sends
+its output while `ladybird-toggle-console' has it on.  See
+`ladybird-load-finished-functions' for how they are called."
+  :type 'hook
+  :group 'ladybird)
+
+(defcustom ladybird-view-closed-functions nil
+  "Functions called when a page was closed, before its buffer is killed.
+The argument is the server's reason, \"closed\" for a page that closed
+itself.  The buffer still has the page's URL and title, but no page to
+run a script in.  A buffer killed in Emacs runs only `kill-buffer-hook'.  See
+`ladybird-load-finished-functions' for how they are called."
+  :type 'hook
+  :group 'ladybird)
 
 
 ;;; Major mode
@@ -1995,7 +2081,8 @@ prefix argument only this buffer."
               left-margin-width 0
               right-margin-width 0
               fringe-indicator-alist nil
-              mode-line-process '(:eval (ladybird--mode-line-process)))
+              mode-line-process '(:eval (ladybird--mode-line-process))
+              bookmark-make-record-function #'ladybird-bookmark-make-record)
   (when ladybird-header-line
     (setq-local header-line-format '(:eval (ladybird--header-line))))
   (add-hook 'window-size-change-functions #'ladybird--window-size-changed nil t)
@@ -2746,11 +2833,18 @@ Interactively BYPASS-CACHE is the prefix argument."
   (interactive nil ladybird-mode)
   (ladybird--open (or (ladybird--url) ladybird-home-url) ladybird--host))
 
-(defun ladybird-screenshot (path kind)
+(defun ladybird-screenshot (path kind &optional callback)
   "Have the server save a screenshot of the page as the PNG file PATH.
-PATH names a file on the server's machine; if it is empty the server
-chooses one.  KIND is \"visible\" for what the window shows or \"full\"
-for the whole page."
+PATH names a file on the server's machine; if it is nil or empty the
+server chooses one.  KIND is \"visible\" for what the window shows or
+\"full\" for the whole page.  The page is that of the current page
+buffer, else of the one used last.  While no window shows it,
+\"visible\" is what one showed last, an error if none did, and \"full\"
+waits until one does.
+
+CALLBACK, if non-nil, is called as that of `ladybird-eval' is, with the
+path of the file instead of a value.  Without it the echo area tells
+how it went."
   (interactive
    (progn
      (ladybird--check-view)
@@ -2760,16 +2854,179 @@ for the whole page."
                                        '((?v "visible" "What the window shows")
                                          (?f "full" "The whole page"))))))
    ladybird-mode)
-  (ladybird--check-view)
-  (let ((conn ladybird--conn))
-    (ladybird--request conn "screenshot"
-                     `((view . ,ladybird--view) (kind . ,kind)
-                       ,@(unless (string-empty-p path)
-                           `((path . ,(if (ladybird--local-server-p conn)
-                                          (expand-file-name path)
-                                        path)))))
-                     (lambda (msg)
-                       (ladybird--recv-screenshot-saved conn msg)))))
+  (let* ((buffer (ladybird--target-buffer t))
+         (conn (buffer-local-value 'ladybird--conn buffer))
+         (path (if (and path (not (string-empty-p path))
+                        (ladybird--local-server-p conn))
+                   (expand-file-name path)
+                 path)))
+    (with-current-buffer buffer
+      (ladybird--request-value
+       "screenshot"
+       `((kind . ,kind)
+         ,@(unless (member path '(nil "")) `((path . ,path))))
+       'path
+       (or callback
+           (lambda (path error)
+             (if error
+                 (message "ladybird: %s" error)
+               (ladybird--recv-screenshot-saved conn `((path . ,path))))))))))
+
+
+;;; Pages from Lisp
+
+(defun ladybird--target-buffer (&optional connected)
+  "Return the page buffer that functions called from Lisp act on.
+It is the current buffer if that is a page buffer, else the page buffer
+used last.  Without one, or with CONNECTED when its page is not
+connected, signal a `user-error'."
+  (let ((buffer (if (derived-mode-p 'ladybird-mode)
+                    (current-buffer)
+                  ladybird--last-buffer)))
+    (unless (buffer-live-p buffer)
+      (user-error "No page buffer"))
+    (when connected
+      (with-current-buffer buffer
+        (ladybird--check-view)))
+    buffer))
+
+(defun ladybird--request-value (type fields key callback)
+  "Send a message of TYPE with FIELDS about the current buffer's view.
+CALLBACK is called in the buffer, while it is live, with two arguments:
+the field KEY of the answer and nil, or nil and the message of the error
+that came instead."
+  (let ((buffer (current-buffer)))
+    (ladybird--request
+     ladybird--conn type `((view . ,ladybird--view) ,@fields)
+     (lambda (msg)
+       (with-current-buffer (if (buffer-live-p buffer) buffer (current-buffer))
+         (if (equal (alist-get 'type msg) "error")
+             (funcall callback nil (or (alist-get 'message msg) "unknown error"))
+           (funcall callback (alist-get key msg) nil)))))))
+
+(defun ladybird-current-url ()
+  "Return the URL of the current page buffer, else of the one used last."
+  (with-current-buffer (ladybird--target-buffer)
+    (ladybird--url)))
+
+(defun ladybird-current-title ()
+  "Return the title of the current page buffer, else of the one used last."
+  (with-current-buffer (ladybird--target-buffer)
+    (alist-get 'title ladybird--state)))
+
+(defun ladybird-load-html (html)
+  "Show the string HTML in the current page buffer, else in the one used last."
+  (with-current-buffer (ladybird--target-buffer t)
+    (ladybird--send-view "load_html" `(html . ,html))))
+
+(defun ladybird--show-value (value error)
+  "Show VALUE, what a script returned, or the message ERROR."
+  (if error
+      (message "ladybird: %s" error)
+    (display-message-or-buffer (string-trim-right (pp-to-string value))
+                               "*ladybird-eval*")))
+
+(defun ladybird-eval (source &optional callback args timeout)
+  "Run the JavaScript SOURCE in a page and call CALLBACK with its value.
+The page is that of the current page buffer, else of the one used last;
+a frame of the page from another site is out of reach.  The value is
+that of the last expression in SOURCE, as in a browser's console:
+\"document.title\" has one without a return.  A promise is awaited.
+
+With ARGS, a non-empty list, SOURCE is a function that is called with
+them, as in
+
+  (ladybird-eval \"(sel) => document.querySelector(sel)?.href\"
+                 #\='my-callback \='(\"a.next\"))
+
+Each is a value that `json-serialize' takes, or nil for null; inside a
+vector or an alist null is `:null'.
+
+CALLBACK is called once, in the page buffer if that is live, with two
+arguments: the value and nil, or nil and a string that says what went
+wrong.  An object is an alist with symbols as keys, an array a vector;
+null, false and undefined are nil.  The page can make the value
+anything, so do not trust it.  These go wrong:
+
+- the script throws, or its value is no JSON or longer than 16 MiB;
+- it has no value within TIMEOUT seconds, by default 30; it is not
+  stopped then;
+- the page goes to another document, crashes or closes;
+- the connection is lost, which can be before this returns.
+
+CALLBACK can run in a process filter, with the limits that
+`ladybird-load-finished-functions' describes.  Without it only an error
+is shown.
+
+Interactively, show the value."
+  (interactive (list (read-string "Eval in page: " nil 'ladybird-eval-history)
+                     #'ladybird--show-value))
+  (with-current-buffer (ladybird--target-buffer t)
+    (unless (ladybird--feature-p ladybird--conn "eval")
+      (user-error "The server on %s does not offer eval"
+                  (ladybird--conn-name ladybird--conn)))
+    (ladybird--request-value
+     "eval"
+     `((source . ,source)
+       ,@(when args
+           `((args . ,(vconcat (mapcar (lambda (arg) (or arg :null)) args)))))
+       ,@(when timeout `((timeout . ,(round (* 1000 timeout))))))
+     'value
+     (or callback
+         (lambda (_value error)
+           (when error
+             (message "ladybird: %s" error)))))
+    nil))
+
+(defun ladybird-eval-sync (source &optional args timeout)
+  "Run the JavaScript SOURCE in a page and return its value.
+SOURCE, ARGS and the value are those of `ladybird-eval'.  What goes
+wrong is signalled as an error, also when there is no value within
+TIMEOUT seconds, by default 5.
+
+Emacs waits for the value.  This cannot be called in a callback of
+`ladybird-eval' or a function of the hooks about pages."
+  (let* ((timeout (or timeout 5))
+         (conn (buffer-local-value 'ladybird--conn (ladybird--target-buffer t)))
+         ;; The server answers at the timeout; this is for one that hangs.
+         (deadline (+ (float-time) timeout 2))
+         (answer nil))
+    (when (ladybird--conn-draining conn)
+      (error "Cannot wait for a page while a message of its server is handled"))
+    (ladybird-eval source (lambda (value error) (setq answer (list value error)))
+                   args timeout)
+    (while (and (not answer) (< (float-time) deadline))
+      (accept-process-output (ladybird--conn-process conn) 0.1))
+    (pcase answer
+      ('nil (error "No answer from %s" (ladybird--conn-name conn)))
+      (`(,value nil) value)
+      (`(,_ ,error) (error "%s" error)))))
+
+
+;;; Bookmarks
+
+(defun ladybird-bookmark-make-record ()
+  "Return a bookmark record of the current page: its title, URL and host."
+  (let ((url (or (ladybird--url) (user-error "This page has no URL")))
+        (title (ladybird--clean (alist-get 'title ladybird--state))))
+    `(,(if (string-empty-p title) url title)
+      (location . ,url)
+      (host . ,(car ladybird--host))
+      (handler . ladybird-bookmark-jump))))
+
+;;;###autoload
+(defun ladybird-bookmark-jump (bookmark)
+  "Open the page of BOOKMARK in a new page buffer and make it current.
+It opens on the host with the label it was on, or, for a page of the
+local server, where `ladybird' opens pages."
+  (let ((url (bookmark-prop-get bookmark 'location))
+        (host (bookmark-prop-get bookmark 'host)))
+    (set-buffer (ladybird--open url (ladybird--host host)))))
+
+(put 'ladybird-bookmark-jump 'bookmark-handler-type "Ladybird")
+
+
+;;; Console and browse-url
 
 (defun ladybird-toggle-console ()
   "Turn the page's console output on or off.
@@ -3220,9 +3477,7 @@ if it is an http or https URL, or a file URL of a page that is a file."
   (unless (ladybird--hint-alphabet-p ladybird-hint-alphabet)
     (user-error "`ladybird-hint-alphabet' needs 2 to 36 different characters \
 of a-z and 0-9"))
-  (unless (seq-contains-p (alist-get 'features
-                                     (ladybird--conn-server-info ladybird--conn))
-                          "hints")
+  (unless (ladybird--feature-p ladybird--conn "hints")
     (user-error "The server on %s does not offer hints"
                 (ladybird--conn-name ladybird--conn)))
   (ladybird--hint-stop t)
@@ -3381,7 +3636,11 @@ movements included, so every movement over the page shows it again."
     (force-mode-line-update)))
 
 (ladybird--defhandler "console" (conn msg)
-  "Append console output of a page on CONN to the console buffer."
+  "Append console output of a page on CONN to the console buffer.
+Run `ladybird-console-functions'."
+  (ladybird--with-view conn msg
+    (ladybird--run-functions 'ladybird-console-functions
+                             (alist-get 'level msg) (alist-get 'text msg)))
   (let ((name (if-let* ((buffer (ladybird--view-buffer conn msg)))
                   (buffer-name buffer)
                 (format "view %s" (alist-get 'view msg)))))
