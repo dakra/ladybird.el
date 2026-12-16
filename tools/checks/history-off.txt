@@ -1,0 +1,4 @@
+# Browsing history (protocol section 6.5): run with --url text.html on a server without a profile database.
+welcome features.4=history
+{"type":"request_browsing_history","request":1,"limit":10}
+expect browsing_history request=1 entries#=0

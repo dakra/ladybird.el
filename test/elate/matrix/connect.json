@@ -46,7 +46,7 @@
     {"group": "second-buffer", "comment": "C-u C-c C-l opens a URL in a new buffer with its own view"},
     {"keys": "C-u C-c C-l", "delivery": "events"},
     {"wait": "prompt"},
-    {"keys": "RET", "delivery": "events", "comment": "the page's URL is the initial input"},
+    {"keys": "RET", "delivery": "events", "comment": "empty input is the page's URL"},
     {"wait": "until", "pred": "(and (= 2 (length (ladybird--buffers))) (seq-every-p (lambda (b) (buffer-local-value 'ladybird--canvas b)) (ladybird--buffers)))"},
     {"assert": {"eval": "(= 1 (length ladybird--conns))"}, "comment": "on the same connection"},
     {"assert": {"eval": "(equal (sort (mapcar (lambda (b) (buffer-local-value 'ladybird--view b)) (ladybird--buffers)) #'<) '(1 2))"}},

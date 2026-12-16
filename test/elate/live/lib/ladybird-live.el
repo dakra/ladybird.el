@@ -155,6 +155,17 @@ directory, which LADYBIRD_LIVE_XDG names.")
 (defvar ladybird-live-scratch nil "A variable for the steps of a scenario.")
 (defvar ladybird-live-server-arguments nil
   "Further arguments of the server a scenario starts, in every variant.")
+
+(defconst ladybird-live-profile
+  (format "/tmp/ladybird-live-%s-profile" ladybird-live-id)
+  "The profile of the servers the session starts, here and on the remote machine.
+What they record, such as the pages they visit, stays out of the user's
+own profile.")
+
+(defun ladybird-live--server-arguments ()
+  "Return the arguments of a server the session starts, after the mode."
+  (append ladybird-live-server-arguments
+          (list (concat "--profile-path=" ladybird-live-profile))))
 (defvar ladybird-live-saved nil "Another variable for the steps of a scenario.")
 (defvar ladybird-live-default nil
   "Non-nil when the scenario's server is on the default socket.")
@@ -242,7 +253,7 @@ It runs on the machine of the scenario's server."
         (make-process :name "ladybird-live-server" :buffer nil :noquery t
                       :command (append (list ladybird-live-program "--headless=emacs"
                                              "--emacs-socket" ladybird-live-socket)
-                                       ladybird-live-server-arguments)))
+                                       (ladybird-live--server-arguments))))
   (ladybird-live--wait (lambda () (file-exists-p ladybird-live-socket)) 30
                        "the server's socket"))
 
@@ -259,7 +270,7 @@ It runs on a terminal of its ssh, so it ends with that ssh."
                                              ladybird-live-remote-program
                                              "--headless=emacs" "--emacs-socket"
                                              ladybird-live-remote-socket)
-                                       ladybird-live-server-arguments)))
+                                       (ladybird-live--server-arguments))))
   (ladybird-live--wait
    (lambda () (eql 0 (ladybird-live--remote "test" "-S"
                                             ladybird-live-remote-socket)))
@@ -309,7 +320,7 @@ Return the page buffer."
         ladybird-live-received nil
         ladybird-live-statuses nil
         ladybird-ssh-program ladybird-live-ssh
-        ladybird-program-arguments ladybird-live-server-arguments)
+        ladybird-program-arguments (ladybird-live--server-arguments))
   (when (and (ladybird-live-remote-p) (not ladybird-live-ssh-host))
     (error "LADYBIRD_LIVE_SSH_HOST is not set"))
   (ladybird-live--http)
@@ -383,7 +394,7 @@ Either server logs to `ladybird-live-default-log'."
         ladybird-live-statuses nil
         ladybird-ssh-program ladybird-live-ssh
         ladybird-program ladybird-live-program
-        ladybird-program-arguments (append ladybird-live-server-arguments
+        ladybird-program-arguments (append (ladybird-live--server-arguments)
                                            (list (concat "--emacs-log="
                                                          ladybird-live-default-log)))
         ladybird-autostart-server 'ask)

@@ -1,0 +1,37 @@
+# Browsing history (protocol section 6.5): run with --url text.html on a new profile.
+welcome features#=5 features.4=history
+{"type":"request_browsing_history","request":1,"limit":10}
+expect browsing_history request=1 entries#=1 entries.0.url=$pages/text.html entries.0.title=text
+
+# The page visited last comes first, under its URL without the fragment.
+{"type":"load","url":"$pages/eval.html#part"}
+expect load_finished url~=eval.html
+{"type":"request_browsing_history","request":2,"limit":10}
+expect browsing_history request=2 entries#=2 entries.0.url=$pages/eval.html entries.0.title=Eval entries.1.url=$pages/text.html
+{"type":"request_browsing_history","request":3,"limit":1}
+expect browsing_history request=3 entries#=1 entries.0.url=$pages/eval.html
+
+# A title the page changes is recorded.
+{"type":"eval","request":4,"source":"document.title = 'Changed'"}
+expect eval_result request=4
+expect state title=Changed
+{"type":"request_browsing_history","request":5,"limit":10}
+expect browsing_history request=5 entries#=2 entries.0.title=Changed
+
+# A page whose URL is too long to send is left out.
+{"type":"load","url":"$pages/text.html?$long"}
+expect load_finished url~=text.html?
+{"type":"request_browsing_history","request":6,"limit":10}
+expect browsing_history request=6 entries#=2 entries.0.url=$pages/eval.html
+{"type":"request_browsing_history","request":10,"limit":1}
+expect browsing_history request=10 entries#=0
+
+# Requests the server refuses.
+{"type":"request_browsing_history","request":7,"limit":0}
+expect error request=7 "message=request_browsing_history needs a limit from 1 to 2000"
+{"type":"request_browsing_history","request":8,"limit":2001}
+expect error request=8 "message=request_browsing_history needs a limit from 1 to 2000"
+{"type":"request_browsing_history","request":9}
+expect error request=9 "message=request_browsing_history needs a limit from 1 to 2000"
+{"type":"request_browsing_history","limit":10}
+expect error "message=request_browsing_history needs a request"

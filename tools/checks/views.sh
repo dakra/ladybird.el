@@ -31,7 +31,6 @@ for _ in $(seq 100); do
     curl -s -o /dev/null "http://127.0.0.1:$PORT/views-cookie-set.html" && break
     sleep 0.1
 done
-# NB: The profile keeps cookies and storage from earlier runs, so the value is new each time.
 VALUE="value$$$RANDOM"
 sed "s|\$http|http://127.0.0.1:$PORT|; s|\$value|$VALUE|g" "$CHECKS_DIR/views-shared.txt" >"$WORK/views-shared.txt"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "http://127.0.0.1:$PORT/views-cookie-set.html?v=$VALUE" \

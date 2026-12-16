@@ -1,0 +1,11 @@
+# Browsing history (protocol section 6.5): another server on the profile of history.txt lists its pages; run with
+# --url about:settings, which is not listed.
+{"type":"request_browsing_history","request":1,"limit":10}
+expect browsing_history request=1 entries#=2 entries.0.url=$pages/eval.html entries.0.title=Changed entries.1.url=$pages/text.html entries.1.title=text
+
+# Clearing the history in the settings clears the server's.
+{"type":"eval","request":2,"source":"ladybird.sendMessage('clearBrowsingData', {since: 0, history: true})"}
+expect eval_result request=2
+sleep 1
+{"type":"request_browsing_history","request":3,"limit":10}
+expect browsing_history request=3 entries#=0

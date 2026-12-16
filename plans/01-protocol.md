@@ -102,7 +102,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -112,7 +112,8 @@ Server answers:
 `encoding` is the one the server will use; `shm` is `true` when both sides agreed to
 use shared memory (the segment itself is announced with `shm` messages, §4.3). `log` is
 the server's log file on its machine. `features` names the optional parts of the
-protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4); a
+protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
+`"history"`, §6.5); a
 server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
@@ -645,6 +646,45 @@ Rules:
   that keeps its profile also lists the paused downloads of an earlier run, which can be
   resumed, and the client of a server that stops gets no message for them.
 
+### 6.5 Browsing history
+
+A server that lists `"history"` in `welcome.features` (§2) records the pages its views
+visit and lists them on request.
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `request_browsing_history` | `request`, `limit` | List the pages visited last, at most `limit`, from 1 to 2000 |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `browsing_history` | `request`, `entries` | The answer: an array of `{url, title}`, the page visited last first |
+
+```json
+{"type":"request_browsing_history","request":7,"limit":1000}
+{"type":"browsing_history","request":7,
+ "entries":[{"url":"https://example.org/","title":"Example Domain"}]}
+```
+
+Rules:
+
+- The history is that of the server's profile, in Ladybird's History database, which
+  the Ladybird app of the same profile shares: it lists the pages of both. A page is
+  recorded as the Ladybird app records one that a link led to, also one that `load` or
+  `create_view` loads: under its URL without the fragment, once it has finished loading
+  or has a title or a favicon, whichever comes first, and its title again when that
+  changes. A window that the server does not show (`popup_blocked`, §3.1) records
+  nothing. Only pages of `http`, `https` and `file` URLs are listed. Clearing the
+  history in `about:settings` of a view clears the server's.
+- A server run with `--disable-sql-database` records nothing and lists nothing. A
+  server whose History database cannot be opened or is from a newer Ladybird keeps its
+  history in memory until it exits.
+- `title` is null for a page without one and is cut to its first 1024 bytes. A page
+  whose URL is longer than 4096 bytes is left out, so `entries` may hold fewer than
+  `limit` even when there are more.
+- The answer is an `error` without `view` that carries the `request`:
+  "request_browsing_history needs a request" without one and
+  "request_browsing_history needs a limit from 1 to 2000" without such a `limit`.
+
 ## 7. Dialogs and pickers
 
 Every request has an `id` the client echoes. The server leaves the page blocked until
@@ -669,8 +709,8 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 `error` (§6) reports a failed command; the connection stays up. Framing errors (§1)
 end the connection.
 
-`create_view`, `request_selection`, `screenshot`, `eval`, `complete`, `click`, `fill` and
-`wait_for` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
+`create_view`, `request_selection`, `screenshot`, `eval`, `complete`, `click`, `fill`,
+`wait_for` and `request_browsing_history` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
 `error`, and the answer carries the `request`. The answers of a view that closes come
 before its `view_closed`. A connection that ends takes the answers still to come with it:
 the next client gets none of them.

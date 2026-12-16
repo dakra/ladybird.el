@@ -1,5 +1,5 @@
 # Elements (protocol section 6.3): run with --url elements.html.
-welcome features#=4
+welcome features#=5
 # A wait for what is not there yet ends once it is.
 {"type":"wait_for","request":1,"selector":"#late"}
 expect done request=1

@@ -55,6 +55,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       ignore click, fill and wait_for
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
+  --no-history        leave "history" out of the welcome's features and
+                      ignore request_browsing_history
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -129,6 +131,11 @@ mock writes "mock download NAME" once it is completed; without one it is
 reported in /mock/Downloads, where nothing is written, and a directory
 that is not there is an error.  A name that is taken there, by a file or
 by a download that is not over, gets a number.
+
+Browsing history (protocol section 6.5): a page that finishes loading,
+other than about:blank, is recorded under its URL without the fragment,
+with its title, and request_browsing_history lists the pages recorded,
+the one recorded last first.
 """
 
 import argparse
@@ -407,6 +414,8 @@ class Server:
         self.next_id = 1
         self.downloads = {}
         self.next_download = 1
+        # The browsing history, (URL, title) pairs, the one recorded last first.
+        self.history = []
         self.download_directory = None
         self.shm_generation = 0
         self.client = None
@@ -867,6 +876,25 @@ class Server:
     def finish_load(self, view):
         self.send_state(view)
         self.tell({"type": "load_finished", "view": view.id, "url": view.url})
+        url = view.url.partition("#")[0]
+        if url != "about:blank":
+            self.history = [(url, view.title or None)] + [
+                entry for entry in self.history if entry[0] != url]
+
+    def on_request_browsing_history(self, _client, m):
+        if self.args.no_history:
+            return
+        request = self.request_of(m)
+        limit = m.get("limit")
+        if not request:
+            self.tell({"type": "error", "message": "request_browsing_history needs a request"})
+        elif not (type(limit) is int and 1 <= limit <= 2000):
+            self.tell({"type": "error", **request,
+                       "message": "request_browsing_history needs a limit from 1 to 2000"})
+        else:
+            self.tell({"type": "browsing_history", **request,
+                       "entries": [{"url": url, "title": title}
+                                   for url, title in self.history[:limit]]})
 
     def navigate(self, view, url):
         if url.startswith("mock://") and url[len("mock://"):].partition("/")[0] in DOWNLOAD_KINDS:
@@ -1154,7 +1182,8 @@ class Server:
         names = [name for name, left_out in (("hints", self.args.no_hints),
                                              ("eval", self.args.no_eval),
                                              ("elements", self.args.no_elements),
-                                             ("downloads", self.args.no_downloads))
+                                             ("downloads", self.args.no_downloads),
+                                             ("history", self.args.no_history))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1919,6 +1948,7 @@ def selftest():
     selftest_eval(serve, hello)
     selftest_elements(serve, hello)
     selftest_downloads(serve, hello)
+    selftest_history(serve, hello)
     selftest_views(serve, hello)
     selftest_popups(serve, hello)
     selftest_takeover(hello)
@@ -2297,7 +2327,7 @@ def selftest_hints(serve, hello):
     client, thread = serve("--views", "1")
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["hints", "eval", "elements", "downloads"]
+    assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2436,7 +2466,8 @@ def selftest_hints(serve, hello):
     client.sock.close()
     thread.join(5)
 
-    client, thread = serve("--no-hints", "--no-eval", "--no-elements", "--no-downloads", "--views", "1")
+    client, thread = serve("--no-hints", "--no-eval", "--no-elements", "--no-downloads", "--no-history",
+                           "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
     assert "features" not in welcome and "downloads" not in welcome
@@ -2623,6 +2654,33 @@ def selftest_downloads(serve, hello):
     thread.join(5)
 
 
+def selftest_history(serve, hello):
+    client, thread = serve("--views", "1")
+    client.loads = True
+    client.send(hello)
+    view = client.expect("welcome")["views"][0]["view"]
+    client.control("state")
+
+    def history(**fields):
+        client.send({"type": "request_browsing_history", **fields})
+        return next_of(client, "browsing_history" if "request" in fields and "limit" in fields
+                       and 1 <= fields["limit"] <= 2000 else "error")
+
+    for url in ("mock://one#a", "mock://two", "mock://one"):
+        client.send({"type": "load", "view": view, "url": url})
+        next_of(client, "load_finished", url=url)
+    assert history(request=1, limit=10)["entries"] == [
+        {"url": "mock://one", "title": "Mock: mock://one"},
+        {"url": "mock://two", "title": "Mock: mock://two"}]
+    assert [entry["url"] for entry in history(request=2, limit=1)["entries"]] == ["mock://one"]
+    error = history(request=3, limit=0)
+    assert error == {"type": "error", "request": 3,
+                     "message": "request_browsing_history needs a limit from 1 to 2000"}, error
+    assert history(limit=1) == {"type": "error", "message": "request_browsing_history needs a request"}
+    client.sock.close()
+    thread.join(5)
+
+
 def selftest_elements(serve, hello):
     client, thread = serve("--views", "1")
     client.loads = True
@@ -2704,6 +2762,7 @@ def parse_arguments(argv):
     parser.add_argument("--no-eval", action="store_true")
     parser.add_argument("--no-elements", action="store_true")
     parser.add_argument("--no-downloads", action="store_true")
+    parser.add_argument("--no-history", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

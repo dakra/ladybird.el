@@ -2994,6 +2994,152 @@ Buffers of files in `dir' are killed afterwards."
                    '(((type . "history") (view . 1) (delta . -1))
                      ((type . "history") (view . 1) (delta . 1)))))))
 
+;;; The URL prompt
+
+(defun ladybird-render-test-serve-history (conn entries)
+  "Answer CONN's browsing history requests with ENTRIES.
+Return a function to put in place of `accept-process-output'.  Until
+CONN is ready it gets a welcome whose server keeps a history."
+  (lambda (&rest _)
+    (if (memq (ladybird--conn-state conn) '(dialing hello))
+        (ladybird-test-receive conn (append (ladybird-test-welcome)
+                                            '((features . ["history"]))))
+      (dolist (request (ladybird-test-sent "request_browsing_history"))
+        (setq ladybird-test-sent (delete request ladybird-test-sent))
+        (ladybird-test-receive
+         conn (if (stringp entries)
+                  `((type . "error") (request . ,(alist-get 'request request))
+                    (message . ,entries))
+                `((type . "browsing_history") (request . ,(alist-get 'request request))
+                  (entries . ,entries))))))
+    t))
+
+(ert-deftest ladybird-render-test-read-url ()
+  (ladybird-render-test-with-view
+    (setf (alist-get 'features (ladybird--conn-server-info conn)) ["history"])
+    (let ((read nil))
+      (cl-letf (((symbol-function 'accept-process-output)
+                 (ladybird-render-test-serve-history
+                  conn [((url . "https://b.example/") (title . "B"))
+                        ((url . "https://a.example/") (title . nil))]))
+                ((symbol-function 'completing-read)
+                 (lambda (prompt table _predicate require-match initial history default)
+                   (let ((metadata (completion-metadata "" table nil)))
+                     (setq read (list prompt (all-completions "" table) require-match
+                                      initial history default
+                                      (completion-metadata-get metadata 'category)
+                                      (mapcar (completion-metadata-get
+                                               metadata 'annotation-function)
+                                              (all-completions "" table))
+                                      (funcall (completion-metadata-get
+                                                metadata 'display-sort-function)
+                                               '("z" "a"))
+                                      (lookup-key minibuffer-local-completion-map " ")
+                                      (lookup-key minibuffer-local-completion-map "?"))))
+                   "search words?")))
+        (call-interactively #'ladybird-goto-url))
+      (should (equal read '("URL: " ("https://b.example/" "https://a.example/") nil nil
+                            ladybird-url-history "mock://one" url (" B" nil) ("z" "a")
+                            self-insert-command self-insert-command)))
+      (should (equal (ladybird-test-sent)
+                     '(((type . "load") (view . 1) (url . "search words?")))))
+      ;; A history that cannot be had leaves the prompt without completions.
+      (setq ladybird-test-sent nil)
+      (should (equal (ladybird-render-test-messages
+                       (cl-letf (((symbol-function 'accept-process-output)
+                                  (ladybird-render-test-serve-history conn "no database"))
+                                 ((symbol-function 'completing-read)
+                                  (lambda (_prompt table &rest _)
+                                    (setq read (all-completions "" table))
+                                    "x")))
+                         (call-interactively #'ladybird-goto-url)))
+                     '("ladybird: no history of test: no database")))
+      (should-not read)
+      ;; A server without a history is not asked.
+      (setf (alist-get 'features (ladybird--conn-server-info conn)) nil)
+      (setq ladybird-test-sent nil)
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "y")))
+        (call-interactively #'ladybird-goto-url))
+      (should (equal (ladybird-test-sent)
+                     '(((type . "load") (view . 1) (url . "y"))))))))
+
+(ert-deftest ladybird-render-test-read-url-connects ()
+  (ladybird-render-test-with-view
+    (let* ((host '("far" (:kind tcp :host "far" :port 9000)))
+           (completions nil)
+           (serve (lambda (&rest args)
+                    (apply (ladybird-render-test-serve-history
+                            (ladybird--find-conn host)
+                            [((url . "https://far.example/") (title . "Far"))])
+                           args))))
+      ;; A connection is made first, and closes when no page uses it.
+      (cl-letf (((symbol-function 'accept-process-output) serve)
+                ((symbol-function 'completing-read)
+                 (lambda (_prompt table &rest _)
+                   (setq completions (all-completions "" table))
+                   "https://far.example/")))
+        (should (equal (ladybird--read-url-on host "URL: " "about:blank")
+                       "https://far.example/")))
+      (should (equal completions '("https://far.example/")))
+      (let ((far (ladybird--find-conn host)))
+        (should (ladybird--ready-p far))
+        (ladybird-test-run-timer (ladybird--conn-lingering far))
+        (should-not (memq far ladybird--conns)))
+      ;; So it does when the prompt is left.
+      (cl-letf (((symbol-function 'accept-process-output) serve)
+                ((symbol-function 'completing-read)
+                 (lambda (&rest _) (signal 'quit nil))))
+        (should (eq (condition-case nil
+                        (ladybird--read-url-on host "URL: " nil)
+                      (quit 'quit))
+                    'quit)))
+      (let ((far (ladybird--find-conn host)))
+        (ladybird-test-run-timer (ladybird--conn-lingering far))
+        (should-not (memq far ladybird--conns)))
+      ;; One that cannot be made is an error before the prompt, with what
+      ;; the echo area said, and is forgotten.
+      (let ((shown nil))
+        (cl-letf (((symbol-function 'accept-process-output)
+                   (lambda (&rest _)
+                     (let ((ladybird-reconnect nil))
+                       (ladybird--drop (ladybird--find-conn host)))))
+                  ((symbol-function 'message)
+                   (lambda (format &rest args)
+                     (setq shown (apply #'format-message format args))))
+                  ((symbol-function 'current-message) (lambda () shown))
+                  ((symbol-function 'completing-read)
+                   (lambda (&rest _) (ert-fail "prompted"))))
+          (should (equal (cadr (should-error (ladybird--read-url-on host "URL: " nil)
+                                             :type 'user-error))
+                         "ladybird: cannot reach far"))))
+      (should-not (ladybird--find-conn host))
+      ;; One that someone else dials is left to them.
+      (let ((far (ladybird--connect host #'ignore)))
+        (cl-letf (((symbol-function 'accept-process-output) serve)
+                  ((symbol-function 'completing-read) (lambda (&rest _) "z")))
+          (should (equal (ladybird--read-url-on host "URL: " nil) "z")))
+        (should (ladybird--ready-p far))
+        (should-not (ladybird--conn-lingering far))
+        (ladybird--disconnect far))
+      ;; A connection that is ready is used as it is.
+      (setq ladybird-test-sent nil)
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "z")))
+        (should (equal (ladybird--read-url-on ladybird-test-host "URL: " nil) "z")))
+      (should-not (ladybird--conn-lingering conn))
+      ;; One about to close stays open while the URL is read.
+      (let ((buffers (ladybird--buffers conn)))
+        (cl-letf (((symbol-function 'ladybird--buffers) (lambda (_) nil)))
+          (ladybird--linger conn)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (&rest _)
+                       (should-not (ladybird--conn-lingering conn))
+                       "z")))
+            (should (equal (ladybird--read-url-on ladybird-test-host "URL: " nil) "z")))
+          (should (timerp (ladybird--conn-lingering conn)))
+          (cancel-timer (ladybird--conn-lingering conn))
+          (setf (ladybird--conn-lingering conn) nil))
+        (should (equal (ladybird--buffers conn) buffers))))))
+
 (ert-deftest ladybird-render-test-not-connected ()
   (ladybird-render-test-with-view
     (let ((ladybird-reconnect nil))
@@ -6500,7 +6646,7 @@ running until it is stopped where it runs")))
             (with-timeout (10 (ert-fail "the mock server does not listen"))
               (while (not (ladybird--socket-live-p socket))
                 (sleep-for 0.05)))
-            (cl-letf (((symbol-function 'read-string)
+            (cl-letf (((symbol-function 'completing-read)
                        (lambda (&rest _) "mock://one")))
               (let ((current-prefix-arg nil))
                 (call-interactively #'ladybird)))
@@ -6790,7 +6936,7 @@ returns once the server has seen the child go."
     (save-window-excursion
       (unwind-protect
           (progn
-            (cl-letf (((symbol-function 'read-string)
+            (cl-letf (((symbol-function 'completing-read)
                        (lambda (&rest _) "mock://one"))
                       ((symbol-function 'y-or-n-p)
                        (lambda (prompt) (push prompt asked) t)))
@@ -7406,6 +7552,54 @@ returns once the server has seen the child go."
                                   (lambda () (member "ladybird: mock: download blocked: a.txt"
                                                      messages)))))
         (mapc #'kill-buffer (ladybird--buffers))
+        (delete-file log)))))
+
+(ert-deftest ladybird-mock-test-history ()
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (let* ((log (make-temp-file "ladybird-mock" nil ".log"))
+         (host (ladybird-test-mock-host log))
+         (ladybird--conns nil)
+         (ladybird--keepalive-timer nil)
+         (ladybird--last-buffer nil)
+         (ladybird-device-pixel-ratio 1.0)
+         (inhibit-message t)
+         (read nil)
+         (reader (lambda (answer)
+                   (lambda (_prompt table _predicate _require-match _initial _history default)
+                     (let ((urls (all-completions "" table)))
+                       (setq read (list urls default
+                                        (mapcar (completion-metadata-get
+                                                 (completion-metadata "" table nil)
+                                                 'annotation-function)
+                                                urls))))
+                     answer)))
+         buffer conn)
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            ;; The prompt connects first, and the page opens on that connection.
+            (cl-letf (((symbol-function 'completing-read) (funcall reader "mock://one")))
+              (setq buffer (ladybird (ladybird--read-url-on host "URL: " "mock://one")
+                                     host)))
+            (should (equal read '(nil "mock://one" nil)))
+            (with-current-buffer buffer
+              (setq conn ladybird--conn)
+              (ladybird-test-wait conn (lambda () ladybird--canvas))
+              (ladybird-goto-url "mock://two#a")
+              (ladybird-test-wait conn (lambda () (equal (ladybird--url) "mock://two#a")))
+              (ladybird-test-wait conn (lambda () (not (alist-get 'loading ladybird--state))))
+              (cl-letf (((symbol-function 'completing-read) (funcall reader "mock://three")))
+                (call-interactively #'ladybird-goto-url))
+              (should (equal read '(("mock://two" "mock://one") "mock://two#a"
+                                    (" Mock: mock://two#a" " Mock: mock://one"))))
+              (ladybird-test-wait
+               conn (lambda () (equal (ladybird--url) "mock://three"))))
+            (should (= (length (seq-filter (lambda (m) (equal (alist-get 'type m) "hello"))
+                                           (ladybird-test-log log)))
+                       1)))
+        (mapc #'kill-buffer (ladybird--buffers))
+        (mapc #'ladybird--disconnect ladybird--conns)
         (delete-file log)))))
 
 (ert-deftest ladybird-mock-test-elements ()

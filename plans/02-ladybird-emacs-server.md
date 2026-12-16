@@ -152,6 +152,7 @@ Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
 | `complete` | `complete_js_console_input` → `completions`; a timer answers with an error at the timeout |
 | `click`, `fill`, `wait_for`, `screenshot` of kind `element` | IPC `act_on_element` → `PageElements::act` (`Services/WebContent/PageElements.cpp`), which finds the element in the top-level document and says what keeps it from being used; `EmacsWebView` asks again every 100 ms until the timeout, also of the next document's process, clicks with the guarded click of hints (`click_guarded`) and takes the screenshot with `take_dom_node_screenshot` |
 | `pause_download`, `resume_download`, `cancel_download`, `clear_downloads` | `FileDownloader::pause_download`, `resume_download`, `cancel_download` once `EmacsServer` has checked the status, `prune_inactive_downloads`; the downloader's observer methods of `EmacsServer` send what changes as `download` and `download_removed` |
+| `request_browsing_history` | `HistoryStore::list_entries` of the store `EmacsServer` opens on the profile's History database, as the Qt app opens it; `browsing_history` |
 | `set_console` | `start_sending_console_output(enabled, enabled)` |
 | `frame_ack` | 2.4 |
 | `shm_failed` | drop the segment (unlink), disable shm for this client, `m_frame_in_flight = false`, `m_frame_needs_full = true`, flush |
@@ -418,7 +419,7 @@ announces a new one to the next client.
   free name in it. The `download` of a download names that view; one of a window
   without a view of its own (2.11) names the only view, or none when there are several.
   A directory that is not there is an `error` for that view, and nothing is saved, and
-  so is a download of a window that is not shown (`EmacsWebView::watches_blocked_popup`),
+  so is a download of a window that is not shown (`EmacsWebView::has_hidden_window`),
   for its opener. `EmacsServer` is a `FileDownloaderObserver` and lists the downloader's
   downloads in the welcome, their URLs cut to 4 KiB (`wire_text` with a limit), so that
   the welcome stays within a record however many there are.
@@ -430,6 +431,23 @@ announces a new one to the next client.
   `downloads-second.txt` (the next client finds the downloads, a directory that is not
   there, `clear_downloads`) and `downloads-third.txt` (none left); `popups-off.txt` has
   the download of a window that is not shown.
+- **Browsing history.** `EmacsServer` opens the History database of the profile as the
+  Qt app does: it applies the schemas of `FaviconStore` and `HistoryStore`, whose list
+  joins the favicons, after checking both; a database that cannot be opened or is from a
+  newer Ladybird leaves it a store in memory, and `--disable-sql-database` a disabled
+  one. `Application::clear_browsing_data` clears it through
+  `EmacsServer::remove_history_since`, as the Qt app clears its own. `EmacsWebView` overrides
+  `did_visit_page` and `did_change_visited_page_title`, which `WebContentPage` calls for
+  the page that shows a tab, so a window without a view of its own records nothing.
+  `request_browsing_history` lists `list_entries`, leaving out URLs over 4 KiB and
+  cutting titles to 1 KiB, and takes at most 2000, which keeps the answer within a
+  record when every character is escaped. Favicons are not recorded.
+- **Check:** `tools/checks/history.sh` (run.sh name `history`), on the check's profile:
+  `history.txt` (the order, the URL without its fragment, a title the page changes, a URL
+  too long to send, the errors), `history-second.txt` (another server on that profile
+  lists the pages, and clearing the history in `about:settings` empties the list) and
+  `history-off.txt` (`--disable-sql-database` lists none). The checks keep their data in
+  their own `XDG_DATA_HOME`, where the check finds the History database.
 - **Check:** `tools/checks/views.sh` (run.sh name `views`) with `views.txt` (three views
   with a limit of three: pages and pixels, the limit error, hiding and showing, bands of a
   4200×4100 frame beside another animating view, a dialog in one view while others work,

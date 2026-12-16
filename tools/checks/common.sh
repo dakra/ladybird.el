@@ -5,6 +5,8 @@ TOOLS_DIR="$(dirname "$CHECKS_DIR")"
 LADYBIRD="${LADYBIRD:-/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird}"
 CLIENT=(python3 -I "$TOOLS_DIR/ladybird-client.py")
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ladybird-check.XXXXXX")"
+# The servers of a check keep their data, such as the pages they visit, in a directory of the check's own.
+export XDG_DATA_HOME="$WORK/data"
 SERVER="$LADYBIRD --headless=emacs --emacs-log=$WORK/stdio-server.log"
 SERVER_PIDS=()
 

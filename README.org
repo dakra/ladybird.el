@@ -680,6 +680,29 @@ fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line or the li
 The header line shows the page's URL first, at least its scheme and host, then the
 title in the room that is left.
 
+* Visited pages
+
+=M-x ladybird= and =C-c C-l= (=g= in command mode) read the URL with the pages the server
+visited last as completions, the one visited last first, with their titles beside them.
+Their completion category is =url=, which Embark and Marginalia act on.  The input starts
+empty: =RET= on it gives =ladybird-home-url= in =M-x ladybird= and the page's URL in
+=C-c C-l=, which =M-n= inserts.  =SPC= and =?= insert themselves, for text to search for,
+and =M-p= goes back through what was read before.
+
+The server records the pages its views visit in the History database of its profile,
+which the Ladybird app of that profile uses as well: the prompt offers the pages opened in
+the app, and the app's history lists those opened in Emacs.  A server started with
+=--profile NAME= or =--profile-path DIR= in =ladybird-program-arguments= has the history
+of that profile, one started with =--disable-sql-database= keeps none, and a server on
+another machine has the history of its profile there.  Emacs removes no entries itself:
+=about:settings=, opened in a page buffer, clears the history with the rest of the
+browsing data, and the Ladybird app's history page removes single entries.
+
+=M-x ladybird= connects to the host before it reads the URL, so that the prompt has the
+history.  The pages the server holds get buffers then, as with =M-x ladybird-connect=, also
+when the prompt is quit; a connection that no page then uses closes again.  A host that
+cannot be reached is an error before the prompt, with what the echo area said about it.
+
 * Bookmarks and Org links
 
 =C-x r m= (=bookmark-set=) in a page buffer bookmarks the page under its title, and
@@ -934,6 +957,9 @@ test/elate/run-live.sh               # the live matrix; also make live
   this machine, and over ssh and an ssh-forwarded socket on another one; a server it
   starts in the background on the default socket, here and on the other machine.  It
   checks what the page reports about itself and the colours on the canvas.
+- The servers of =tools/checks/run.sh= keep their data in a directory of their own, and
+  those of the live matrix have a profile of their own, so the pages they visit stay out
+  of the history of the user's profile.
 
 The live matrix takes its servers from the environment:
 

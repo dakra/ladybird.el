@@ -68,7 +68,10 @@ whether to reopen Emacs's windows and the sessions hang on that question; an Ema
 started with `-ApplePersistenceIgnoreState YES` (and that option added to
 `command-line-ns-option-alist`) skips it, see `elate run --emacs`.
 Each session, and an Emacs it starts, has an `XDG_RUNTIME_DIR` of its own named after
-the run, so a server on this machine's own default socket is never found.  Afterwards the runner stops the sessions, servers and ssh processes of its run and
+the run, so a server on this machine's own default socket is never found.  The servers
+it starts, here and on the remote machine, have a profile of their own,
+`/tmp/ladybird-live-ID-profile` (`--profile-path`), so the pages they visit stay out of
+the user's history.  Afterwards the runner stops the sessions, servers and ssh processes of its run and
 removes their sockets and temporary files, here and on the remote machine.  A server a
 scenario starts in the background on the default socket logs to a file in that
 directory (`--emacs-log`), so its command line names the run and it is found and stopped
@@ -116,7 +119,7 @@ places, and `ladybird-live-color` reads a pixel through the module's test access
 | Scenario | Covers |
 |---|---|
 | `live-connect` | first frame's pixels, sizes, buffer name, header line, icon, shared memory or not |
-| `live-navigation` | link click, `C-c C-l`, back and forward, reload with and without the cache, zoom with `C-x C-+` and its repeat keys, stop |
+| `live-navigation` | link click, `C-c C-l` with the pages visited as completions and `M-n` for the page's URL, back and forward, reload with and without the cache, zoom with `C-x C-+` and its repeat keys, stop |
 | `live-scroll` | the page's own scrolling on the cursor keys, `SPC`, the page keys and the Emacs motion keys; the scroll commands of command mode; wheel; position and pixels |
 | `live-keyboard` | page mode: letters, shift, text without a key, function keys, the Emacs editing keys, paste, the motion keys in a textarea, `C-c C-q`; command mode round trip; a field focused by a click, `TAB`, a script after a click and autofocus leaves command mode, with `activation` as expected |
 | `live-mouse` | click, double click, drag selection and `M-w`, hover, context menu |

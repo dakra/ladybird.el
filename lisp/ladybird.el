@@ -2352,13 +2352,132 @@ holds more is refused with a `user-error'."
   "Open URL in a new page buffer.
 URL defaults to `ladybird-home-url'.  HOST is a label of `ladybird-hosts',
 or a (LABEL ENDPOINT...) list, and defaults to `ladybird-default-host';
-with a prefix argument it is read."
+with a prefix argument it is read.  Interactively HOST is connected to
+first and URL read with the pages its server visited last as
+completions."
   (interactive
-   (list (read-string (format-prompt "URL" ladybird-home-url) nil
-                      'ladybird-url-history ladybird-home-url)
-         (and current-prefix-arg (ladybird--read-host))))
+   (let ((host (if current-prefix-arg (ladybird--read-host nil t) (ladybird--host nil t))))
+     (list (ladybird--read-url-on host (format-prompt "URL" ladybird-home-url)
+                                  ladybird-home-url)
+           host)))
   (ladybird--open (if (or (null url) (string-empty-p url)) ladybird-home-url url)
                 (if (consp host) host (ladybird--host host))))
+
+(defvar-keymap ladybird--url-completion-map
+  :doc "Keys of the URL prompt over `minibuffer-local-completion-map'.
+Text to search for has spaces and question marks."
+  "SPC" #'self-insert-command
+  "?" #'self-insert-command)
+
+(defconst ladybird--history-limit 1000
+  "The number of pages of the browsing history that a URL prompt offers.")
+
+(defun ladybird--browsing-history (conn)
+  "Return the pages that CONN's server visited last, as (URL . TITLE).
+The page visited last comes first.  Return nil when CONN is not ready
+or its server keeps no history; a failure is reported in the echo area."
+  (when (and (ladybird--ready-p conn) (ladybird--feature-p conn "history"))
+    (condition-case err
+        (mapcar (lambda (entry)
+                  (cons (alist-get 'url entry) (alist-get 'title entry)))
+                (ladybird--wait
+                 (lambda (callback)
+                   (ladybird--request
+                    conn "request_browsing_history"
+                    `((limit . ,ladybird--history-limit))
+                    (lambda (msg)
+                      (if (equal (alist-get 'type msg) "error")
+                          (funcall callback nil (alist-get 'message msg))
+                        (funcall callback (alist-get 'entries msg) nil)))))
+                 5 conn))
+      (error (message "ladybird: no history of %s: %s" (ladybird--conn-name conn)
+                      (error-message-string err))
+             nil))))
+
+(defun ladybird--read-url (prompt &optional default conn)
+  "Read a URL in the minibuffer with PROMPT and return it.
+Empty input gives DEFAULT, which
+\\<minibuffer-local-map>\\[next-history-element] inserts.  The
+completions are the pages that CONN's server visited last, the one
+visited last first, with their titles beside them."
+  (let* ((pages (and conn (ladybird--browsing-history conn)))
+         (titles (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,url . ,title) pages)
+      (when title
+        (puthash url title titles)))
+    (let ((minibuffer-local-completion-map
+           (make-composed-keymap ladybird--url-completion-map
+                                 minibuffer-local-completion-map)))
+      (completing-read
+       prompt
+       (lambda (string predicate action)
+         (if (eq action 'metadata)
+             `(metadata (category . url)
+                        (annotation-function
+                         . ,(lambda (url)
+                              (when-let* ((title (gethash url titles)))
+                                (concat " " (propertize title 'face
+                                                        'completions-annotations)))))
+                        (display-sort-function . identity)
+                        (cycle-sort-function . identity))
+           (complete-with-action action pages string predicate)))
+       nil nil nil 'ladybird-url-history default))))
+
+(defun ladybird--read-url-on (host prompt default)
+  "Read a URL with PROMPT and DEFAULT as `ladybird--read-url' does.
+The completions come from the server of HOST, a (LABEL ENDPOINT...)
+list.  Without a connection to it one is opened first and waited for,
+and the pages of its server get buffers; a connection opened here
+closes again unless a page uses it.  A connection that fails while it
+is waited for is a `user-error' with what the echo area said about it.
+For a new connection to the local server over standard input and output
+the echo area says, once the URL is read, that its pages end with Emacs."
+  (ladybird--ensure-module)
+  (let* ((conn (ladybird--find-conn host))
+         (note (and (ladybird--new-stdio-host-p host)
+                    (format "ladybird: no server on %s; pages end with Emacs"
+                            (ladybird-default-socket))))
+         (linger (or (null conn)
+                     (not (process-live-p (ladybird--conn-process conn)))
+                     (timerp (ladybird--conn-lingering conn))))
+         (ready nil)
+         (done nil)
+         (shown nil))
+    ;; Nothing closes the connection while the URL is read.
+    (when (and conn (timerp (ladybird--conn-lingering conn)))
+      (cancel-timer (ladybird--conn-lingering conn))
+      (setf (ladybird--conn-lingering conn) nil))
+    (unwind-protect
+        (progn
+          (setq conn (ladybird--connect host (lambda (conn)
+                                               (setq ready t)
+                                               (when (and done linger)
+                                                 (ladybird--linger conn)))))
+          (unless ready
+            (let ((connecting (format "ladybird: connecting to %s..."
+                                      (ladybird--conn-name conn))))
+              (message "%s" connecting)
+              (while (and (not ready)
+                          (memq (ladybird--conn-state conn) '(dialing hello)))
+                (accept-process-output nil 0.05))
+              ;; Such as the pages found, or why the connection failed.
+              (setq shown (let ((text (current-message)))
+                            (and text (not (equal text connecting))
+                                 (string-prefix-p "ladybird: " text)
+                                 text)))
+              (unless ready
+                (user-error "%s" (or shown (format "Cannot reach %s"
+                                                   (ladybird--conn-name conn)))))))
+          (prog1 (ladybird--read-url prompt default conn)
+            (when-let* ((text (or note shown)))
+              (message "%s" text))))
+      (setq done t)
+      (cond
+       ((and ready linger) (ladybird--linger conn))
+       ((and (not ready) conn (memq conn ladybird--conns)
+             (eq (ladybird--conn-state conn) 'closed)
+             (not (ladybird--conn-in-use-p conn)))
+        (ladybird--disconnect conn))))))
 
 (defun ladybird-connect (&optional host)
   "Connect to HOST without opening a page.
@@ -2763,10 +2882,12 @@ attach, closes again unless it had page buffers before."
   "Load URL in the current page buffer, or with NEW-BUFFER in a new one.
 Text that is no URL is searched for or taken as a host name, as the
 server sees fit.  Interactively NEW-BUFFER is the prefix argument; a
-new buffer opens on the current buffer's host."
+new buffer opens on the current buffer's host.  URL is then read with
+the pages the server visited last as completions, and the page's URL
+as default."
   (interactive
-   (list (read-string (if current-prefix-arg "URL in a new buffer: " "URL: ")
-                      (ladybird--url) 'ladybird-url-history)
+   (list (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
+                             (ladybird--url) ladybird--conn)
          current-prefix-arg)
    ladybird-mode)
   (when (string-empty-p url)
@@ -3012,14 +3133,15 @@ Emacs waits for the value.  This cannot be called in a callback of
     (ladybird--wait (lambda (callback) (ladybird-eval source callback args timeout))
                     timeout)))
 
-(defun ladybird--wait (start timeout)
+(defun ladybird--wait (start timeout &optional conn)
   "Call START with a callback and wait until that is called.
 The callback takes a value and an error message, as that of
 `ladybird-eval' does.  Return the value, or signal the message as an
-error.  The page is that of `ladybird--target-buffer'.  The server is
-to answer within TIMEOUT seconds; after 2 more the wait ends with an
-error."
-  (let* ((conn (buffer-local-value 'ladybird--conn (ladybird--target-buffer t)))
+error.  The server is that of CONN, by default that of the page of
+`ladybird--target-buffer'.  It is to answer within TIMEOUT seconds;
+after 2 more the wait ends with an error."
+  (let* ((conn (or conn (buffer-local-value 'ladybird--conn
+                                            (ladybird--target-buffer t))))
          (deadline (+ (float-time) timeout 2))
          (answer nil))
     (when (ladybird--conn-draining conn)
