@@ -92,6 +92,13 @@ server, and (:kind unix :path PATH :shm nil) keeps shared memory off
 for a socket forwarded from another machine."
   :type '(alist :key-type string :value-type sexp))
 
+(defcustom ladybird-download-directory nil
+  "Directory on the server's machine where pages' downloads are saved.
+nil means the Downloads folder of the user that runs the server.  A
+name is absolute or starts with \"~/\" for the home directory of that
+user.  A server is told the directory as Emacs connects to it."
+  :type '(choice (const :tag "The server's Downloads folder" nil) directory))
+
 (defcustom ladybird-keepalive-interval 30
   "Seconds a connection may stay silent before it is pinged."
   :type 'number)
@@ -127,6 +134,7 @@ server that exited is started again too."
   server-id                      ; what tells this server process from another
   server-changed                 ; non-nil if the last welcome came from another
   (views (make-hash-table))      ; view id -> buffer
+  (downloads (make-hash-table))  ; download id -> the server's alist of it
   creating                       ; (BUFFER . REQUEST) awaiting a view, oldest first
   closing                        ; ids of views to close with the next welcome
   kept                           ; (VIEW . STATE) of views without a buffer here
@@ -627,6 +635,8 @@ An error in a callback is reported and the others are still called."
             (encodings . ["zstd" "raw"])
             (shm . ,(ladybird--bool (ladybird--shm-p (ladybird--conn-dialed conn))))
             (popups . t)
+            ,@(and ladybird-download-directory
+                   `((download_directory . ,ladybird-download-directory)))
             (token . :null)))))
 
 

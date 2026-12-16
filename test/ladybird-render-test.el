@@ -2714,6 +2714,194 @@ Buffers of files in `dir' are killed afterwards."
         (when (get-buffer ladybird-console-buffer)
           (kill-buffer ladybird-console-buffer))))))
 
+(ert-deftest ladybird-render-test-downloads ()
+  (ladybird-render-test-with-view
+    (push '(features . ["hints" "eval" "elements" "downloads"])
+          (ladybird--conn-server-info conn))
+    (let* ((finished nil)
+           (opened nil)
+           (ladybird-download-finished-functions
+            (list (lambda (download) (push (cons (current-buffer) download) finished))))
+           (download (lambda (id name status &rest fields)
+                       (ladybird-test-receive
+                        conn `(,@fields
+                               (type . "download") (id . ,id) (view . 1)
+                               (url . ,(concat "https://example.org/" name))
+                               (name . ,name) (path . ,(concat "/tmp/dl/" name))
+                               (status . ,status) (received . 0) (total . 1000)
+                               (resumable . t) (error)))))
+           (line (lambda (name)
+                   (with-current-buffer "*ladybird-downloads*"
+                     (goto-char (point-min))
+                     (search-forward name)
+                     (buffer-substring (line-beginning-position)
+                                       (line-end-position))))))
+      (unwind-protect
+          (progn
+            (should (equal (ladybird-render-test-messages
+                             (funcall download 1 "a.pdf" "in_progress")
+                             (funcall download 1 "a.pdf" "in_progress"
+                                      '(received . 500)))
+                           '("ladybird: downloading a.pdf")))
+            (save-window-excursion (ladybird-downloads))
+            (should (string-match-p "a\\.pdf +in progress +500 of 1000, 50% +/tmp/dl/a\\.pdf"
+                                    (funcall line "a.pdf")))
+            (with-current-buffer "*ladybird-downloads*"
+              (setq ladybird-test-sent nil)
+              (ladybird-download-pause-or-resume)
+              (should (equal (car ladybird-test-sent)
+                             '((type . "pause_download") (id . 1))))
+              (funcall download 1 "a.pdf" "paused" '(received . 600)))
+            (should (string-match-p "paused +600 of 1000, 60%" (funcall line "a.pdf")))
+            (with-current-buffer "*ladybird-downloads*"
+              (ladybird-download-pause-or-resume)
+              (should (equal (car ladybird-test-sent)
+                             '((type . "resume_download") (id . 1))))
+              (ladybird-download-cancel)
+              (should (equal (car ladybird-test-sent)
+                             '((type . "cancel_download") (id . 1))))
+              (should (equal (should-error (ladybird-download-open) :type 'user-error)
+                             '(user-error "a.pdf is not downloaded")))
+              (funcall download 1 "a.pdf" "in_progress" '(resumable))
+              (should (string-match-p "cannot pause"
+                                      (cadr (should-error (ladybird-download-pause-or-resume)
+                                                          :type 'user-error)))))
+            (should (equal (ladybird-render-test-messages
+                             (funcall download 1 "a.pdf" "completed" '(received . 1000)))
+                           '("ladybird: downloaded a.pdf to /tmp/dl/a.pdf")))
+            (should (string-match-p "completed +1000 +/tmp/dl/a\\.pdf" (funcall line "a.pdf")))
+            (should (eq (caar finished) buffer))
+            (should (equal (alist-get 'file (cdar finished)) "/tmp/dl/a.pdf"))
+            (should (equal (alist-get 'status (cdar finished)) "completed"))
+            (with-current-buffer "*ladybird-downloads*"
+              (cl-letf (((symbol-function 'find-file)
+                         (lambda (file) (setq opened file))))
+                (ladybird-download-open))
+              (should (equal opened "/tmp/dl/a.pdf"))
+              (should (equal (should-error (ladybird-download-cancel) :type 'user-error)
+                             '(user-error "The download of a.pdf is over"))))
+            ;; One of a page that is gone runs the hook too.
+            (should (equal (ladybird-render-test-messages
+                             (funcall download 2 "b.zip" "in_progress" '(view . 7))
+                             (funcall download 2 "b.zip" "failed" '(view . 7)
+                                      '(error . "network")))
+                           '("ladybird: downloading b.zip"
+                             "ladybird: download of b.zip failed: network")))
+            (should (= (length finished) 2))
+            (should (equal (alist-get 'error (cdar finished)) "network"))
+            (with-current-buffer "*ladybird-downloads*"
+              (setq ladybird-test-sent nil)
+              (ladybird-download-clear)
+              (should (equal ladybird-test-sent '(((type . "clear_downloads"))))))
+            (ladybird-test-receive conn '((type . "download_removed") (id . 1)))
+            (with-current-buffer "*ladybird-downloads*"
+              (should-not (string-search "a.pdf" (buffer-string)))
+              (should (string-search "b.zip" (buffer-string)))))
+        (when (get-buffer "*ladybird-downloads*")
+          (kill-buffer "*ladybird-downloads*"))))))
+
+(defun ladybird-render-test-download (conn id name status &rest fields)
+  "Receive on CONN the `download' ID of NAME with STATUS and FIELDS."
+  (ladybird-test-receive
+   conn `(,@fields
+          (type . "download") (id . ,id) (view . 1)
+          (url . ,(concat "https://example.org/" name))
+          (name . ,name) (path . ,(concat "/tmp/dl/" name))
+          (status . ,status) (received . 0) (total . 1000)
+          (resumable . t) (error))))
+
+;; A download that ends while the connection is down is reported with
+;; the welcome of the same server; those of another server are not.
+(ert-deftest ladybird-render-test-downloads-away ()
+  (ladybird-render-test-with-view
+    (let* ((finished nil)
+           (ladybird-download-finished-functions
+            (list (lambda (download) (push (alist-get 'name download) finished))))
+           (entry (lambda (id name status)
+                    `((id . ,id) (view . 1) (name . ,name)
+                      (path . ,(concat "/tmp/dl/" name)) (status . ,status)
+                      (received . 1000) (total . 1000)))))
+      (unwind-protect
+          (progn
+            (ladybird-render-test-download conn 1 "a.pdf" "in_progress")
+            (save-window-excursion (ladybird-downloads))
+            (ladybird--drop conn)
+            (should (eq (ladybird--conn-state conn) 'redialing))
+            (with-current-buffer "*ladybird-downloads*"
+              (should (string-match-p "a\\.pdf +disconnected" (buffer-string))))
+            (ladybird-test-run-timer (ladybird--conn-timer conn))
+            (should (equal (ladybird-render-test-messages
+                             (ladybird-test-receive
+                              conn (append (ladybird-test-welcome
+                                            '(((view . 1) (url . "mock://one"))))
+                                           `((downloads . [,(funcall entry 1 "a.pdf" "completed")
+                                                           ,(funcall entry 2 "b.pdf" "completed")])))))
+                           '("ladybird: downloaded a.pdf to /tmp/dl/a.pdf")))
+            (should (equal finished '("a.pdf")))
+            (with-current-buffer "*ladybird-downloads*"
+              (should (string-match-p "a\\.pdf +completed" (buffer-string)))
+              (should (string-match-p "b\\.pdf +completed" (buffer-string))))
+            ;; Another server process has downloads of its own.
+            (ladybird--drop conn)
+            (ladybird-test-run-timer (ladybird--conn-timer conn))
+            (should-not (seq-filter
+                         (apply-partially #'string-search "download")
+                         (ladybird-render-test-messages
+                          (ladybird-test-receive
+                           conn (append `((log . "/dev/other")
+                                          (downloads . [,(funcall entry 1 "c.pdf" "canceled")]))
+                                        (ladybird-test-welcome
+                                         '(((view . 1) (url . "mock://one")))))))))
+            (should (equal finished '("a.pdf")))
+            (with-current-buffer "*ladybird-downloads*"
+              (should-not (string-search "a.pdf" (buffer-string)))
+              (should (string-search "c.pdf" (buffer-string)))))
+        (when (get-buffer "*ladybird-downloads*")
+          (kill-buffer "*ladybird-downloads*"))))))
+
+;; A window of the list that is not selected stays at its download when
+;; the list is shown again.
+(ert-deftest ladybird-render-test-downloads-window ()
+  (ladybird-render-test-with-view
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (dotimes (i 3)
+            (ladybird-render-test-download conn (1+ i) (format "%d.pdf" i) "in_progress"))
+          (let ((list (display-buffer (get-buffer-create "*ladybird-downloads*")
+                                      '(display-buffer-pop-up-window))))
+            (with-current-buffer "*ladybird-downloads*"
+              (ladybird-downloads-mode)
+              (tabulated-list-print))
+            (should-not (eq list (selected-window)))
+            (set-window-point list (with-current-buffer "*ladybird-downloads*"
+                                     (goto-char (point-min))
+                                     (forward-line 2)
+                                     (point)))
+            (ladybird-render-test-download conn 2 "1.pdf" "in_progress" '(received . 500))
+            (with-current-buffer "*ladybird-downloads*"
+              (should (string-match-p "1\\.pdf +in progress +500 of 1000"
+                                      (buffer-string)))
+              (goto-char (window-point list))
+              (should (string-prefix-p " 2.pdf" (buffer-substring (pos-bol) (pos-eol)))))
+            ;; A line above it goes.
+            (ladybird-test-receive conn '((type . "download_removed") (id . 1)))
+            (with-current-buffer "*ladybird-downloads*"
+              (goto-char (window-point list))
+              (should (string-prefix-p " 2.pdf" (buffer-substring (pos-bol) (pos-eol)))))))
+      (when (get-buffer "*ladybird-downloads*")
+        (kill-buffer "*ladybird-downloads*")))))
+
+(ert-deftest ladybird-render-test-download-file ()
+  (let ((ssh (ladybird--make-conn :host "box"
+                                  :endpoint '(:kind ssh :host "me@box" :port 2222)))
+        (tcp (ladybird--make-conn :host "far" :endpoint '(:kind tcp :host "far" :port 1))))
+    (should (equal (ladybird--download-file ssh "/home/me/a.pdf")
+                   "/ssh:me@box#2222:/home/me/a.pdf"))
+    (should-not (ladybird--download-file tcp "/home/me/a.pdf"))
+    (should (equal (ladybird--download-place tcp '((path . "/home/me/a.pdf")))
+                   "/home/me/a.pdf on far"))))
+
 (ert-deftest ladybird-render-test-reports ()
   (ladybird-render-test-with-view
     (should (equal (ladybird-render-test-messages
@@ -5846,6 +6034,26 @@ running until it is stopped where it runs")))
       (should (equal messages '("ladybird: test opened no page: out of memory")))
       (should-not ladybird--conns))))
 
+(ert-deftest ladybird-render-test-create-error-without-request ()
+  ;; An error that names no request answers the oldest `create_view' of
+  ;; a server that does not name requests; on a server that names them
+  ;; it is a report, such as one of a download command.
+  (ladybird-render-test-with-view
+    (let ((second (save-window-excursion (ladybird "mock://2" ladybird-test-host))))
+      (should (ladybird--conn-creating conn))
+      (should (equal (ladybird-render-test-messages
+                       (ladybird-test-receive conn '((type . "error") (message . "full"))))
+                     '("ladybird: test opened no page: full")))
+      (should-not (buffer-live-p second)))
+    (push '(features . ["eval" "downloads"]) (ladybird--conn-server-info conn))
+    (let ((second (save-window-excursion (ladybird "mock://2" ladybird-test-host))))
+      (should (equal (ladybird-render-test-messages
+                       (ladybird-test-receive
+                        conn '((type . "error") (message . "download 1 cannot be paused"))))
+                     '("ladybird: test: download 1 cannot be paused")))
+      (should (buffer-live-p second))
+      (should (assq second (ladybird--conn-creating conn))))))
+
 (ert-deftest ladybird-render-test-drag-and-hover-tracking ()
   ;; The drag and the hover tracking do not take each other's value for
   ;; the one to put back.
@@ -7109,6 +7317,94 @@ returns once the server has seen the child go."
               (ladybird-test-wait ladybird--conn (lambda () (cddr answers)))
               (should (equal (take 2 answers)
                              (make-list 2 "the connection to mock was lost")))))
+        (mapc #'kill-buffer (ladybird--buffers))
+        (delete-file log)))))
+
+(ert-deftest ladybird-mock-test-downloads ()
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (let* ((log (make-temp-file "ladybird-mock" nil ".log"))
+         (directory (make-temp-file "ladybird-downloads" t))
+         (ladybird-download-directory directory)
+         (ladybird--conns nil)
+         (ladybird--keepalive-timer nil)
+         (ladybird--last-buffer nil)
+         (ladybird-device-pixel-ratio 1.0)
+         (inhibit-message t)
+         (finished nil)
+         (ladybird-download-finished-functions
+          (list (lambda (download) (push download finished))))
+         buffer conn)
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (setq buffer (ladybird "mock://one" (ladybird-test-mock-host log)))
+            (with-current-buffer buffer
+              (setq conn ladybird--conn)
+              (ladybird-test-wait conn (lambda () ladybird--canvas))
+              (ladybird-goto-url "mock://download/a.txt"))
+            (ladybird-test-wait conn (lambda () finished))
+            (let ((file (expand-file-name "a.txt" directory)))
+              (should (equal (alist-get 'file (car finished)) file))
+              (ladybird-downloads)
+              (with-current-buffer "*ladybird-downloads*"
+                (goto-char (point-min))
+                (search-forward "a.txt")
+                (ladybird-download-open))
+              (with-current-buffer (get-file-buffer file)
+                (should (equal (buffer-string) "mock download a.txt\n"))
+                (kill-buffer)))
+            ;; A slow one is paused, resumed and canceled from the list.
+            (with-current-buffer buffer
+              (ladybird-goto-url "mock://download-slow/b.bin"))
+            (let ((status (lambda ()
+                            (seq-some (lambda (download)
+                                        (and (equal (alist-get 'name download) "b.bin")
+                                             (alist-get 'status download)))
+                                      (hash-table-values (ladybird--conn-downloads conn))))))
+              (ladybird-test-wait conn (lambda () (funcall status)))
+              (with-current-buffer "*ladybird-downloads*"
+                (goto-char (point-min))
+                (search-forward "b.bin")
+                (ladybird-download-pause-or-resume)
+                (ladybird-test-wait conn (lambda () (equal (funcall status) "paused")))
+                (ladybird-download-pause-or-resume)
+                (ladybird-test-wait conn (lambda () (equal (funcall status) "in_progress")))
+                (ladybird-download-cancel)
+                (ladybird-test-wait conn (lambda () (equal (funcall status) "canceled")))
+                (should (equal (alist-get 'status (car finished)) "canceled"))
+                (ladybird-download-clear)
+                (ladybird-test-wait conn (lambda () (zerop (hash-table-count
+                                                            (ladybird--conn-downloads conn)))))
+                (should (equal (string-trim (buffer-string)) "")))))
+        (when (get-buffer "*ladybird-downloads*")
+          (kill-buffer "*ladybird-downloads*"))
+        (mapc #'kill-buffer (ladybird--buffers))
+        (delete-directory directory t)
+        (delete-file log)))))
+
+(ert-deftest ladybird-mock-test-no-downloads ()
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (let* ((log (make-temp-file "ladybird-mock" nil ".log"))
+         (ladybird--conns nil)
+         (ladybird--keepalive-timer nil)
+         (ladybird--last-buffer nil)
+         (ladybird-device-pixel-ratio 1.0)
+         (messages nil)
+         buffer)
+    (save-window-excursion
+      (unwind-protect
+          (cl-letf (((symbol-function 'message)
+                     (lambda (format &rest args)
+                       (when format (push (apply #'format format args) messages)))))
+            (setq buffer (ladybird "mock://one" (ladybird-test-mock-host log "--no-downloads")))
+            (with-current-buffer buffer
+              (ladybird-test-wait ladybird--conn (lambda () ladybird--canvas))
+              (ladybird-goto-url "mock://download/a.txt")
+              (ladybird-test-wait ladybird--conn
+                                  (lambda () (member "ladybird: mock: download blocked: a.txt"
+                                                     messages)))))
         (mapc #'kill-buffer (ladybird--buffers))
         (delete-file log)))))
 

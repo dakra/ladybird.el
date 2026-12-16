@@ -3,11 +3,11 @@
 set -u
 . "$(dirname "$0")/common.sh"
 
-# Text limits, input ranges, screenshots, blocked downloads, withdrawn requests.
+# Text limits, input ranges, screenshots, a download, withdrawn requests.
 mkdir "$WORK/downloads"
 XDG_DOWNLOAD_DIR="$WORK/downloads" "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page dialogs.html)" \
     --script "$CHECKS_DIR/t9-hardening.txt" || fail "hardening script"
-[ -z "$(ls -A "$WORK/downloads")" ] || fail "a page saved a file: $(ls "$WORK/downloads")"
+[ "$(ls -A "$WORK/downloads")" = evil.command ] || fail "the Downloads folder holds: $(ls -A "$WORK/downloads")"
 
 # A screenshot without a path goes to XDG_RUNTIME_DIR, and without that to a file in /tmp with a name nobody can tell
 # beforehand.

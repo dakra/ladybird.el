@@ -83,6 +83,7 @@ Client sends first:
  "encodings":["zstd","raw"],
  "shm":true,
  "popups":true,
+ "download_directory":null,
  "token":null}
 ```
 
@@ -101,7 +102,8 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements"],"max_views":16,
+ "features":["hints","eval","elements","downloads"],"max_views":16,
+ "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
            "width":1600,"height":1000,"dpr":2.0}]}
@@ -110,8 +112,9 @@ Server answers:
 `encoding` is the one the server will use; `shm` is `true` when both sides agreed to
 use shared memory (the segment itself is announced with `shm` messages, §4.3). `log` is
 the server's log file on its machine. `features` names the optional parts of the
-protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3); a server without any
-may leave it out. `max_views` is the number of views the server can have at a time (§3). `popups` in
+protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4); a
+server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
 
@@ -193,8 +196,8 @@ it sends `close_view`. One action of the user lets the page open one window; a l
 the user clicks with the middle button or with Ctrl opens one more.
 
 A window whose first navigation turns out to be a download is closed again: the client
-gets the `error` for the download with the new view's id, then `view_closed` with
-reason `"closed"`.
+gets the first `download` of the download (§6.4), or the `error` that refuses or fails
+it, with the new view's id, then `view_closed` with reason `"closed"`.
 
 `opener` is the view the window was opened from, also when the new page cannot reach
 that view's page (`noopener`, a middle click). Where the page can, the two hold
@@ -581,6 +584,67 @@ Rules:
 - A page in a hidden view is acted on too; only a `screenshot` waits until it is visible,
   as one of kind `"full"` does.
 
+### 6.4 Downloads
+
+A server that saves what pages download lists `"downloads"` in `welcome.features` (§2)
+and the downloads it has in `welcome.downloads`, one object as a `download` message has
+its fields. A server without the feature refuses downloads with `error` "download
+blocked: NAME".
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `download` | `id`, `view`, `url`, `name`, `path`, `status`, `received`, `total`, `resumable`, `error` | A download began or changed |
+| `download_removed` | `id` | The server forgot a download |
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `pause_download` | `id` | Stop a download that is in progress and can go on later |
+| `resume_download` | `id` | Go on with a paused download |
+| `cancel_download` | `id` | Stop a download that is in progress or paused, and delete what it saved |
+| `clear_downloads` | | Forget the downloads that are over |
+
+```json
+{"type":"download","id":3,"view":1,"url":"https://example.org/a.pdf","name":"a.pdf",
+ "path":"/home/me/Downloads/a.pdf","status":"in_progress","received":65536,
+ "total":1048576,"resumable":true,"error":null}
+{"type":"pause_download","id":3}
+```
+
+Rules:
+
+- A page's download is saved without asking, under the name the response suggests, in
+  `hello.download_directory` or, when that is left out or null, in the Downloads folder
+  of the server's user. A name that is taken there gets a number before its extension,
+  `a (1).pdf`: a download replaces no file. `path` is the absolute path of the file on
+  the server's machine and `name` its last component. `url` is cut to its first 4096
+  bytes, which leaves out most of a `data:` URL.
+- A window that a page opens and the server does not show (`popup_blocked`, §3.1)
+  downloads nothing: its download is an `error` "download blocked: NAME" for the view
+  that opened it.
+- `download_directory` is an absolute path on the server's machine, or one that starts
+  with `~/` for the home directory of the server's user. When it is no directory there,
+  a download is an `error` "download failed: NAME: no directory PATH" for the view that
+  started it, and nothing is saved. The directory of the last hello stays in use while
+  no client is connected.
+- `status` is `"in_progress"`, `"paused"`, `"completed"`, `"canceled"` or `"failed"`.
+  The file is at `path` once the status is `"completed"`; until then its bytes are in a
+  temporary file beside it. `received` is the number of bytes saved, `total` the number
+  expected or null, `resumable` whether the server can ask for the rest later, which a
+  pause needs, and `error` a text for a failed download, else null. `view` is the view
+  whose page started the download, or null.
+- A `download` comes when the download begins, when its status changes, and in between
+  about every 100 ms while bytes come in, more often near the end of a download that
+  came in parts. One may repeat the status of the one before. `id`s are not reused
+  within a server process. `download_removed` follows `clear_downloads` once for every
+  download that it forgot.
+- `pause_download`, `resume_download` and `cancel_download` are answered with the
+  `download` of the new status, or with an `error` without `view`: "TYPE needs an id"
+  for a message without one, "no download N" for an `id` the server does not have,
+  "download N cannot be paused", "download N is not paused" and "download N is over".
+- Downloads outlive the client: the next one finds them in `welcome.downloads`. A server
+  that keeps its profile also lists the paused downloads of an earlier run, which can be
+  resumed, and the client of a server that stops gets no message for them.
+
 ## 7. Dialogs and pickers
 
 Every request has an `id` the client echoes. The server leaves the page blocked until
@@ -616,9 +680,9 @@ console text, tooltip, selection, clipboard, select labels) is cut to 1 MiB of U
 is always valid UTF-8 (a lone surrogate becomes U+FFFD); a favicon whose PNG is larger is
 sent with `png` null. Wheel deltas beyond ±1e6 or not finite, a `code_point` that is not a
 Unicode scalar value, and a history `delta` beyond ±10000 are answered with `error` and
-not forwarded. Downloads are refused with `error` "download blocked: NAME". A `create_view`
-with an unusable URL or `dpr` fails with `error` and creates no view. `reject` reasons are
-"the first message must be hello", "unsupported protocol version" and "framing error".
+not forwarded. A `create_view` with an unusable URL or `dpr` fails with `error` and
+creates no view. `reject` reasons are "the first message must be hello", "unsupported
+protocol version" and "framing error".
 A connection replaces the current client only once its `hello` is accepted; the old client
 then receives `replaced` followed by end of stream. A connection that negotiated zstd
 still receives raw frames when zstd cannot shrink the pixels.
@@ -633,8 +697,7 @@ still receives raw frames when zstd cannot shrink the pixels.
 Multiple clients on one view,
 uploads for the file picker, `context_menu_action`, `request_source`/`source`,
 `request_history`/`history_list` (full session history with titles), video-codec frame
-encodings (`encoding` 3+), per-view `set_user_agent`, downloads (`download_*` events
-mirroring Ladybird's `DownloadState`), devtools port forwarding, TCP listener
+encodings (`encoding` 3+), per-view `set_user_agent`, devtools port forwarding, TCP listener
 authentication via `hello.token`.
 
 ## 11. Changes from the draft

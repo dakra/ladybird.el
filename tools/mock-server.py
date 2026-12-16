@@ -53,6 +53,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       does
   --no-elements       leave "elements" out of the welcome's features and
                       ignore click, fill and wait_for
+  --no-downloads      leave "downloads" and the downloads out of the
+                      welcome and refuse downloads with an error
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -117,10 +119,21 @@ evals of the view that have no answer yet, each with an error.
 
 A load, which takes 0.2 seconds, and a view being created send
 load_finished after the state, unless the load was stopped.
+
+Downloads (protocol section 6.4): loading mock://download/NAME downloads
+NAME, 192 KiB that come in 3 steps of 0.1 seconds and can be paused;
+mock://download-slow/NAME takes 50 steps of 0.2 seconds, and
+mock://download-fail/NAME fails after one step with the error "mock
+failure".  A download goes to the directory the hello names, where the
+mock writes "mock download NAME" once it is completed; without one it is
+reported in /mock/Downloads, where nothing is written, and a directory
+that is not there is an error.  A name that is taken there, by a file or
+by a download that is not over, gets a number.
 """
 
 import argparse
 import base64
+import functools
 import heapq
 import json
 import os
@@ -143,6 +156,7 @@ TEXT_MARGIN = 8
 TEXT_HEIGHT = 2 * TEXT_MARGIN + 7 * TEXT_SCALE
 RAW_THRESHOLD = 16 * 1024
 MAX_PENDING = 8
+DOWNLOAD_KINDS = ("download", "download-slow", "download-fail")
 DRAIN_TIMEOUT = 3
 WHITE = b"\xff\xff\xff\xff"
 BLACK = b"\x00\x00\x00\xff"
@@ -391,6 +405,9 @@ class Server:
         self.next_view = 1
         self.cookie = ""
         self.next_id = 1
+        self.downloads = {}
+        self.next_download = 1
+        self.download_directory = None
         self.shm_generation = 0
         self.client = None
         self.pending = []
@@ -852,6 +869,10 @@ class Server:
         self.tell({"type": "load_finished", "view": view.id, "url": view.url})
 
     def navigate(self, view, url):
+        if url.startswith("mock://") and url[len("mock://"):].partition("/")[0] in DOWNLOAD_KINDS:
+            # A download leaves the page where it is.
+            self.emit(view, url[len("mock://"):])
+            return
         self.cancel_hints(view)
         self.fail_evals(view, "the page went to another document")
         view.loads += 1
@@ -871,8 +892,118 @@ class Server:
         if url.startswith("mock://"):
             self.emit(view, url[len("mock://"):])
 
+    # Downloads
+
+    def start_download(self, view, kind, name):
+        if self.args.no_downloads:
+            self.tell({"type": "error", "view": view.id, "message": f"download blocked: {name}"})
+            return
+        directory = self.download_directory
+        if directory is not None:
+            if directory == "~" or directory.startswith("~/"):
+                directory = os.path.expanduser("~") + directory[1:]
+            if not directory.startswith("/") or not os.path.isdir(directory):
+                self.tell({"type": "error", "view": view.id,
+                           "message": f"download failed: {name}: no directory {directory}"})
+                return
+        base, extension = os.path.splitext(name)
+        taken = {d["path"] for d in self.downloads.values()
+                 if d["status"] in ("in_progress", "paused")}
+        path, number = os.path.join(directory or "/mock/Downloads", name), 0
+        while path in taken or (directory is not None and os.path.exists(path)):
+            number += 1
+            path = os.path.join(directory or "/mock/Downloads", f"{base} ({number}){extension}")
+        steps, delay = (50, 0.2) if kind == "download-slow" else (3, 0.1)
+        download = {"id": self.next_download, "view": view.id,
+                    "url": f"mock://{kind}/{name}", "name": os.path.basename(path), "path": path,
+                    "status": "in_progress", "received": 0, "total": steps * 65536,
+                    "resumable": kind != "download-fail", "error": None}
+        self.next_download += 1
+        self.downloads[download["id"]] = download
+        # A pause ends the run of steps, and a resume starts another.
+        download["run"] = 0
+        download["step"] = lambda: self.after(delay, functools.partial(
+            self.step_download, download, kind, directory, download["run"]))
+        self.tell(self.download_message(download))
+        download["step"]()
+
+    def step_download(self, download, kind, directory, run):
+        if (self.downloads.get(download["id"]) is not download or download["status"] != "in_progress"
+                or download["run"] != run):
+            return
+        if kind == "download-fail":
+            download.update(status="failed", error="mock failure")
+        else:
+            download["received"] = min(download["received"] + 65536, download["total"])
+            if download["received"] == download["total"]:
+                download["status"] = "completed"
+                if directory is not None:
+                    with open(download["path"], "w") as f:
+                        f.write(f"mock download {download['name']}\n")
+        self.tell(self.download_message(download))
+        if download["status"] == "in_progress":
+            download["step"]()
+
+    def download_of(self, m):
+        download = self.downloads.get(m.get("id")) if isinstance(m.get("id"), int) else None
+        if "id" not in m:
+            self.tell({"type": "error", "message": f"{m['type']} needs an id"})
+        elif download is None:
+            self.tell({"type": "error", "message": f"no download {m.get('id')}"})
+        return download
+
+    def on_pause_download(self, _client, m):
+        if self.args.no_downloads or (download := self.download_of(m)) is None:
+            return
+        if download["status"] != "in_progress" or not download["resumable"]:
+            self.tell({"type": "error", "message": f"download {download['id']} cannot be paused"})
+            return
+        download["status"] = "paused"
+        download["run"] += 1
+        self.tell(self.download_message(download))
+
+    def on_resume_download(self, _client, m):
+        if self.args.no_downloads or (download := self.download_of(m)) is None:
+            return
+        if download["status"] != "paused":
+            self.tell({"type": "error", "message": f"download {download['id']} is not paused"})
+            return
+        download["status"] = "in_progress"
+        download["run"] += 1
+        self.tell(self.download_message(download))
+        download["step"]()
+
+    def on_cancel_download(self, _client, m):
+        if self.args.no_downloads or (download := self.download_of(m)) is None:
+            return
+        if download["status"] not in ("in_progress", "paused"):
+            self.tell({"type": "error", "message": f"download {download['id']} is over"})
+            return
+        download["status"] = "canceled"
+        self.tell(self.download_message(download))
+
+    def on_clear_downloads(self, _client, _m):
+        if self.args.no_downloads:
+            return
+        for id, download in list(self.downloads.items()):
+            if download["status"] not in ("in_progress", "paused"):
+                del self.downloads[id]
+                self.tell({"type": "download_removed", "id": id})
+
+    @staticmethod
+    def download_fields(download):
+        return {key: value for key, value in download.items() if key not in ("step", "run")}
+
+    @classmethod
+    def download_message(cls, download):
+        return {"type": "download", **cls.download_fields(download)}
+
     def emit(self, view, name):
         v = view.id
+        kind, _, file_name = name.partition("/")
+        if kind in DOWNLOAD_KINDS:
+            self.start_download(view, kind, file_name or "file.txt")
+            return
         if name.startswith("cancel-"):
             # Open the request and withdraw it half a second later.
             request = self.next_id
@@ -1018,13 +1149,18 @@ class Server:
         client.shm = bool(self.args.shm and m.get("shm"))
         client.popups = m.get("popups") is True
         client.ready = True
+        directory = m.get("download_directory")
+        self.download_directory = directory if isinstance(directory, str) else None
         names = [name for name, left_out in (("hints", self.args.no_hints),
                                              ("eval", self.args.no_eval),
-                                             ("elements", self.args.no_elements))
+                                             ("elements", self.args.no_elements),
+                                             ("downloads", self.args.no_downloads))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
             features["max_views"] = self.args.max_views
+        if not self.args.no_downloads:
+            features["downloads"] = [self.download_fields(d) for d in self.downloads.values()]
         self.send(client, {
             "type": "welcome", "protocol": lp.PROTOCOL_VERSION,
             "server": f"ladybird mock server ({os.getpid()})",
@@ -1782,6 +1918,7 @@ def selftest():
     selftest_hints(serve, hello)
     selftest_eval(serve, hello)
     selftest_elements(serve, hello)
+    selftest_downloads(serve, hello)
     selftest_views(serve, hello)
     selftest_popups(serve, hello)
     selftest_takeover(hello)
@@ -2160,7 +2297,7 @@ def selftest_hints(serve, hello):
     client, thread = serve("--views", "1")
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["hints", "eval", "elements"]
+    assert welcome["features"] == ["hints", "eval", "elements", "downloads"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2299,10 +2436,10 @@ def selftest_hints(serve, hello):
     client.sock.close()
     thread.join(5)
 
-    client, thread = serve("--no-hints", "--no-eval", "--no-elements", "--views", "1")
+    client, thread = serve("--no-hints", "--no-eval", "--no-elements", "--no-downloads", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
-    assert "features" not in welcome
+    assert "features" not in welcome and "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")
     client.send({"type": "hints", "view": view, "id": 1, "alphabet": "ab"})
@@ -2387,6 +2524,105 @@ def selftest_eval(serve, hello):
     thread.join(5)
 
 
+def next_of(client, message_type, **fields):
+    """Return the next control message of MESSAGE_TYPE with FIELDS, skipping
+    frames, which are acknowledged, and other messages."""
+    while True:
+        record = client.receive(5)
+        if isinstance(record, tuple):
+            client.ack(record[0])
+        elif record["type"] == message_type and all(record.get(k) == v for k, v in fields.items()):
+            return record
+
+
+def selftest_downloads(serve, hello):
+    client, thread = serve("--views", "1")
+    with tempfile.TemporaryDirectory() as directory:
+        client.send({**hello, "download_directory": directory})
+        welcome = client.expect("welcome")
+        assert welcome["downloads"] == [], welcome
+        view = welcome["views"][0]["view"]
+        client.control("state")
+
+        def load(url):
+            client.send({"type": "load", "view": view, "url": url})
+
+        def download(**fields):
+            return next_of(client, "download", **fields)
+
+        load("mock://download/a.txt")
+        # The page stays: no state comes first.
+        first = client.control("download")
+        assert first["name"] == "a.txt" and first["status"] == "in_progress", first
+        assert first["received"] == 0 and first["view"] == view, first
+        assert first["path"] == os.path.join(directory, "a.txt"), first
+        download(id=first["id"], status="completed", received=3 * 65536)
+        with open(first["path"]) as f:
+            assert f.read() == "mock download a.txt\n"
+        load("mock://download/a.txt")
+        assert download(status="in_progress")["name"] == "a (1).txt"
+        download(name="a (1).txt", status="completed")
+
+        load("mock://download-slow/b.bin")
+        slow = download(name="b.bin")["id"]
+        client.send({"type": "pause_download", "id": slow})
+        download(id=slow, status="paused")
+        client.send({"type": "pause_download", "id": slow})
+        assert next_of(client, "error")["message"] == f"download {slow} cannot be paused"
+        client.send({"type": "resume_download", "id": slow})
+        download(id=slow, status="in_progress")
+        # Quick pauses and resumes leave one step every 0.2 seconds.
+        for _ in range(2):
+            client.send({"type": "pause_download", "id": slow})
+            download(id=slow, status="paused")
+            client.send({"type": "resume_download", "id": slow})
+            download(id=slow, status="in_progress")
+        steps, end = 0, time.monotonic() + 1
+        while time.monotonic() < end:
+            record = client.receive(5)
+            if isinstance(record, tuple):
+                client.ack(record[0])
+            elif record["type"] == "download":
+                steps += 1
+        assert 3 <= steps <= 6, steps
+        client.send({"type": "cancel_download", "id": slow})
+        download(id=slow, status="canceled")
+        client.send({"type": "cancel_download", "id": slow})
+        assert next_of(client, "error")["message"] == f"download {slow} is over"
+        client.send({"type": "resume_download", "id": 99})
+        assert next_of(client, "error")["message"] == "no download 99"
+        client.send({"type": "pause_download"})
+        assert next_of(client, "error")["message"] == "pause_download needs an id"
+
+        load("mock://download-fail/c.txt")
+        failed = download(name="c.txt", status="failed")
+        assert failed["error"] == "mock failure" and not failed["resumable"], failed
+
+        client.send({"type": "clear_downloads"})
+        removed = {next_of(client, "download_removed")["id"] for _ in range(4)}
+        assert slow in removed and first["id"] in removed and failed["id"] in removed, removed
+    client.sock.close()
+    thread.join(5)
+
+    client, thread = serve("--views", "1")
+    client.send({**hello, "download_directory": "/nonexistent/mock"})
+    view = client.expect("welcome")["views"][0]["view"]
+    client.control("state")
+    client.send({"type": "load", "view": view, "url": "mock://download/d.txt"})
+    assert next_of(client, "error")["message"] == "download failed: d.txt: no directory /nonexistent/mock"
+    client.sock.close()
+    thread.join(5)
+
+    client, thread = serve("--views", "1", "--no-downloads")
+    client.send(hello)
+    view = client.expect("welcome")["views"][0]["view"]
+    client.control("state")
+    client.send({"type": "load", "view": view, "url": "mock://download/e.txt"})
+    assert next_of(client, "error")["message"] == "download blocked: e.txt"
+    client.sock.close()
+    thread.join(5)
+
+
 def selftest_elements(serve, hello):
     client, thread = serve("--views", "1")
     client.loads = True
@@ -2467,6 +2703,7 @@ def parse_arguments(argv):
     parser.add_argument("--no-hints", action="store_true")
     parser.add_argument("--no-eval", action="store_true")
     parser.add_argument("--no-elements", action="store_true")
+    parser.add_argument("--no-downloads", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

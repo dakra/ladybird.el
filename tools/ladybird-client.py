@@ -311,6 +311,8 @@ class Client:
                 shown = dict(message, png=f"<{len(message['png'])} base64 chars>")
             print("< " + json.dumps(shown, ensure_ascii=False), file=sys.stderr)
         kind = message.get("type")
+        if not isinstance(kind, str):
+            raise CheckFailed(f"control record without a type: {json.dumps(message)[:200]}")
         if kind == "welcome":
             self.welcome = message
             for description in message.get("views", []):
@@ -496,7 +498,7 @@ class Client:
         self.send({"type": "hello", "protocol": self.args.protocol, "client": "ladybird-client 0.1",
                    "viewport": {"width": width, "height": height, "dpr": dpr},
                    "encodings": self.args.encodings, "shm": self.args.shm, "popups": self.args.popups,
-                   "token": None})
+                   "download_directory": self.args.download_directory, "token": None})
         self.wait_until(lambda: self.welcome, self.args.timeout, "welcome")
         if self.welcome.get("protocol") != proto.PROTOCOL_VERSION:
             raise CheckFailed(f"welcome has protocol {self.welcome.get('protocol')}")
@@ -909,6 +911,7 @@ def main():
     parser.add_argument("--encodings", default=None, help="comma-separated, in preference order")
     parser.add_argument("--shm", action="store_true", help="offer shared memory")
     parser.add_argument("--popups", action="store_true", help="take views that pages open")
+    parser.add_argument("--download-directory", metavar="DIR", help="where the server saves downloads")
     parser.add_argument("--fail-shm", action="store_true", help="answer every shm message with shm_failed")
     parser.add_argument("--protocol", type=int, default=proto.PROTOCOL_VERSION)
     parser.add_argument("--url")

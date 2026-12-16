@@ -900,6 +900,8 @@ lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
     (when (> new 0)
       (message "ladybird: %d page%s found on %s" new (if (= new 1) "" "s")
                (ladybird--conn-name conn)))
+    (ladybird--welcome-downloads conn msg)
+    (ladybird--downloads-changed)
     ;; From a timer, so that what waits for the connection shows its
     ;; page first and every view is told its visibility once.
     (ladybird--schedule-update)
@@ -934,7 +936,8 @@ A hint session on CONN ends when CONN is no longer ready."
     (ladybird--hint-stop))
   (dolist (buffer (ladybird--buffers conn))
     (with-current-buffer buffer
-      (force-mode-line-update))))
+      (force-mode-line-update)))
+  (ladybird--downloads-changed))
 
 (setq ladybird--frame-function #'ladybird--on-frame
       ladybird--welcome-function #'ladybird--on-welcome
@@ -3269,6 +3272,259 @@ local server, where `ladybird' opens pages."
 (put 'ladybird-bookmark-jump 'bookmark-handler-type "Ladybird")
 
 
+;;; Downloads
+
+(defcustom ladybird-download-finished-functions nil
+  "Functions called when a download is over, with the download.
+The download is an alist of what the server says of it: `status' is
+\"completed\", \"failed\" or \"canceled\", `name' is the file's name,
+`path' its path on the server's machine, `url' where it came from and
+`error' why it failed.  `file' is the name Emacs opens the file by, or
+nil when the server is on another machine and reached otherwise than
+by ssh.  They are called in the page buffer that started the download
+while it is there; see `ladybird-load-finished-functions' for how."
+  :type 'hook
+  :group 'ladybird)
+
+(defconst ladybird--downloads-buffer "*ladybird-downloads*"
+  "Name of the buffer of `ladybird-downloads'.")
+
+(defun ladybird--download-file (conn path)
+  "Return the name Emacs opens PATH by, a file of CONN's server, or nil.
+That is PATH for a server on this machine, a remote file name for one
+reached by ssh, and nil for others."
+  (let ((endpoint (or (ladybird--conn-endpoint conn) (ladybird--conn-dialed conn))))
+    (cond ((ladybird--local-server-p conn) path)
+          ((eq (plist-get endpoint :kind) 'ssh)
+           (let ((port (plist-get endpoint :port)))
+             (concat "/ssh:" (plist-get endpoint :host)
+                     (and port (format "#%d" port)) ":" path))))))
+
+(defun ladybird--download-place (conn download)
+  "Return where DOWNLOAD of CONN is, to be shown."
+  (let ((path (alist-get 'path download)))
+    (or (ladybird--download-file conn path)
+        (format "%s on %s" path (ladybird--conn-name conn)))))
+
+(defun ladybird--note-download (conn download &optional quiet)
+  "Keep DOWNLOAD of CONN and report how its status changed.
+A download that is over runs `ladybird-download-finished-functions'.
+With QUIET a download that CONN did not have is not reported."
+  (let* ((id (alist-get 'id download))
+         (old (gethash id (ladybird--conn-downloads conn)))
+         (status (alist-get 'status download))
+         (name (alist-get 'name download)))
+    (puthash id download (ladybird--conn-downloads conn))
+    (unless (or (equal status (alist-get 'status old))
+                (and quiet (not old)))
+      (pcase status
+        ("in_progress"
+         (unless old
+           (message "ladybird: downloading %s" name)))
+        ("completed"
+         (message "ladybird: downloaded %s to %s" name
+                  (ladybird--download-place conn download)))
+        ("failed"
+         (message "ladybird: download of %s failed: %s" name
+                  (alist-get 'error download)))
+        ("canceled"
+         (message "ladybird: download of %s canceled" name)))
+      (when (member status '("completed" "failed" "canceled"))
+        (let ((buffer (gethash (alist-get 'view download)
+                               (ladybird--conn-views conn))))
+          (with-current-buffer (if (buffer-live-p buffer) buffer (current-buffer))
+            (ladybird--run-functions
+             'ladybird-download-finished-functions
+             (cons (cons 'file (ladybird--download-file
+                                conn (alist-get 'path download)))
+                   download))))))))
+
+(ladybird--defhandler "download" (conn msg)
+  "Keep the download that MSG of CONN describes, and report its changes."
+  (ladybird--note-download conn (assq-delete-all 'type (copy-alist msg)))
+  (ladybird--downloads-changed))
+
+(defun ladybird--welcome-downloads (conn welcome)
+  "Take the downloads that WELCOME lists as those of CONN.
+Those that the same server process had before and that changed while
+CONN was away are reported, as `download' messages would be."
+  (let ((old (ladybird--conn-downloads conn)))
+    (setf (ladybird--conn-downloads conn) (make-hash-table))
+    (seq-doseq (download (alist-get 'downloads welcome))
+      (let ((known (and (not (ladybird--conn-server-changed conn))
+                        (gethash (alist-get 'id download) old))))
+        (when known
+          (puthash (alist-get 'id download) known (ladybird--conn-downloads conn)))
+        (ladybird--note-download conn download t)))))
+
+(ladybird--defhandler "download_removed" (conn msg)
+  "Forget the download of CONN that MSG names."
+  (remhash (alist-get 'id msg) (ladybird--conn-downloads conn))
+  (ladybird--downloads-changed))
+
+(defun ladybird--downloads-changed ()
+  "Show the downloads again in the buffer of `ladybird-downloads'.
+The windows that show it keep their start, and stay at their download."
+  (when-let* ((buffer (get-buffer ladybird--downloads-buffer)))
+    (with-current-buffer buffer
+      (when (derived-mode-p 'ladybird-downloads-mode)
+        (let ((places (mapcar (lambda (window)
+                                (save-excursion
+                                  (goto-char (window-point window))
+                                  (list window (window-start window)
+                                        (tabulated-list-get-id) (current-column))))
+                              (get-buffer-window-list buffer nil t))))
+          (tabulated-list-print t)
+          (pcase-dolist (`(,window ,start ,id ,column) places)
+            (set-window-start window (min start (point-max)) t)
+            (unless (eq window (selected-window))
+              (save-excursion
+                (goto-char (if id (point-min) (point-max)))
+                (while (and (not (eobp)) (not (equal (tabulated-list-get-id) id)))
+                  (forward-line 1))
+                (move-to-column column)
+                (set-window-point window (point))))))))))
+
+(defun ladybird--download-entries ()
+  "Return the entries of `ladybird-downloads-mode'."
+  (let (entries)
+    (dolist (conn (reverse ladybird--conns))
+      (let (downloads)
+        (maphash (lambda (_id download) (push download downloads))
+                 (ladybird--conn-downloads conn))
+        (dolist (download (sort downloads
+                                (lambda (a b) (< (alist-get 'id a) (alist-get 'id b)))))
+          (push (list (cons conn (alist-get 'id download))
+                      (vector (alist-get 'name download)
+                              (ladybird--download-status conn download)
+                              (ladybird--download-size download)
+                              (ladybird--download-place conn download)))
+                entries))))
+    (nreverse entries)))
+
+(defun ladybird--download-status (conn download)
+  "Return the status of DOWNLOAD of CONN as it is shown.
+What became of one that is not over is not known while CONN is down."
+  (pcase (alist-get 'status download)
+    ((and (or "in_progress" "paused") (guard (not (ladybird--ready-p conn))))
+     "disconnected")
+    ("in_progress" "in progress")
+    (status status)))
+
+(defun ladybird--download-size (download)
+  "Return how much of DOWNLOAD came, as it is shown."
+  (let ((received (or (alist-get 'received download) 0))
+        (total (alist-get 'total download)))
+    (cond
+     ((equal (alist-get 'status download) "completed")
+      (file-size-human-readable received))
+     ((and total (> total 0))
+      (format "%s of %s, %d%%" (file-size-human-readable received)
+              (file-size-human-readable total) (/ (* 100 received) total)))
+     (t (file-size-human-readable received)))))
+
+(defvar ladybird-downloads-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'ladybird-download-open)
+    (define-key map (kbd "o") #'ladybird-download-open-other-window)
+    (define-key map (kbd "d") #'ladybird-download-dired)
+    (define-key map (kbd "k") #'ladybird-download-cancel)
+    (define-key map (kbd "P") #'ladybird-download-pause-or-resume)
+    (define-key map (kbd "C") #'ladybird-download-clear)
+    map)
+  "Keymap of `ladybird-downloads-mode'.")
+
+(define-derived-mode ladybird-downloads-mode tabulated-list-mode "Ladybird Downloads"
+  "Major mode of the list of downloads of `ladybird-downloads'.
+\\{ladybird-downloads-mode-map}"
+  (setq tabulated-list-format [("Name" 30 t) ("Status" 12 t) ("Size" 24 nil)
+                               ("File" 0 t)]
+        tabulated-list-padding 1
+        tabulated-list-entries #'ladybird--download-entries)
+  (tabulated-list-init-header))
+
+;;;###autoload
+(defun ladybird-downloads ()
+  "List the downloads of the pages, with what came of them so far.
+The list goes on changing while it is shown."
+  (interactive)
+  (with-current-buffer (get-buffer-create ladybird--downloads-buffer)
+    (unless (derived-mode-p 'ladybird-downloads-mode)
+      (ladybird-downloads-mode))
+    (tabulated-list-print t))
+  (pop-to-buffer ladybird--downloads-buffer))
+
+(defun ladybird--download-at-point ()
+  "Return (CONN . DOWNLOAD) of the line at point, or signal a `user-error'."
+  (pcase (tabulated-list-get-id)
+    (`(,conn . ,id)
+     (cons conn (or (gethash id (ladybird--conn-downloads conn))
+                    (user-error "The download is gone"))))
+    (_ (user-error "No download on this line"))))
+
+(defun ladybird--download-command (type)
+  "Send TYPE about the download at point to its server."
+  (pcase-let ((`(,conn . ,download) (ladybird--download-at-point)))
+    (unless (ladybird--ready-p conn)
+      (user-error "Not connected to %s" (ladybird--conn-name conn)))
+    (ladybird--send conn `((type . ,type) (id . ,(alist-get 'id download))))))
+
+(defun ladybird--download-open-file ()
+  "Return the file of the completed download at point."
+  (pcase-let ((`(,conn . ,download) (ladybird--download-at-point)))
+    (unless (equal (alist-get 'status download) "completed")
+      (user-error "%s is not downloaded" (alist-get 'name download)))
+    (or (ladybird--download-file conn (alist-get 'path download))
+        (user-error "%s is on %s, the server's machine"
+                    (alist-get 'path download) (ladybird--conn-name conn)))))
+
+(defun ladybird-download-open ()
+  "Visit the file of the download at point."
+  (interactive nil ladybird-downloads-mode)
+  (find-file (ladybird--download-open-file)))
+
+(defun ladybird-download-open-other-window ()
+  "Visit the file of the download at point in another window."
+  (interactive nil ladybird-downloads-mode)
+  (find-file-other-window (ladybird--download-open-file)))
+
+(defun ladybird-download-dired ()
+  "Show the directory of the download at point in Dired, at its file."
+  (interactive nil ladybird-downloads-mode)
+  (pcase-let ((`(,conn . ,download) (ladybird--download-at-point)))
+    (dired-jump nil (or (ladybird--download-file conn (alist-get 'path download))
+                        (user-error "%s is on %s, the server's machine"
+                                    (alist-get 'path download)
+                                    (ladybird--conn-name conn))))))
+
+(defun ladybird-download-cancel ()
+  "Stop the download at point and delete what it saved."
+  (interactive nil ladybird-downloads-mode)
+  (pcase-let ((`(,_ . ,download) (ladybird--download-at-point)))
+    (unless (member (alist-get 'status download) '("in_progress" "paused"))
+      (user-error "The download of %s is over" (alist-get 'name download)))
+    (ladybird--download-command "cancel_download")))
+
+(defun ladybird-download-pause-or-resume ()
+  "Pause the download at point, or resume it when it is paused."
+  (interactive nil ladybird-downloads-mode)
+  (pcase-let ((`(,_ . ,download) (ladybird--download-at-point)))
+    (pcase (alist-get 'status download)
+      ("paused" (ladybird--download-command "resume_download"))
+      ("in_progress"
+       (unless (alist-get 'resumable download)
+         (user-error "The server cannot go on with %s later, so it cannot pause it"
+                     (alist-get 'name download)))
+       (ladybird--download-command "pause_download"))
+      (_ (user-error "The download of %s is over" (alist-get 'name download))))))
+
+(defun ladybird-download-clear ()
+  "Forget the downloads that are over, on every server."
+  (interactive nil ladybird-downloads-mode)
+  (dolist (conn ladybird--conns)
+    (when (and (ladybird--ready-p conn) (ladybird--feature-p conn "downloads"))
+      (ladybird--send conn '((type . "clear_downloads"))))))
+
 ;;; Console and browse-url
 
 (defun ladybird-toggle-console ()
@@ -3927,15 +4183,16 @@ while `ladybird-toggle-console' has it on."
 An error with the id of the hint session in progress ends the session;
 one with the id of a session that is over is ignored.
 An error that names neither a request nor a view, while a buffer waits
-for a view, is the answer to the oldest `create_view' of a server that
-does not name the request."
+for a view, is the answer to the oldest `create_view' of a server
+without the feature \"eval\", which does not name the request."
   (cond
    ((ladybird--hint-of-p conn msg)
     (ladybird--hint-stop)
     (message "ladybird: %s: %s" (ladybird--conn-name conn)
              (alist-get 'message msg)))
    ((ladybird--hint-ended-p conn msg))
-   ((and (ladybird--conn-creating conn) (null (alist-get 'view msg)))
+   ((and (ladybird--conn-creating conn) (null (alist-get 'view msg))
+         (not (ladybird--feature-p conn "eval")))
     (ladybird--create-failed conn (ladybird--pop-creating conn)
                              (alist-get 'message msg)))
    (t (message "ladybird: %s: %s" (ladybird--conn-name conn)

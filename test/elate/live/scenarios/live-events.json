@@ -7,6 +7,7 @@
   "session": {"ui": "gui", "size": "100x35", "eval_file": ["../lib/ladybird-live.el"]},
   "steps": [
     {"group": "setup"},
+    {"eval": "(progn (setq ladybird-download-directory (if (member \"{{server}}\" (quote (\"ssh\" \"forward\"))) ladybird-live-remote-directory (make-temp-file \"ladybird-live-downloads\" t))) t)", "comment": "downloads go to a directory of the scenario, on the server's machine"},
     {"eval": "(progn (setq ladybird-live-server-arguments (list \"--emacs-max-views=1\")) (ladybird-live-start \"{{server}}\" \"events.html\") t)", "timeout": 120, "comment": "a server that holds one page blocks the window the page opens"},
     {"wait": "until", "pred": "(ladybird-live-page-p \"events\")", "timeout": 60},
 
@@ -26,11 +27,15 @@
     {"assert": {"eval": "(ladybird-live-messages-p \"Popup blocked: http://127.0.0.1:[0-9]+/second.html\\\\?popup=1\")"}},
     {"assert": {"eval": "(ladybird-live-in-page (equal ladybird--blocked-popup (ladybird-live-url \"second.html?popup=1\")))"}},
 
-    {"group": "download", "comment": "a download is refused with a message"},
+    {"group": "download", "comment": "a download is saved in ladybird-download-directory, reported and listed"},
     {"mouse": "click", "x": 60, "y": 140, "button": 1},
-    {"wait": "until", "pred": "(ladybird-live-received \"error\" (quote message) \"download blocked: live-download.bin\")"},
-    {"assert": {"eval": "(ladybird-live-messages-p \"download blocked: live-download.bin\")"}},
+    {"wait": "until", "pred": "(ladybird-live-received \"download\" (quote name) \"live-download.bin\" (quote status) \"completed\")"},
+    {"assert": {"eval": "(ladybird-live-messages-p \"ladybird: downloaded live-download.bin to \")"}},
     {"assert": {"eval": "(equal (ladybird-live-field \"page\") \"events\")"}, "comment": "the page stays"},
+    {"eval": "(progn (save-window-excursion (ladybird-downloads)) t)"},
+    {"assert": {"eval": "(with-current-buffer \"*ladybird-downloads*\" (and (string-match-p \"live-download\\\\.bin +completed +11\" (buffer-string)) t))"}},
+    {"assert": {"eval": "(or (ladybird-live-remote-p) (let ((file (expand-file-name \"live-download.bin\" ladybird-download-directory))) (with-current-buffer \"*ladybird-downloads*\" (goto-char (point-min)) (search-forward \"live-download.bin\") (ladybird-download-open)) (with-current-buffer (get-file-buffer file) (prog1 (equal (buffer-string) \"downloaded\\n\") (kill-buffer)))))"}, "comment": "RET visits the file of a server on this machine"},
+    {"eval": "(progn (kill-buffer \"*ladybird-downloads*\") (unless (ladybird-live-remote-p) (delete-directory ladybird-download-directory t)) t)"},
 
     {"group": "clipboard", "comment": "text the page copies goes to the kill ring"},
     {"eval": "(kill-new \"before\")"},

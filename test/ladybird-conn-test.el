@@ -807,6 +807,7 @@ session.  A canvas of the first frame's size is attached to view 1."
       (should (equal (alist-get 'encodings hello) ["zstd" "raw"]))
       (should (eq (alist-get 'shm hello) t))
       (should (eq (alist-get 'popups hello) t))
+      (should-not (assq 'download_directory hello))
       (should (string-search "\"token\":null" (car (last written))))
       (should (timerp (ladybird--conn-hello-timer conn))))))
 
@@ -821,6 +822,13 @@ session.  A canvas of the first frame's size is attached to view 1."
       (ladybird--connect (list (format "%S" (car case)) (car case)) #'ignore)
       (should (eq (alist-get 'shm (car (ladybird-test-sent "hello")))
                   (cdr case))))))
+
+(ert-deftest ladybird-conn-test-download-directory ()
+  (ladybird-test-with-env
+    (let ((ladybird-download-directory "~/web"))
+      (ladybird--connect ladybird-test-host #'ignore)
+      (should (equal (alist-get 'download_directory (car (ladybird-test-sent "hello")))
+                     "~/web")))))
 
 (ert-deftest ladybird-conn-test-welcome ()
   (ladybird-test-with-env

@@ -66,9 +66,9 @@ file-mode "$last.path" 600
 {"type":"set_viewport","width":800,"height":600,"dpr":1}
 expect-frame full=true width=800 height=600
 
-# A page saves nothing.
+# A page's download goes to the Downloads folder under the name it gives, which the script checks.
 {"type":"load","url":"$pages/download.html"}
-expect error "message=download blocked: evil.command"
+expect download name=evil.command status=completed
 
 # A request is withdrawn when another document takes the place of the one that asked.
 {"type":"load","url":"$pages/dialogs.html"}

@@ -28,8 +28,8 @@ zoom, screenshot, console, `browse-url` integration, reconnection with
 re-attachment to surviving views, ERT tests, a Python mock server, elate scenarios.
 
 Non-goals for v1: a tabs UI, view source (`request_source` is protocol v2), file
-uploads (the file picker returns server-side paths), downloads UI, IME caret placement,
-cookies/profile management, `context_menu_action`, TRAMP path translation,
+uploads (the file picker returns server-side paths), IME caret placement,
+cookies/profile management, `context_menu_action`, TRAMP names for the file picker,
 Windows.
 
 ## 2. Package layout, options, commands, keymaps
@@ -115,6 +115,7 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-eval` | Reads JavaScript, `eval` (protocol §6.2), shows the value. From Lisp: `(ladybird-eval SOURCE CALLBACK ARGS TIMEOUT)`, `ladybird-eval-sync`. |
 | `ladybird-click`, `ladybird-fill`, `ladybird-wait-for` | `click`, `fill`, `wait_for` (protocol §6.3). From Lisp they wait for `done` unless given a callback; interactively they read a selector and do not wait. |
 | `ladybird-repl` | `comint` buffer per page with a pipe process as its process; input goes out as `eval` with `print`, `completion-at-point` sends `complete`, and the page's console output (turned on) is inserted above the prompt. |
+| `ladybird-downloads` | `tabulated-list-mode` buffer of the downloads of every connection, from `welcome.downloads`, `download` and `download_removed` (protocol §6.4), printed again as they change; `RET`, `o` and `d` visit the file or Dired (a TRAMP name for an ssh endpoint), `k`, `P` and `C` send `cancel_download`, `pause_download` or `resume_download`, and `clear_downloads`. `ladybird-download-directory` goes out in the hello; `ladybird-download-finished-functions` run when a download is over, also one that ended while the connection was redialled, found in the welcome of the same server process. Downloads of a connection that is down show as `disconnected`. |
 | `bookmark-set`, `bookmark-jump` | `ladybird-bookmark-make-record` (title, URL, host label), `ladybird-bookmark-jump`. |
 | `ladybird-toggle-console` (`C-c C-t`) | `set_console`, pops the console buffer. |
 | `ladybird-new-buffer` (`c`) | New view on the same host with the current URL (like `xwidget-webkit-clone-and-split-*` without the split). |

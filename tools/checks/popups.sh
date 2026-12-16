@@ -12,13 +12,17 @@ for _ in $(seq 100); do
     sleep 0.1
 done
 URL="http://127.0.0.1:$PORT/popups.html"
+mkdir "$WORK/dl"
 
-"${CLIENT[@]}" --server "$SERVER" --popups --timeout 15 --viewport 800x600@1 --url "$URL" \
-    --script "$CHECKS_DIR/popups.txt" || fail "popups script"
+"${CLIENT[@]}" --server "$SERVER" --popups --timeout 15 --viewport 800x600@1 --download-directory "$WORK/dl" \
+    --url "$URL" --script "$CHECKS_DIR/popups.txt" || fail "popups script"
+[ -f "$WORK/dl/popups-file.bin" ] || fail "the download of the window is not in its directory"
 "${CLIENT[@]}" --server "$SERVER --emacs-max-views=2" --popups --timeout 15 --url "$URL" \
     --script "$CHECKS_DIR/popups-limit.txt" || fail "popups-limit script"
-"${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$URL" --script "$CHECKS_DIR/popups-off.txt" \
-    || fail "popups-off script"
+mkdir "$WORK/dl-off"
+"${CLIENT[@]}" --server "$SERVER" --timeout 15 --download-directory "$WORK/dl-off" --url "$URL" \
+    --script "$CHECKS_DIR/popups-off.txt" || fail "popups-off script"
+[ -z "$(ls -A "$WORK/dl-off")" ] || fail "a window without a view saved: $(ls -A "$WORK/dl-off")"
 
 # A client without popups comes back to views a page opened, one of them of another site and so in a WebContent
 # process of its own. Once the views are closed, no WebContent process of theirs is left beyond the one Ladybird keeps

@@ -52,7 +52,7 @@ both servers over all four connections (=live-popups=): a link with =target=_bla
 a blocked popup, and a hinted click.
 
 Not there yet: view source, uploads from this machine (the file picker returns paths on
-the server's machine), downloads and profiles.
+the server's machine) and profiles.
 
 * Requirements
 
@@ -694,6 +694,52 @@ its title as the description.  It is enabled with
 (with-eval-after-load 'org (require 'ladybird-org))
 #+end_src
 
+* Downloads
+
+What a page downloads is saved without asking, in =ladybird-download-directory= on the
+server's machine, by default the Downloads folder of the user that runs the server.  A
+name already taken there gets a number, =a (1).pdf=; no file is replaced.  The echo area
+says when a download begins and how it ends, also one that ends while a lost connection
+is dialled again.  A window that a page opens only for a download closes again; one that
+is blocked (see [[*Several pages]]) downloads nothing.  A server over standard input and
+output ends with its connection, and its downloads with it; a server on a socket goes on
+with them while Emacs is away, and lists them to the next connection.
+
+=M-x ladybird-downloads= lists the downloads of every server, with their progress, and
+goes on changing while it is shown:
+
+| Key   | Action                                                       |
+|-------+--------------------------------------------------------------|
+| =RET=   | visit the file                                               |
+| =o=     | visit it in another window                                   |
+| =d=     | Dired at the file                                            |
+| =k=     | cancel the download, deleting what it saved                  |
+| =P=     | pause it, or resume it when it is paused                     |
+| =C=     | forget the downloads that are over, on every server          |
+| =g=     | show the list again                                          |
+
+A file on a server reached by ssh is visited through TRAMP, as
+=/ssh:HOST:/home/me/Downloads/a.pdf=; one on a server reached otherwise, over TCP or a
+forwarded socket, cannot be visited from here.  Only a download whose server can ask for
+the rest later can be paused.  A server keeps its downloads while Emacs is away, and a
+server that keeps its profile has the paused ones of an earlier run.  While the connection
+to a server is down, its downloads that are not over show as =disconnected=.
+
+=ladybird-download-finished-functions= are called with a download that is over: an alist
+of its =status= (="completed"=, ="failed"= or ="canceled"=), =name=, =path= on the
+server's machine, =url=, =error=, and =file=, the name Emacs visits it by or nil.  They
+are called as the server's message arrives, so what visits a file or asks something goes
+through a timer:
+
+#+begin_src emacs-lisp
+(add-hook 'ladybird-download-finished-functions
+          (lambda (download)
+            (when (and (equal (alist-get 'status download) "completed")
+                       (string-suffix-p ".pdf" (alist-get 'name download))
+                       (alist-get 'file download))
+              (run-at-time 0 nil #'find-file-other-window (alist-get 'file download)))))
+#+end_src
+
 * Pages from Lisp
 
 These functions act on the page of the current buffer, in a REPL on the REPL's page,
@@ -848,6 +894,8 @@ Elsewhere the default is nil.
 | =ladybird-keepalive-interval=       | 30                 | idle seconds before a ping                        |
 | =ladybird-ping-timeout=             | 10                 | seconds to wait for its answer                    |
 | =ladybird-connect-timeout=          | 10                 | seconds to wait for a connection and its welcome  |
+| =ladybird-download-directory=       | nil                | where downloads go on the server's machine; nil for its Downloads folder |
+| =ladybird-download-finished-functions= | nil             | see [[*Downloads][Downloads]]                                   |
 | =ladybird-console-buffer=           | ="*ladybird-console*"= | where console output goes                       |
 | =ladybird-console-max-lines=        | 10000              | lines of console output kept                      |
 

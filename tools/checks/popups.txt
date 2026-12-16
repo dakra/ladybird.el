@@ -105,12 +105,13 @@ keep feature
 expect state view=1 title=feature:null
 expect state view="$kept.feature.view" title=child?feature:none loading=false
 
-# A window whose first navigation is a download is closed again.
+# A window whose first navigation is a download is closed again, and the download goes on.
 click 400 500
 expect view_created opener=1
 keep download
-expect error view="$kept.download.view" "message=download blocked: popups-file.bin"
+expect download view="$kept.download.view" name=popups-file.bin
 expect view_closed view="$kept.download.view" reason=closed
+expect download name=popups-file.bin status=completed
 {"type":"find","view":1,"query":"download","case_sensitive":false}
 expect find_result view=1 query=download index=1 total=1
 

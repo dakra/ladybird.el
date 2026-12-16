@@ -26,7 +26,7 @@ v1 delivers `Ladybird --headless=emacs`:
 - dialogs and pickers of section 7 including `context_menu` and `external_url`
 - second client replaces the first; disconnect keeps the view; SIGINT/SIGTERM/SIGHUP clean up
 
-Out of scope (protocol section 10 plus Ladybird-side limits): TCP transport, file uploads from the client machine, `context_menu_action`, downloads,
+Out of scope (protocol section 10 plus Ladybird-side limits): TCP transport, file uploads from the client machine, `context_menu_action`,
 devtools, Windows (`TerminalWebView` is also `if (NOT WIN32)`).
 
 ## 2. Design
@@ -151,6 +151,7 @@ Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
 | `eval` | IPC `evaluate_script` → `Web::evaluate_script` (`Libraries/LibWeb/Page/ScriptEvaluation.cpp`) in a queued global task of the active document; `did_evaluate_script` → `eval_result` or `error`. `EmacsWebView` keeps the requests that wait, with a timer each, and answers them itself at the timeout, on another document, a crash and `close_view` |
 | `complete` | `complete_js_console_input` → `completions`; a timer answers with an error at the timeout |
 | `click`, `fill`, `wait_for`, `screenshot` of kind `element` | IPC `act_on_element` → `PageElements::act` (`Services/WebContent/PageElements.cpp`), which finds the element in the top-level document and says what keeps it from being used; `EmacsWebView` asks again every 100 ms until the timeout, also of the next document's process, clicks with the guarded click of hints (`click_guarded`) and takes the screenshot with `take_dom_node_screenshot` |
+| `pause_download`, `resume_download`, `cancel_download`, `clear_downloads` | `FileDownloader::pause_download`, `resume_download`, `cancel_download` once `EmacsServer` has checked the status, `prune_inactive_downloads`; the downloader's observer methods of `EmacsServer` send what changes as `download` and `download_removed` |
 | `set_console` | `start_sending_console_output(enabled, enabled)` |
 | `frame_ack` | 2.4 |
 | `shm_failed` | drop the segment (unlink), disable shm for this client, `m_frame_in_flight = false`, `m_frame_needs_full = true`, flush |
@@ -411,9 +412,24 @@ announces a new one to the next client.
   leaves the server's views at once; it is destroyed after the callback returns. A
   `close_view` for a view that was closed already gets no answer; one for an id that was
   never a view's gets `error`.
-- **Downloads.** A blocked download is reported with the id of the view whose page or
-  user asked for it. One of a window without a view of its own (2.11) is reported with
-  the only view's id, or without `view` when there are several.
+- **Downloads.** `Application::default_path_for_downloaded_file` asks
+  `EmacsServer::download_directory` for the directory, the hello's or the user's
+  Downloads folder, with the view whose page or user asked for the download, and takes a
+  free name in it. The `download` of a download names that view; one of a window
+  without a view of its own (2.11) names the only view, or none when there are several.
+  A directory that is not there is an `error` for that view, and nothing is saved, and
+  so is a download of a window that is not shown (`EmacsWebView::watches_blocked_popup`),
+  for its opener. `EmacsServer` is a `FileDownloaderObserver` and lists the downloader's
+  downloads in the welcome, their URLs cut to 4 KiB (`wire_text` with a limit), so that
+  the welcome stays within a record however many there are.
+- **Check:** `tools/checks/downloads.sh` (run.sh name `downloads`), on a socket server
+  with `--disable-sql-database` and an HTTP server (`download-server.py`) whose slow
+  download takes ranges: `downloads.txt` (a download and a numbered second one, a pause,
+  its errors and a resume that ends with every byte, a cancel that leaves no file, a
+  window whose first navigation is a download, errors of unknown ids),
+  `downloads-second.txt` (the next client finds the downloads, a directory that is not
+  there, `clear_downloads`) and `downloads-third.txt` (none left); `popups-off.txt` has
+  the download of a window that is not shown.
 - **Check:** `tools/checks/views.sh` (run.sh name `views`) with `views.txt` (three views
   with a limit of three: pages and pixels, the limit error, hiding and showing, bands of a
   4200×4100 frame beside another animating view, a dialog in one view while others work,
@@ -456,12 +472,10 @@ URL in it, so that `state` has `loading` true.
   with `reason: "closed"` (2.10), after which the opener's reference reports `closed`.
 - A client with another `popups` value than the one before finds the opened views as
   ordinary views; its value applies to windows opened from then on.
-- A window whose first navigation turns out to be a download is closed again: a blocked
-  download is reported for the view whose page or user asked for it
-  (`Application::default_path_for_downloaded_file` gets that view), and a view a page
-  opened that has not committed a navigation yet then sends `view_closed` with
-  `reason: "closed"` after the `error`. A download of a window that has no view of its
-  own is reported with the only view's id, or without `view` when there are several.
+- A window whose first navigation turns out to be a download is closed again: a view a
+  page opened that has not committed a navigation yet sends `view_closed` with
+  `reason: "closed"` after the first `download` of the download, or after the `error`
+  that fails it.
 - **Check:** `tools/checks/popups.sh` (run.sh name `popups`), over HTTP with the frame on
   another site: `popups.txt` (`target=_blank`, middle click, named and unnamed
   `window.open` and a name used again, `rel=noopener`, a window opened without user

@@ -1,0 +1,48 @@
+# Downloads (protocol section 6.4): run with --popups --download-directory $dl --url $http/downloads.html on a server
+# without a profile database.
+welcome features#=4 downloads#=0
+
+# A download is saved in the client's directory under the name the response gives, and a second one gets a number.
+{"type":"click","request":1,"selector":"#file"}
+expect download view=1 name=file.txt path=$dl/file.txt url=$http/file.txt status=in_progress received=0
+keep file
+expect download id="$kept.file.id" status=completed received=15 total=15 error=null
+{"type":"click","request":2,"selector":"#file"}
+expect download "name=file (1).txt" "path=$dl/file (1).txt" status=completed
+
+# A slow one is paused and resumed, and comes whole.
+{"type":"click","request":3,"selector":"#slow"}
+expect download name=slow.bin status=in_progress resumable=true total=4194304
+keep slow
+{"type":"pause_download","id":"$kept.slow.id"}
+expect download id="$kept.slow.id" status=paused
+{"type":"pause_download","id":"$kept.slow.id"}
+expect error "message~=cannot be paused"
+{"type":"resume_download","id":"$kept.slow.id"}
+expect download id="$kept.slow.id" status=in_progress
+expect download id="$kept.slow.id" status=completed received=4194304 timeout=30
+{"type":"resume_download","id":"$kept.slow.id"}
+expect error "message~=is not paused"
+{"type":"cancel_download","id":"$kept.slow.id"}
+expect error "message~=is over"
+
+# A canceled one leaves no file.
+{"type":"click","request":4,"selector":"#slow"}
+expect download "name=slow (1).bin" status=in_progress
+keep canceled
+{"type":"cancel_download","id":"$kept.canceled.id"}
+expect download id="$kept.canceled.id" status=canceled
+
+# A window whose first navigation is a download closes, and the download goes on.
+{"type":"click","request":5,"selector":"#popup"}
+expect view_created opener=1
+keep pop
+expect download name=popup.txt view="$kept.pop.view"
+keep popup
+expect view_closed view="$kept.pop.view" reason=closed
+expect download id="$kept.popup.id" status=completed
+
+{"type":"pause_download","id":999}
+expect error "message=no download 999"
+{"type":"cancel_download"}
+expect error "message=cancel_download needs an id"

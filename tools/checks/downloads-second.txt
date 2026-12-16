@@ -1,0 +1,10 @@
+# Downloads, the next client: run with --download-directory $missing --url $http/downloads.html. It finds the downloads
+# of the one before it, and its directory is not there.
+welcome downloads#=5 downloads.0.name=file.txt downloads.2.status=completed downloads.3.status=canceled
+{"type":"click","request":1,"selector":"#file"}
+expect error view=1 "message=download failed: file.txt: no directory $missing"
+expect-no download 0.5
+
+# Those that are over are forgotten.
+{"type":"clear_downloads"}
+expect download_removed
