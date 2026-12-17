@@ -3272,12 +3272,16 @@ It is scrolled into view and pressed and released in its middle, and
 the page takes that for a click of the user: it may open a window then,
 for example.  While nothing that matches shows, or the element is
 disabled or covered, it is waited for, also in the next document the
-page goes to.
+page goes to.  When the click leads to another page, as one on a link
+does, it is done when that page has loaded, if the server lists the
+\"click_load\" feature.  A dialog that stays open after the click ends
+the wait.
 
 Without CALLBACK wait until it is done and return t, or signal an error
-that says what went wrong: TIMEOUT seconds passed, by default 30;
-SELECTOR is no selector; the page crashed or closed; the connection was
-lost.  Waiting is not possible where `ladybird-eval-sync' cannot wait.
+that says what went wrong: TIMEOUT seconds passed, by default 30, before
+or after the click was made; SELECTOR is no selector; the page crashed
+or closed; the connection was lost.  Waiting is not possible where
+`ladybird-eval-sync' cannot wait.
 
 With CALLBACK return nil at once.  CALLBACK is called as that of
 `ladybird-eval' is, with t instead of a value.

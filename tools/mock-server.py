@@ -51,8 +51,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-eval           leave "eval" out of the welcome's features and ignore
                       eval and complete, as a server that does not know them
                       does
-  --no-elements       leave "elements" out of the welcome's features and
-                      ignore click, fill and wait_for
+  --no-elements       leave "elements" and "click_load" out of the welcome's
+                      features and ignore click, fill and wait_for
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
@@ -126,6 +126,12 @@ a source that is JSON has that value, and with args the value is the args.
 "mock.disconnect" drops the client instead of an answer, and any other
 source is a syntax error.  A load, a crash and the view closing end the
 evals of the view that have no answer yet, each with an error.
+
+Elements (protocol section 6.3): a selector that is empty or begins with
+"[" is none.  "mock.missing" matches nothing and "mock.later" nothing for
+0.3 seconds; "mock.checkbox" is no field to fill.  A click on "mock.link"
+loads mock://next, and its done comes when that has loaded, whatever its
+timeout.  Any other selector finds an element at once.
 
 A load, which takes 0.2 seconds, and a view being created send
 load_finished after the state, unless the load was stopped.
@@ -658,7 +664,8 @@ class Server:
                                              ("downloads", self.args.no_downloads),
                                              ("history", self.args.no_history),
                                              ("source", self.args.no_source),
-                                             ("control", self.args.no_control or not self.listener))
+                                             ("control", self.args.no_control or not self.listener),
+                                             ("click_load", self.args.no_elements))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1674,6 +1681,20 @@ class Server:
         def found():
             if kind == "screenshot":
                 self.on_screenshot(client, {**m, "kind": "full"})
+            elif kind == "click" and selector == "mock.link":
+                self.navigate(view, "mock://next")
+                key = object()
+                view.waits[key] = request
+
+                def loaded():
+                    if key not in view.waits:
+                        return
+                    if view.loading:
+                        self.after(0.05, loaded)
+                    else:
+                        del view.waits[key]
+                        self.tell({"type": "done", "view": view.id, "request": request})
+                loaded()
             else:
                 self.tell({"type": "done", "view": view.id, "request": request})
         if request is None:
@@ -2465,7 +2486,7 @@ def selftest_hints(serve, hello):
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
-                                   "source"]
+                                   "source", "click_load"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2901,6 +2922,13 @@ def selftest_elements(serve, hello):
     assert answer("done")["request"] == 5
     ask("wait_for", 6, selector="mock.later")
     assert answer("done")["request"] == 6
+    ask("click", 13, selector="mock.link")
+    assert client.control("state")["loading"] is True
+    assert client.control("state")["loading"] is False
+    client.control("load_finished")
+    assert answer("done")["request"] == 13
+    ask("eval", 14, source="location.href")
+    assert answer("eval_result")["value"] == "mock://next"
     ask("click", 7, selector="mock.missing", timeout=100)
     assert answer("error") == {"type": "error", "view": view, "request": 7,
                                "message": "nothing matches mock.missing, after 100 ms"}

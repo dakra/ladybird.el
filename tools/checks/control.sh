@@ -8,6 +8,7 @@ start_socket_server "$SOCKET"
 "${CLIENT[@]}" --socket "$SOCKET" --timeout 15 --url "$(page eval.html)" --script "$CHECKS_DIR/control.txt" \
     || fail "control script"
 python3 -I "$CHECKS_DIR/control-ends.py" "$SOCKET" "$(page eval.html)" || fail "control-ends"
+python3 -I "$CHECKS_DIR/control-clicks.py" "$SOCKET" "file://$CHECKS_DIR/pages" || fail "control-clicks"
 
 # The tool, without a client.
 CONTROL=(python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$SOCKET")

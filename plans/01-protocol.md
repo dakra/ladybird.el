@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -115,7 +115,7 @@ use shared memory (the segment itself is announced with `shm` messages, §4.3). 
 the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
-`"control"`, §6.7); a
+`"control"`, §6.7; `"click_load"`, §6.3); a
 server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
@@ -563,16 +563,28 @@ Rules:
   `error` then says what was in the way: nothing matched, no match showed, the element was
   disabled, covered or read-only, or a dialog (§7) or a script that waits held the page
   up. It goes on in the next document when the page goes
-  to one, so a `wait_for` can follow a `click` that leads to another page. One sent right
-  after such a `click` can still find its element in the page that is left.
+  to one.
 - A `selector` that is none, an element `fill` cannot fill, a `select` without the option
   and a field that does not keep the focus `fill` gives it are an `error` at once. So are a crash of WebContent and the view closing.
 - `click` and `fill` scroll the element into view when it is out of it.
 - `click` is a press and a release of the left button at a point of the element, as those
   of a chosen hint (§6.1): the page takes them for the user's, and they are delivered only
   while the hit test lands on the element. They are sent once; an element that moves away
-  from under them is an `error`. `done` says that the release reached the element, and
-  comes also when the click opens a dialog or leaves the page.
+  from under them is an `error`.
+- The `done` of a `click` comes when the page has had the release and the tasks that it
+  queued have run, and then when what the click began in the view has ended: a
+  navigation, a reload or a step through the history, with the load of the page it leads
+  to. So the message after a `click` on a link, on a button that submits a form and on
+  one whose script sets `location`, reloads or goes back meets the next page. Not waited
+  for are the load of the page that the click is in, a load in a frame or in a view that
+  the click opens, and one that a script begins later, from a timer or after a fetch. When `timeout` is over while the view loads, the `error` says that the click was
+  made. A server that answers so lists `"click_load"` in `welcome.features` (§2); one
+  that does not answers when the release reached the element, before the page has had it.
+- A dialog (§7) that is open for 300 ms holds the page up, and with it what is left of
+  the click: `done` comes then, and the `dialog_closed` of a control connection waits for
+  the rest (§6.7). A dialog that is answered sooner, as an alert that the client shows
+  without asking, leaves the click waiting. A click that misses its element after that
+  `done` is told only by that `dialog_closed`.
 - `fill` gives the field the focus and selects all of its text, which typing `text` then
   replaces: the page gets a `beforeinput` and an `input` of type `insertText`, but no key
   events, and `change` follows when the field loses the focus. An option is named by its
@@ -720,7 +732,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -736,9 +748,9 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, and `dialog`, the open `dialog` message of its page (§7) or null |
 | `create_view` (§3) | `view_created` |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
-| `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; `timeout` is optional, as in §6.2 |
+| `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3). `timeout` is optional, as in §6.2 |
 | `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_browsing_history` (§6.5) | as for the client |
-| `dialog_closed` (§7) | `done`, or an `error` when the page has no dialog with the `id` |
+| `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
@@ -758,8 +770,22 @@ Rules:
 - When a control connection ends, what it waits for is dropped: a `click` whose element
   has not shown does not happen. Its views stay. The client coming and going changes
   nothing for it.
-- A load that a script or a click starts may begin only after the answer to that message,
-  so `wait_for_load` behind it can find nothing to wait for; `wait_for` an element of the
+- The `done` of a `dialog_closed` waits for what the dialog held up. For a dialog that
+  ended the wait of a `click` (§6.3) that is the rest of it: until the page has had the
+  click, and then until what the click began has ended. For a `beforeunload` dialog it
+  is the navigation, reload or step through the history that asked: until the view loads
+  nothing, which is when the next page has loaded or the page has stayed. So the message after it
+  meets the page that the script behind the dialog led to. Another dialog that holds the
+  page up ends the wait with `done`, and its `dialog_closed` waits for the rest. An
+  `error` says that the dialog was closed, and what did not happen: the click missed its
+  element, or `timeout` was over. The `done` of any other dialog comes at once.
+- Nothing waits when the client answers the dialog: the message after a `click` that was
+  answered because of the dialog can then meet the page before its script has gone on.
+- A page asks whether it may be left only in a view that the client shows.
+- A `wait_for_load` waits for the load that a `load` began and for one that the script
+  of an `eval` began before its answer. A load that a page begins later by itself, from a
+  timer or after a fetch, may begin after the answer to the message that led to it, so
+  `wait_for_load` behind that can find nothing to wait for; `wait_for` an element of the
   next page does.
 - A server has up to 16 control connections.
 - The client can send `request_views` and `wait_for_load` too.

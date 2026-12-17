@@ -1,5 +1,5 @@
 # Control connections (protocol section 6.7) beside a client: run with --socket and --url eval.html.
-welcome features.6=control
+welcome features.6=control features.7=click_load
 control {"type":"request_views"}
 answer views views#=1 views.0.view=1 views.0.title=Eval views.0.visible=true views.0.dialog=null
 {"type":"ping","id":1}
@@ -120,6 +120,72 @@ control {"type":"eval","view":2,"source":"sure"}
 answer eval_result value.0=true
 control {"type":"request_views"}
 answer views views.1.dialog=null
+
+# The answer to a click comes when the page it leads to has loaded, so the next message meets that page.
+control {"type":"load","view":2,"url":"$pages/leave.html"}
+answer done
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"click","view":2,"selector":"#link"}
+answer done
+control {"type":"eval","view":2,"source":"document.title"}
+answer eval_result value=text
+control {"type":"load","view":2,"url":"$pages/leave.html"}
+answer done
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"click","view":2,"selector":"#location"}
+answer done
+control {"type":"eval","view":2,"source":"document.title"}
+answer eval_result value=text
+control {"type":"load","view":2,"url":"$pages/leave.html"}
+answer done
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"click","view":2,"selector":"#submit"}
+answer done
+control {"type":"eval","view":2,"source":"document.title + location.search"}
+answer eval_result value=text?q=1
+control {"type":"load","view":2,"url":"$pages/leave.html"}
+answer done
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"click","view":2,"selector":"#stay"}
+answer done
+control {"type":"eval","view":2,"source":"document.title"}
+answer eval_result value=Stayed
+
+# A dialog that the click opens ends the wait, and the answer to its dialog_closed waits in its place.
+control {"type":"click","view":2,"selector":"#ask"}
+answer done
+expect dialog view=2 message=Leave?
+keep staying
+control {"type":"dialog_closed","view":2,"id":"$kept.staying.id","accepted":false}
+answer done
+control {"type":"eval","view":2,"source":"document.title"}
+answer eval_result value=Kept
+control {"type":"click","view":2,"selector":"#ask"}
+answer done
+expect dialog view=2 message=Leave?
+keep leaving
+control {"type":"dialog_closed","view":2,"id":"$kept.leaving.id","accepted":true,"timeout":"soon"}
+answer error "message=the timeout is a number of milliseconds"
+control {"type":"dialog_closed","view":2,"id":"$kept.leaving.id","accepted":true}
+answer done
+control {"type":"eval","view":2,"source":"document.title"}
+answer eval_result value=text
+
+# A wait_for_load waits for the load that a script began.
+control {"type":"load","view":2,"url":"$pages/leave.html"}
+answer done
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"eval","view":2,"source":"location.href = 'text.html'; 1"}
+answer eval_result value=1
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"eval","view":2,"source":"document.title"}
+answer eval_result value=text
 
 # Either closes any view.
 control {"type":"close_view","view":1}

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Leave</title>
+<a id="link" href="text.html">link</a>
+<button id="location" onclick="location.href = 'text.html'">location</button>
+<form action="text.html"><input name="q" value="1"><button id="submit">submit</button></form>
+<button id="stay" onclick="document.title = 'Stayed'">stay</button>
+<button id="ask" onclick="if (confirm('Leave?')) location.href = 'text.html'; else document.title = 'Kept'">ask</button>
+<button id="tell" onclick="alert('Leaving'); location.href = 'text.html'">tell</button>
+<button id="reload" onclick="location.reload()">reload</button>
+<button id="back" onclick="history.back()">back</button>
+<a id="script" href="javascript:void(document.title = 'Script')">script</a>
+<!-- With a port after the "?", the page goes on loading an image from it. -->
+<script>
+if (location.search)
+    document.write('<img src="http://127.0.0.1:' + location.search.slice(1) + '/">');
+</script>

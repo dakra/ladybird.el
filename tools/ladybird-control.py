@@ -20,9 +20,12 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"close_view","view":N}
   {"type":"load","url":URL}                   also "load_html" with "html",
                                               "reload" and "stop"
-  {"type":"wait_for_load"}                    wait until the page has loaded
+  {"type":"wait_for_load"}                    wait until the page has loaded; an
+                                              error when a dialog holds it up
   {"type":"wait_for","selector":CSS}          wait until an element shows
-  {"type":"click","selector":CSS}
+  {"type":"click","selector":CSS}             answered when the page that the
+                                              click leads to has loaded, or
+                                              a dialog holds it up
   {"type":"fill","selector":CSS,"text":TEXT}
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed to
@@ -34,7 +37,8 @@ Messages ("view" may be left out for the view of the answer before):
                                               the server chooses
   {"type":"dialog_closed","id":N,"accepted":BOOL}
                                               answer the dialog request_views
-                                              shows; "text" for a prompt
+                                              shows; "text" for a prompt.
+                                              Answered as a click is
   {"type":"request_browsing_history","limit":N}
 
 The messages that wait take a "timeout" in milliseconds, 30000 by default.

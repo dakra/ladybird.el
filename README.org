@@ -850,11 +850,16 @@ not to be trusted.
 =ladybird-click=, =ladybird-fill= and =ladybird-wait-for= act on the first element in
 the page's top-level document that the selector finds and that shows.  While there is
 none, or it is disabled, read-only or covered, they wait for it, also in the document the
-page goes to next.  They also wait while a script of the page waits, in a dialog for
-instance.  Without CALLBACK they wait, return t and signal what went wrong as an error;
+page goes to next.  They also wait for the element while a script of the page waits, in
+a dialog for instance.  Without CALLBACK they wait, return t and signal what went wrong as an error;
 with it they return at once.  Either way they give up after TIMEOUT seconds, 30 by
 default.  A click is a press and a release in the middle of the element, which is
-scrolled into view first, and the page takes it for one of the user.  =ladybird-fill=
+scrolled into view first, and the page takes it for one of the user.  When it leads to
+another page, as a click on a link or on a button that submits a form does, it is done
+when that page has loaded, so what comes next meets that page; a dialog that stays open
+after the click ends the wait.  When the page still loads after TIMEOUT, the error says
+that the click was made.  This needs a server that lists the =click_load= feature: an
+older one says done before the page has had the click.  =ladybird-fill=
 replaces what a text field, a text area or an editable element holds, with the events of
 typed text but without key events; a select chooses the option with the label TEXT, or
 else with the value TEXT.  =M-x ladybird-click= reads a selector and =M-x ladybird-fill=
@@ -926,10 +931,25 @@ A page it opens is hidden, and while Emacs is connected it gets no buffer:
 later gives it one, as it does every page it finds.  Pages stay open until something
 closes them.
 
+A =click= is answered when the page has had it and, when it leads to another page, when
+that page has loaded: the next message meets the new page, without a =wait_for_load= in
+between.  That holds for a link, for a button that submits a form and for one whose script
+sets =location=, reloads the page or goes back.  When the new page still loads after the
+=timeout=, as one with a request that never ends does, the answer is an error that says
+that the click was made.  Not waited for are a page that the click opens in a new view,
+a frame, and a page that goes on later by itself, from a timer or after a request;
+=wait_for= an element of the next page does that.
+
 A dialog, such as a confirmation, holds its page up until it is answered.  =request_views=
-lists it, and =dialog_closed= answers it.  Emacs asks about it too, also for a page without
-a buffer, and the first answer counts.  Emacs answers an alert at once, unless
-=ladybird-alert-style= is =prompt=.
+lists it, and =dialog_closed= answers it.  A =click= that opens one is answered while it is
+open, and the answer to the =dialog_closed= then waits as that of the click would have: for
+the script behind the dialog and the page it leads to.  A =wait_for_load= that has a load
+to wait for is an error while a dialog holds the page up.
+
+Emacs asks about a dialog too, also for a page without a buffer, and the first answer
+counts.  It answers an alert at once, unless =ladybird-alert-style= is =prompt=, and a click
+then goes on waiting.  After another dialog that you answer in Emacs, nothing has waited
+for the page to go on.  A page asks whether it may be left only while Emacs shows it.
 
 Whoever can connect to the socket can do all this in the pages you are logged in to, as
 with Emacs itself.
