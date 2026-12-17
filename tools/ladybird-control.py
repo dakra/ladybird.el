@@ -14,18 +14,22 @@ socket, by default the default socket, where a server started with
 
 Messages ("view" may be left out for the view of the answer before):
 
-  {"type":"request_views"}                    the open pages
+  {"type":"request_views"}                    the open pages, with the "status"
+                                              or "load_error" of each
   {"type":"create_view","url":URL}            open a page, hidden from the user;
                                               "width", "height" and "dpr" too
   {"type":"close_view","view":N}
   {"type":"load","url":URL}                   also "load_html" with "html",
                                               "reload" and "stop"
-  {"type":"wait_for_load"}                    wait until the page has loaded; an
-                                              error when a dialog holds it up
+  {"type":"wait_for_load"}                    wait until the page has loaded:
+                                              its HTTP "status", or an error
+                                              when it could not be loaded or a
+                                              dialog holds it up
   {"type":"wait_for","selector":CSS}          wait until an element shows
   {"type":"click","selector":CSS}             answered when the page that the
                                               click leads to has loaded, or
-                                              a dialog holds it up
+                                              a dialog holds it up; an error
+                                              when that page cannot be loaded
   {"type":"fill","selector":CSS,"text":TEXT}
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed to

@@ -3279,8 +3279,9 @@ the wait.
 
 Without CALLBACK wait until it is done and return t, or signal an error
 that says what went wrong: TIMEOUT seconds passed, by default 30, before
-or after the click was made; SELECTOR is no selector; the page crashed
-or closed; the connection was lost.  Waiting is not possible where
+or after the click was made; the page that the click leads to could not
+be loaded; SELECTOR is no selector; the page crashed or closed; the
+connection was lost.  Waiting is not possible where
 `ladybird-eval-sync' cannot wait.
 
 With CALLBACK return nil at once.  CALLBACK is called as that of

@@ -59,8 +59,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       ignore request_browsing_history
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
-  --no-control        leave "control" out of the welcome's features and
-                      reject control connections
+  --no-control        leave "control" and "load_result" out of the welcome's
+                      features and reject control connections
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -74,7 +74,9 @@ most 3 seconds.
 A connection to the socket that says control_hello is a control
 connection (protocol section 6.7), beside the client; its messages are
 logged as {"type":"_control","message"}.  The mock has no dialog to show
-or close there, and its wait_for_load knows no timeout.
+or close there, and its wait_for_load knows no timeout.  mock://unreachable
+cannot be loaded: wait_for_load is an error for it, and request_views has
+its load_error.  Every other page has the status 200.
 At most 8 connections wait for their hello; a ninth closes the oldest.
 A second hello of the client is answered with an error.
 
@@ -665,7 +667,8 @@ class Server:
                                              ("history", self.args.no_history),
                                              ("source", self.args.no_source),
                                              ("control", self.args.no_control or not self.listener),
-                                             ("click_load", self.args.no_elements))
+                                             ("click_load", self.args.no_elements),
+                                             ("load_result", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -714,15 +717,26 @@ class Server:
             return
         self.tell({"type": "views", "request": m["request"],
                    "views": [{**view.describe(), "dialog": None,
-                              "visible": bool(self.client and view.visible)}
+                              "visible": bool(self.client and view.visible),
+                              **self.load_result(view)}
                              for view in self.views.values()]})
+
+    LOAD_ERROR = "Load failed: the mock cannot reach it"
+
+    def load_result(self, view):
+        if view.url == "mock://unreachable":
+            return {"load_error": self.LOAD_ERROR}
+        return {"status": 200}
 
     def on_wait_for_load(self, client, m):
         view = None if self.args.no_control else self.view_of(m)
         if view and view.loading:
             self.after(0.05, lambda: self.on_wait_for_load(client, m))
+        elif view and view.url == "mock://unreachable":
+            self.tell({"type": "error", "view": view.id, "request": m.get("request"),
+                       "message": "the page could not be loaded: " + self.LOAD_ERROR})
         elif view:
-            self.tell({"type": "done", "view": view.id, "request": m.get("request")})
+            self.tell({"type": "done", "view": view.id, "request": m.get("request"), "status": 200})
 
     def framing_error(self, client):
         if client in self.pending:
@@ -2486,7 +2500,7 @@ def selftest_hints(serve, hello):
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
-                                   "source", "click_load"]
+                                   "source", "click_load", "load_result"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2872,11 +2886,17 @@ def selftest_control(hello):
     added = control.ask({"type": "create_view", "url": "mock://two", "width": 64, "height": 48})["view"]
     assert next_of(client, "view_added")["view"] == added
     assert next_of(client, "load_finished")["view"] == added
-    assert control.ask({"type": "load", "view": added, "url": "mock://three"})["type"] == "done"
-    assert control.ask({"type": "wait_for_load", "view": added})["type"] == "done"
+    assert control.ask({"type": "load", "view": added, "url": "mock://unreachable"})["type"] == "done"
+    failed = control.ask({"type": "wait_for_load", "view": added})
+    assert failed["type"] == "error" and failed["message"].startswith("the page could not be loaded: "), failed
     views = control.ask({"type": "request_views"})["views"]
-    assert [(v["view"], v["visible"], v["url"]) for v in views] == [
-        (view, True, "mock://one"), (added, False, "mock://three")], views
+    assert "status" not in views[1] and views[1]["load_error"] in failed["message"], views
+    assert control.ask({"type": "load", "view": added, "url": "mock://three"})["type"] == "done"
+    loaded = control.ask({"type": "wait_for_load", "view": added})
+    assert (loaded["type"], loaded["status"]) == ("done", 200), loaded
+    views = control.ask({"type": "request_views"})["views"]
+    assert [(v["view"], v["visible"], v["url"], v.get("status")) for v in views] == [
+        (view, True, "mock://one", 200), (added, False, "mock://three", 200)], views
     # It outlives the client, and what it waits for does too.
     control.send({"type": "wait_for", "view": added, "request": 50, "selector": "mock.later"})
     client.sock.close()

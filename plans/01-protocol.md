@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -115,7 +115,7 @@ use shared memory (the segment itself is announced with `shm` messages, §4.3). 
 the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
-`"control"`, §6.7; `"click_load"`, §6.3); a
+`"control"`, §6.7; `"click_load"`, §6.3; `"load_result"`, §6.7); a
 server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
@@ -580,6 +580,8 @@ Rules:
   the click opens, and one that a script begins later, from a timer or after a fetch. When `timeout` is over while the view loads, the `error` says that the click was
   made. A server that answers so lists `"click_load"` in `welcome.features` (§2); one
   that does not answers when the release reached the element, before the page has had it.
+  A server that lists `"load_result"` answers a `click` that led to a page that could not
+  be loaded with an `error` too, which says that the click was made (§6.7).
 - A dialog (§7) that is open for 300 ms holds the page up, and with it what is left of
   the click: `done` comes then, and the `dialog_closed` of a control connection waits for
   the rest (§6.7). A dialog that is answered sooner, as an alert that the client shows
@@ -732,7 +734,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -745,10 +747,10 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Message | Answer |
 | --- | --- |
-| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, and `dialog`, the open `dialog` message of its page (§7) or null |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, `dialog`, the open `dialog` message of its page (§7) or null, and how the load of its page ended (below): `status` or `load_error` |
 | `create_view` (§3) | `view_created` |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
-| `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3). `timeout` is optional, as in §6.2 |
+| `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
 | `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_browsing_history` (§6.5) | as for the client |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 
@@ -787,6 +789,20 @@ Rules:
   timer or after a fetch, may begin after the answer to the message that led to it, so
   `wait_for_load` behind that can find nothing to wait for; `wait_for` an element of the
   next page does.
+- A page that could not be loaded is the browser's error page: what was asked for could
+  not be fetched, as with no connection, an unknown host, a missing file or a
+  certificate that is not trusted, or its server answered an error status without a
+  body. A `wait_for_load` is then an `error` whose `message` ends with the reason, also
+  later, for as long as the view shows that page, and so is a `click` or a
+  `dialog_closed` that waited for the load. `request_views` has the reason as
+  `load_error`. Any other page was made from a response, and its `status` is the HTTP
+  status of that, 200 where the scheme has none, as for a file and for the page of a
+  `load_html`: a page with the status 404 that the server gave a body is a page that
+  loaded. A view that has loaded nothing has neither, and neither has the page that a
+  `javascript:` URL made. Both are those of the page that the view shows: a load that
+  makes no page, as a download, an answer with the status 204 or a load that was
+  stopped, leaves them as they were. A server that tells all this lists `"load_result"`
+  in `welcome.features` (§2).
 - A server has up to 16 control connections.
 - The client can send `request_views` and `wait_for_load` too.
 
