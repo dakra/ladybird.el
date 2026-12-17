@@ -13,8 +13,9 @@ socket, by default the default socket, where a server started with
 --emacs-default-socket listens.
 
 An answer about a page that is open has its "url" and "title", whether it is
-"loading", the "dialog" that is open in it or null, and the "status" or
-"load_error" of its load.  Once a dialog has been open for 300 ms, "eval",
+"loading", the "dialog" that is open in it or null, the "status" or
+"load_error" of its load, and how many "errors" its console has had, which
+"request_console" shows.  Once a dialog has been open for 300 ms, "eval",
 "click", "fill", "wait_for" and most screenshots are an error;
 "dialog_closed" answers the dialog.
 
@@ -39,6 +40,12 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed to
   {"type":"request_source"}                   the page's HTML as it was received
+  {"type":"request_console"}                  what the page logged and which
+                                              errors its scripts ran into, the
+                                              latest 100; "since":N for those
+                                              after the "next" of an answer
+                                              before, "limit":N for another
+                                              number
   {"type":"request_selection"}                the selected text
   {"type":"screenshot","kind":KIND}           "visible", "full", or "element" with
                                               a "selector"; the PNG is saved as

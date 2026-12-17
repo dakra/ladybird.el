@@ -877,7 +877,10 @@ input runs as =ladybird-eval= runs a script, and its value is shown as a browser
 shows it: =<body>= for an element, =Object {"a": 1}= for an object.  =TAB= completes the
 name of a global or a property.  While the REPL is there the page sends its console
 output, and the REPL shows it too, errors and warnings in the faces =error= and =warning=;
-the console buffer of =C-c C-t= gets it only while that is on.
+the console buffer of =C-c C-t= gets it only while that is on.  The output begins with what
+the server kept from before it was turned on, which with a server that lists the
+=console_messages= feature is the latest 1000 messages of the page, also from pages that
+the buffer showed before, and not a second time what it sent already.
 
 A program outside Emacs, an agent for example, gets at the page through =emacsclient=:
 
@@ -922,8 +925,8 @@ python3 -I tools/ladybird-control.py '{"type":"create_view","url":"https://examp
 #+end_src
 
 =--help= lists the messages: open, load and close pages, run JavaScript, click, fill, wait
-for an element, read the source and the selection, take screenshots, answer dialogs.  An
-error ends the program with status 1.
+for an element, read the source, the selection and the console, take screenshots, answer
+dialogs.  An error ends the program with status 1.
 
 It sees all pages of the server, also those open in Emacs, and what it does there shows.
 A page it opens is hidden, and while Emacs is connected it gets no buffer:
@@ -948,6 +951,25 @@ that makes no page, such as a download, leaves them as they were.  The tool stop
 error, so a page that it opened before stays open until a =close_view=.  This needs a
 server that lists the =load_result= feature: an older one says done for a page that could
 not be loaded.
+
+=request_console= answers with what the page wrote to its console and with the errors of
+its scripts: an error that no script caught and a promise whose rejection none handled
+are messages of the =level= =error=, with the =file=, =line= and =column= where the error was
+made.  So is an error that the script of an =eval= threw, whose =file= is =(eval)=.  The
+server keeps the latest 1000 messages of every page, fewer when they come to more than
+4 MiB, from the first page it loaded and through the pages it went to, whether Emacs
+shows the console or not.  The answer has the latest 100 of them, or as many as =limit=
+says, and =total= says how many there are.  Its =next= is the =since= of the next
+=request_console=, which then has only what came in between.  A message from before the
+page went to another URL has that =url=.
+
+Every answer about a page also has =errors=, how many messages of the level =error= the
+page has had.  When that is more than in the answer before, the page ran into an error
+and =request_console= shows it.  An error that a script threw while the page had a =click=
+is counted in the answer to that click, and one that comes later, from a timer or a
+rejected promise, in an answer after it.  A resource that could not be loaded, such as a
+script that is not there, is no message.  This needs a server that lists the
+=console_messages= feature.
 
 A =click= is answered when the page has had it and, when it leads to another page, when
 that page has loaded: the next message meets the new page, without a =wait_for_load= in

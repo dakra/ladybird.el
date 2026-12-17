@@ -59,8 +59,9 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       ignore request_browsing_history
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
-  --no-control        leave "control", "load_result" and "answer_state" out of
-                      the welcome's features and reject control connections
+  --no-control        leave "control", "load_result", "answer_state" and
+                      "console_messages" out of the welcome's features, reject
+                      control connections and ignore request_console
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -78,15 +79,19 @@ or close there, and its wait_for_load knows no timeout.  mock://unreachable
 cannot be loaded: wait_for_load is an error for it, and request_views has
 its load_error.  Every other page has the status 200.  An answer about a
 view that is open has the view's url, title, loading, a dialog that is
-null, and the status or load_error.  A page is loaded at once, so the
-answer to a create_view has it loaded.
+null, the status or load_error, and errors.  A page is loaded at once, so
+the answer to a create_view has it loaded.
+The console messages of a view (protocol section 6.8) are those that
+mock://console and mock://console-error made in it, which stay as long
+as the view; none is dropped.
 At most 8 connections wait for their hello; a ninth closes the oldest.
 A second hello of the client is answered with an error.
 
 Loading a mock:// URL makes the server emit a request or event:
 mock://alert, confirm, prompt, beforeunload, select, file, files, color,
 date, permission, permission-cancel, external, context, popup, crash,
-hover, favicon, console, clipboard, background, error, close.
+hover, favicon, console, console-error, clipboard, background, error,
+close.
 mock://close-later closes its view half a second after it loads.
 
 mock://popup opens a view at mock://popped, as a page that opens a
@@ -314,6 +319,7 @@ class View:
         self.evals = {}
         self.waits = {}  # those of the clicks, fills and wait_fors
         self.loads = 0
+        self.console = []  # the messages, as console_messages has them
         self.bands = []  # (x, y, w, h, flags) of the frame's bands not sent
         self.resize(width, height, dpr)
 
@@ -439,7 +445,7 @@ class ControlRequest:
 # is answered with done.
 CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "wait_for",
                     "wait_for_load", "screenshot", "request_source", "request_selection",
-                    "request_browsing_history"}
+                    "request_console", "request_browsing_history"}
 CONTROL_COMMANDS = {"close_view", "dialog_closed", "load", "load_html", "reload", "stop"}
 
 
@@ -672,7 +678,8 @@ class Server:
                                              ("control", self.args.no_control or not self.listener),
                                              ("click_load", self.args.no_elements),
                                              ("load_result", self.args.no_control),
-                                             ("answer_state", self.args.no_control))
+                                             ("answer_state", self.args.no_control),
+                                             ("console_messages", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -720,9 +727,8 @@ class Server:
             self.tell({"type": "error", "message": "request_views needs a request"})
             return
         self.tell({"type": "views", "request": m["request"],
-                   "views": [{**view.describe(), "dialog": None,
-                              "visible": bool(self.client and view.visible),
-                              **self.load_result(view)}
+                   "views": [{**view.describe(), "visible": bool(self.client and view.visible),
+                              **self.state_for_control(view)}
                              for view in self.views.values()]})
 
     LOAD_ERROR = "Load failed: the mock cannot reach it"
@@ -731,6 +737,28 @@ class Server:
         if view.url == "mock://unreachable":
             return {"load_error": self.LOAD_ERROR}
         return {"status": 200}
+
+    def state_for_control(self, view):
+        """Return how VIEW is, as an answer to a control connection tells it."""
+        return {"url": view.url, "title": view.title, "loading": view.loading, "dialog": None,
+                **self.load_result(view),
+                "errors": sum(message["level"] == "error" for message in view.console)}
+
+    def on_request_console(self, _client, m):
+        view = None if self.args.no_control else self.view_of(m)
+        if not view:
+            return
+        since, limit = m.get("since", 0), m.get("limit", 100)
+        if m.get("request") is None or type(since) is not int or type(limit) is not int or since < 0 or limit < 1:
+            self.tell({"type": "error", "view": view.id, **self.request_of(m), "message":
+                       "request_console needs a request" if m.get("request") is None else
+                       "request_console needs whole numbers for since and limit, and a limit of at least 1"})
+            return
+        wanted = view.console[since:]
+        self.tell({"type": "console_messages", "view": view.id, "request": m["request"],
+                   "messages": [{name: value for name, value in message.items()
+                                 if (name, value) != ("url", view.url)} for message in wanted[-limit:]],
+                   "next": len(view.console), "total": len(wanted), "dropped": 0})
 
     def on_wait_for_load(self, client, m):
         view = None if self.args.no_control else self.view_of(m)
@@ -872,8 +900,7 @@ class Server:
                 self.command = None
             if request.client in self.controls:
                 view = self.views.get(obj.get("view"))
-                state = {"url": view.url, "title": view.title, "loading": view.loading,
-                         "dialog": None, **self.load_result(view)} if view else {}
+                state = self.state_for_control(view) if view else {}
                 self.send(request.client, {**obj, "request": request.request, **state})
         elif self.client and self.client.ready:
             self.send(self.client, obj)
@@ -1276,9 +1303,12 @@ class Server:
             self.tell({"type": "tooltip", "view": v, "text": "mock tooltip"})
         elif name == "favicon":
             self.tell({"type": "favicon", "view": v, "png": self.favicon()})
-        elif name == "console":
-            self.tell({"type": "console", "view": v, "level": "log",
-                       "text": "mock console"})
+        elif name in ("console", "console-error"):
+            message = {"level": "log", "text": "mock console"} if name == "console" else {
+                "level": "error", "text": "Error: mock error"}
+            self.tell({"type": "console", "view": v, **message})
+            where = {} if name == "console" else {"file": view.url, "line": 1, "column": 1}
+            view.console.append({**message, "time": int(time.time() * 1000), "url": view.url, **where})
         elif name == "clipboard":
             self.tell({"type": "clipboard", "view": v, "text": "mock clipboard"})
         elif name == "background":
@@ -2507,7 +2537,8 @@ def selftest_hints(serve, hello):
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
-                                   "source", "click_load", "load_result", "answer_state"]
+                                   "source", "click_load", "load_result", "answer_state",
+                                   "console_messages"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2883,7 +2914,8 @@ def selftest_control(hello):
     # Errors and answers go to who asked, one for each message, with the state of the view.
     assert control.ask({"type": "eval", "view": view, "source": "document.title"}) == {
         "type": "eval_result", "view": view, "request": 1, "value": "Mock: mock://one",
-        "url": "mock://one", "title": "Mock: mock://one", "loading": False, "dialog": None, "status": 200}
+        "url": "mock://one", "title": "Mock: mock://one", "loading": False, "dialog": None, "status": 200,
+        "errors": 0}
     for kind in ("close_view", "stop", "dialog_closed"):
         assert control.ask({"type": kind, "view": 99}) == {
             "type": "error", "view": 99, "request": control.next_request - 1, "message": "unknown view"}
@@ -2895,6 +2927,21 @@ def selftest_control(hello):
     added = control.ask({"type": "create_view", "url": "mock://two", "width": 64, "height": 48})["view"]
     assert next_of(client, "view_added")["view"] == added
     assert next_of(client, "load_finished")["view"] == added
+    # The console messages of a view are numbered, and an answer counts its errors.
+    assert "console_messages" in control.welcome["features"]
+    for url, errors in (("mock://console", 0), ("mock://console-error", 1), ("mock://console", 1)):
+        assert control.ask({"type": "load", "view": added, "url": url})["errors"] == errors
+    console = control.ask({"type": "request_console", "view": added})
+    assert [(m["level"], m["text"], m.get("url"), m.get("line")) for m in console["messages"]] == [
+        ("log", "mock console", None, None),
+        ("error", "Error: mock error", "mock://console-error", 1),
+        ("log", "mock console", None, None)], console
+    assert (console["next"], console["total"], console["dropped"], console["errors"]) == (3, 3, 0, 1), console
+    console = control.ask({"type": "request_console", "view": added, "since": 1, "limit": 1})
+    assert (len(console["messages"]), console["messages"][0]["level"], console["total"]) == (1, "log", 2), console
+    assert control.ask({"type": "request_console", "view": added, "since": 3})["messages"] == []
+    assert "whole numbers" in control.ask({"type": "request_console", "view": added, "limit": 0})["message"]
+    assert control.ask({"type": "request_console", "view": view})["next"] == 0
     assert control.ask({"type": "load", "view": added, "url": "mock://unreachable"})["type"] == "done"
     failed = control.ask({"type": "wait_for_load", "view": added})
     assert failed["type"] == "error" and failed["message"].startswith("the page could not be loaded: "), failed

@@ -1994,7 +1994,8 @@ See `ladybird-load-finished-functions' for how they are called."
 The two arguments are strings: the level, one of \"log\", \"info\",
 \"warn\", \"error\", \"debug\" and \"trace\", and the text.  A page sends
 its output while `ladybird-toggle-console' or `ladybird-repl' has it
-on.  See `ladybird-load-finished-functions' for how they are called."
+on, beginning with what the server kept of its output from before.
+See `ladybird-load-finished-functions' for how they are called."
   :type 'hook
   :group 'ladybird)
 
@@ -3743,7 +3744,8 @@ The list goes on changing while it is shown."
 
 (defun ladybird-toggle-console ()
   "Turn the page's console output on or off.
-The output is collected in the buffer `ladybird-console-buffer'."
+The output is collected in the buffer `ladybird-console-buffer',
+beginning with what the server kept of it from before."
   (interactive nil ladybird-mode)
   (ladybird--check-view)
   (setq ladybird--console (not ladybird--console))

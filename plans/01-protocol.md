@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -115,8 +115,8 @@ use shared memory (the segment itself is announced with `shm` messages, §4.3). 
 the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
-`"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7); a
-server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
+`"console_messages"`, §6.8); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -390,7 +390,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `find_result` | `view`, `query`, `index`, `total` | `index` is the current match counted from 1, 0 without a match; `total` is null when unknown. `query` lets the client drop stale results |
 | `ime` | `view`, `enabled`, `activation`, `caret`: `{x,y,width,height}` or null | `enabled` is true while a mutable textarea, a mutable input of a type with a text field (text, search, tel, url, email, password, number), or an editable element or document has the focus; `activation` is true while the focused document has transient user activation (a key or button pressed in it or in a related frame, a hint chosen or a paste, in the last few seconds), so false for a focus moved by autofocus or a script alone. Sent after input events, paste, IME edits, a focus move, a change of whether the focused element takes text and a new active document, and not when it would repeat the last `ime` sent; to a new client and on `set_focus` true it is sent even then, with the `activation` of the last state. A focus that a key in one document moves into a cross-origin frame has no `activation` there. `caret` places the Emacs cursor / IME candidate window |
 | `clipboard` | `view`, `text` | The page put text on the clipboard (cut, copy, `navigator.clipboard`); the client adds it to the kill ring |
-| `console` | `view`, `level`, `text` | Page console output, when enabled. `text` has the arguments with spaces between them, a string as it is and another value as `print` (§6.2) gives it, cut at 8192 UTF-16 code units with ` ...` after them. Output from before `set_console` turned it on, which the page process kept, comes first |
+| `console` | `view`, `level`, `text` | Page console output, when enabled. `text` has the arguments with spaces between them, a string as it is and another value as `print` (§6.2) gives it, cut at 8192 UTF-16 code units with ` ...` after them. Output from before `set_console` turned it on, which the page process kept, comes first; with `"console_messages"` (§6.8) it is what the server kept of the view and has sent to no client, and what comes while no client is connected goes to the next one after its `welcome` |
 | `error` | `view`, `message`, `request` (when it answers a message that has one) | A command failed (bad URL, unknown view, unsupported in v1). With a `request` it is the answer to that message (§8), otherwise informational |
 
 ### 6.1 Hints
@@ -735,7 +735,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -748,11 +748,11 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Message | Answer |
 | --- | --- |
-| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, `dialog`, the open `dialog` message of its page (§7) or null, and how the load of its page ended (below): `status` or `load_error` |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, `dialog`, the open `dialog` message of its page (§7) or null, how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
-| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
+| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 
 | Server → client | Fields | Meaning |
@@ -806,23 +806,27 @@ Rules:
   in `welcome.features` (§2).
 - An answer with the `view` of a view that is open tells how that view is when the
   answer is sent, in place of the `state` that the client gets: `url`, `title` and
-  `loading` as in `state` (§3), `dialog` as in `request_views`, and `status` or
-  `load_error` as there. An `error` has them too. The answer to a `close_view` and one
-  about a view that is not there have none, and neither has an answer that would be too
-  long for a record with them. After a `load`, `url` is the new one at once, while
+  `loading` as in `state` (§3), `dialog` as in `request_views`, `status` or
+  `load_error` as there, and with `"console_messages"` `errors`, how many console
+  messages of the level `error` the view has had (§6.8). An `error` has them too. The
+  answer to a `close_view` and one about a view that is not there have none, and
+  neither has an answer that would be too long for a record with them. After a `load`, `url` is the new one at once, while
   `status` and `load_error` are those of the page that the view shows until the next
-  one is there: with `loading` true they can be of another page than `url`. A server
-  that answers so lists `"answer_state"` in `welcome.features` (§2); the answers to the
-  client are the same with it and without.
+  one is there: with `loading` true they can be of another page than `url`. `errors`
+  only grows, so one that is higher than in the answer before tells that the page ran
+  into an error meanwhile: one that a script threw while the page had a `click` is
+  counted in the answer to the `click`, and one from a timer or a rejected promise in a
+  later answer. A server that answers so lists `"answer_state"` in `welcome.features`
+  (§2); the answers to the client are the same with it and without.
 
   ```json
   {"type":"click","view":1,"request":7,"selector":"#delete"}
   {"type":"done","view":1,"request":7,"url":"https://…","title":"…","loading":false,
    "dialog":{"type":"dialog","view":1,"id":12,"kind":"confirm","message":"Sure?","default":null,"origin":"https://…"},
-   "status":200}
+   "status":200,"errors":0}
   {"type":"eval","view":1,"request":8,"source":"document.title"}
   {"type":"error","view":1,"request":8,"message":"a dialog holds the page up; dialog_closed answers it",
-   "url":"https://…","title":"…","loading":false,"dialog":{…},"status":200}
+   "url":"https://…","title":"…","loading":false,"dialog":{…},"status":200,"errors":0}
   ```
 - A dialog of the view that holds its page up (§6.3) is in the way of what needs a
   script of the page or a new picture of it: an `eval`, a `click`, a `fill`, a
@@ -834,12 +838,64 @@ Rules:
   the dialog: the script goes on when the dialog is answered, and its value is dropped.
   A `click` that the page has had is answered `done` instead (§6.3), and a dialog that
   is answered within the 300 ms is in the way of nothing. `request_source`,
-  `request_selection` and the messages of the first rows of the table are answered as
-  ever. What the client sends waits for the dialog as §6.2 and §6.3 say, since its user
-  answers it. A dialog of another view whose page is in the same process holds the page
+  `request_selection`, `request_console` and the messages of the first rows of the
+  table are answered as ever. What the client sends waits for the dialog as §6.2 and
+  §6.3 say, since its user answers it. A dialog of another view whose page is in the same process holds the page
   up as well (§6.3), and what it is in the way of waits as it does for the client.
 - A server has up to 16 control connections.
 - The client can send `request_views` and `wait_for_load` too.
+
+### 6.8 Console messages
+
+A server that lists `"console_messages"` in `welcome.features` (§2) keeps what the
+consoles of the pages of a view output, whether anyone asked or not, and answers with
+it. That is for a control connection (§6.7), which gets no `console` messages (§6), and
+the client can ask too.
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `request_console` | `view`, `request`, `since` (optional), `limit` (optional, 100) | Answer `console_messages` |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `console_messages` | `view`, `request`, `messages`, `next`, `total`, `dropped` | Console messages of the view, the oldest first |
+
+```json
+{"type":"request_console","view":1,"request":9,"since":41}
+{"type":"console_messages","view":1,"request":9,"next":43,"total":2,"dropped":0,
+ "messages":[{"level":"log","text":"saving Object {\"id\": 7}","time":1797538492713},
+             {"level":"error","text":"TypeError: 'save' is not a function","time":1797538492716,
+              "file":"https://…/app.js","line":120,"column":9}]}
+```
+
+A message has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `level` | `"error"` for `console.error`, a `console.assert` that failed, an error that no script caught, also in the script of an `eval` (§6.2), and a promise whose rejection none handled; `"warn"`, `"info"`, `"debug"` and `"trace"` for the functions of `console` of these names; `"log"` for the other output of `console` |
+| `text` | As in `console` (§6); for an error that was thrown its name and message, as in `ReferenceError: 'x' is not defined`, and for `console.trace` its label |
+| `time` | When the page output it, in milliseconds since 1970-01-01 00:00 UTC |
+| `url` | The URL of the page that the view showed then, at most its first 2048 bytes. Left out when that is the `url` that the view has now, as its `state` (§3) and an answer to a control connection (§6.7) tell it |
+| `file`, `line`, `column` | Where the script was: for an error that was thrown where it was made, and for `console.trace` where it was called. `file` is the URL of the script, at most its first 2048 bytes, and `(eval)` for the script of an `eval`. Left out for the other output of `console`, for a script without a name, as that of an `onclick` attribute, and for a syntax error, which has its line and column in `text` |
+
+Rules:
+
+- The messages are those of the page of the view and of its frames in the same
+  process, from when the view was made. They stay when the view shows another page, so
+  an error that a page ran into before it went on to the next is not lost. The
+  `about:blank` of a view that has loaded nothing has no console.
+- The server keeps the latest 1000 messages of a view, and fewer when their `text`,
+  `url` and `file` come to more than 4 MiB.
+- The messages of a view are numbered from 1 in the order they came. `since` is such a
+  number: the answer is about the messages after it, about all without it. `next` is
+  the number of the latest message of the view, 0 when it has had none; as the `since`
+  of the next `request_console` it gives what came in between.
+- `total` is how many messages after `since` the server has, and `dropped` how many
+  it no longer has. `messages` has the latest `limit` of the `total`.
+- `since` and `limit` are whole numbers, `limit` at least 1; anything else is an
+  `error`.
+- What `set_console` (§6) turns on and off is only whether the client gets `console`
+  messages.
 
 ## 7. Dialogs and pickers
 
@@ -955,5 +1011,5 @@ written against the draft; read their bodies with these corrections.
 21. Elements (§6.3): `click`, `fill`, `wait_for`, `done`, `screenshot` of `kind`
     `"element"`, and `"elements"` in `welcome.features`. `eval` takes `print`; `complete`
     and `completions` (§6.2). `console.text` shows objects as `print` does.
-22. Downloads (§6.4), browsing history (§6.5), page source (§6.6) and control connections
-    (§6.7).
+22. Downloads (§6.4), browsing history (§6.5), page source (§6.6), control connections
+    (§6.7) and console messages (§6.8).

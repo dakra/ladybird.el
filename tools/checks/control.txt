@@ -1,9 +1,32 @@
 # Control connections (protocol section 6.7) beside a client: run with --socket and --url eval.html.
-welcome features.6=control features.7=click_load features.8=load_result features.9=answer_state
+welcome features.6=control features.7=click_load features.8=load_result features.9=answer_state features.10=console_messages
 control {"type":"request_views"}
 answer views views#=1 views.0.view=1 views.0.title=Eval views.0.visible=true views.0.dialog=null
 {"type":"ping","id":1}
 expect pong id=1
+
+# The server keeps the console of a view (section 6.8). The client gets it once it asks, each message once.
+control {"type":"eval","view":1,"source":"console.error('quiet'); console.log('second'); 1"}
+answer eval_result value=1 errors=1
+expect-no console 0.3
+control {"type":"request_console","view":1}
+answer console_messages next=2 total=2 dropped=0 messages#=2 messages.0.level=error messages.0.text=quiet messages.1.text=second
+{"type":"request_console","request":7,"since":1}
+expect console_messages request=7 next=2 total=1 messages.0.level=log
+{"type":"set_console","enabled":true}
+expect console level=error text=quiet
+expect console level=log text=second
+{"type":"set_console","enabled":false}
+control {"type":"eval","view":1,"source":"console.warn('while off'); 2"}
+answer eval_result value=2 errors=1
+expect-no console 0.3
+{"type":"set_console","enabled":true}
+expect console level=warn "text=while off"
+expect-no console 0.3
+control {"type":"eval","view":1,"source":"console.log('while on'); 3"}
+answer eval_result value=3
+expect console level=log "text=while on"
+{"type":"set_console","enabled":false}
 
 # What it asks is answered to it alone, and what it does shows to the client.
 control {"type":"eval","view":1,"source":"document.title = 'Named'"}
