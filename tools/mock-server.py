@@ -59,8 +59,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       ignore request_browsing_history
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
-  --no-control        leave "control" and "load_result" out of the welcome's
-                      features and reject control connections
+  --no-control        leave "control", "load_result" and "answer_state" out of
+                      the welcome's features and reject control connections
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -76,7 +76,10 @@ connection (protocol section 6.7), beside the client; its messages are
 logged as {"type":"_control","message"}.  The mock has no dialog to show
 or close there, and its wait_for_load knows no timeout.  mock://unreachable
 cannot be loaded: wait_for_load is an error for it, and request_views has
-its load_error.  Every other page has the status 200.
+its load_error.  Every other page has the status 200.  An answer about a
+view that is open has the view's url, title, loading, a dialog that is
+null, and the status or load_error.  A page is loaded at once, so the
+answer to a create_view has it loaded.
 At most 8 connections wait for their hello; a ninth closes the oldest.
 A second hello of the client is answered with an error.
 
@@ -668,7 +671,8 @@ class Server:
                                              ("source", self.args.no_source),
                                              ("control", self.args.no_control or not self.listener),
                                              ("click_load", self.args.no_elements),
-                                             ("load_result", self.args.no_control))
+                                             ("load_result", self.args.no_control),
+                                             ("answer_state", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -867,7 +871,10 @@ class Server:
             if request is self.command:
                 self.command = None
             if request.client in self.controls:
-                self.send(request.client, {**obj, "request": request.request})
+                view = self.views.get(obj.get("view"))
+                state = {"url": view.url, "title": view.title, "loading": view.loading,
+                         "dialog": None, **self.load_result(view)} if view else {}
+                self.send(request.client, {**obj, "request": request.request, **state})
         elif self.client and self.client.ready:
             self.send(self.client, obj)
 
@@ -2500,7 +2507,7 @@ def selftest_hints(serve, hello):
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
-                                   "source", "click_load", "load_result"]
+                                   "source", "click_load", "load_result", "answer_state"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2873,11 +2880,13 @@ def selftest_control(hello):
 
     control = lp.ControlConnection(server.path, "selftest")
     assert "control" in control.welcome["features"] and "views" not in control.welcome
-    # Errors and answers go to who asked, one for each message.
+    # Errors and answers go to who asked, one for each message, with the state of the view.
     assert control.ask({"type": "eval", "view": view, "source": "document.title"}) == {
-        "type": "eval_result", "view": view, "request": 1, "value": "Mock: mock://one"}
+        "type": "eval_result", "view": view, "request": 1, "value": "Mock: mock://one",
+        "url": "mock://one", "title": "Mock: mock://one", "loading": False, "dialog": None, "status": 200}
     for kind in ("close_view", "stop", "dialog_closed"):
-        assert control.ask({"type": kind, "view": 99})["message"] == "unknown view"
+        assert control.ask({"type": kind, "view": 99}) == {
+            "type": "error", "view": 99, "request": control.next_request - 1, "message": "unknown view"}
     assert "no dialog" in control.ask({"type": "dialog_closed", "view": view, "id": 1})["message"]
     assert "not a message" in control.ask({"type": "mouse", "view": view})["message"]
     control.send({"type": "request_views"})
@@ -2900,7 +2909,8 @@ def selftest_control(hello):
     # It outlives the client, and what it waits for does too.
     control.send({"type": "wait_for", "view": added, "request": 50, "selector": "mock.later"})
     client.sock.close()
-    assert control.receive() == {"type": "done", "view": added, "request": 50}
+    done = control.receive()
+    assert (done["type"], done["view"], done["request"], done["url"]) == ("done", added, 50, "mock://three"), done
     assert control.ask({"type": "close_view", "view": view})["type"] == "done"
     # There is room for 16.
     others = [lp.ControlConnection(server.path, "selftest") for _ in range(15)]

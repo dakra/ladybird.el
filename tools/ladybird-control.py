@@ -12,10 +12,15 @@ The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
 --emacs-default-socket listens.
 
+An answer about a page that is open has its "url" and "title", whether it is
+"loading", the "dialog" that is open in it or null, and the "status" or
+"load_error" of its load.  Once a dialog has been open for 300 ms, "eval",
+"click", "fill", "wait_for" and most screenshots are an error;
+"dialog_closed" answers the dialog.
+
 Messages ("view" may be left out for the view of the answer before):
 
-  {"type":"request_views"}                    the open pages, with the "status"
-                                              or "load_error" of each
+  {"type":"request_views"}                    the open pages
   {"type":"create_view","url":URL}            open a page, hidden from the user;
                                               "width", "height" and "dpr" too
   {"type":"close_view","view":N}
@@ -40,7 +45,7 @@ Messages ("view" may be left out for the view of the answer before):
                                               "path", an absolute one, or a file
                                               the server chooses
   {"type":"dialog_closed","id":N,"accepted":BOOL}
-                                              answer the dialog request_views
+                                              answer the dialog that an answer
                                               shows; "text" for a prompt.
                                               Answered as a click is
   {"type":"request_browsing_history","limit":N}

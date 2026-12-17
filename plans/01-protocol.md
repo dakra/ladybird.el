@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -115,7 +115,7 @@ use shared memory (the segment itself is announced with `shm` messages, §4.3). 
 the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
-`"control"`, §6.7; `"click_load"`, §6.3; `"load_result"`, §6.7); a
+`"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7); a
 server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
@@ -176,7 +176,7 @@ input and output until the client disconnects.
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true. With `opener`, the id of another view, it announces a view a page of that view opened (§3.1) |
+| `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true; a control connection, which gets no `state`, is told both by the answer (§6.7). With `opener`, the id of another view, it announces a view a page of that view opened (§3.1) |
 | `popup_blocked` | `view`, `url` (null when unknown) | A page tried to open a window with user activation (also middle click and "open in new tab") and the server made no view for it (§3.1); the client may offer to `create_view` with that URL. Ladybird drops popups without user activation silently |
 | `view_closed` | `view`, `reason` (`"closed"`, `"crashed"`, `"client"`) | |
 | `state` | `view`, `url`, `title`, `loading`, `can_go_back`, `can_go_forward`, `zoom` | Whole state, sent whenever any of it changes. Sending the whole thing keeps the client stateless |
@@ -522,6 +522,7 @@ Rules:
   3 600 000. The server keeps it also when the page hangs. A script that takes longer is
   not stopped, its value is dropped.
 - A script that waits in a dialog it opened (§7) is answered once the dialog is closed.
+  A control connection is told of the dialog instead (§6.7).
 - The page's error handlers and console hear of what a script throws.
 - The script gives the page no user activation. Documents of frames of another origin are
   out of its reach, as they are for the page.
@@ -563,7 +564,7 @@ Rules:
   `error` then says what was in the way: nothing matched, no match showed, the element was
   disabled, covered or read-only, or a dialog (§7) or a script that waits held the page
   up. It goes on in the next document when the page goes
-  to one.
+  to one. A control connection is told of a dialog of the view sooner (§6.7).
 - A `selector` that is none, an element `fill` cannot fill, a `select` without the option
   and a field that does not keep the focus `fill` gives it are an `error` at once. So are a crash of WebContent and the view closing.
 - `click` and `fill` scroll the element into view when it is out of it.
@@ -734,7 +735,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -748,10 +749,10 @@ from; one without is an `error` without a `request`. These are the messages a co
 | Message | Answer |
 | --- | --- |
 | `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, `dialog`, the open `dialog` message of its page (§7) or null, and how the load of its page ended (below): `status` or `load_error` |
-| `create_view` (§3) | `view_created` |
+| `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
-| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_browsing_history` (§6.5) | as for the client |
+| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 
 | Server → client | Fields | Meaning |
@@ -803,6 +804,40 @@ Rules:
   makes no page, as a download, an answer with the status 204 or a load that was
   stopped, leaves them as they were. A server that tells all this lists `"load_result"`
   in `welcome.features` (§2).
+- An answer with the `view` of a view that is open tells how that view is when the
+  answer is sent, in place of the `state` that the client gets: `url`, `title` and
+  `loading` as in `state` (§3), `dialog` as in `request_views`, and `status` or
+  `load_error` as there. An `error` has them too. The answer to a `close_view` and one
+  about a view that is not there have none, and neither has an answer that would be too
+  long for a record with them. After a `load`, `url` is the new one at once, while
+  `status` and `load_error` are those of the page that the view shows until the next
+  one is there: with `loading` true they can be of another page than `url`. A server
+  that answers so lists `"answer_state"` in `welcome.features` (§2); the answers to the
+  client are the same with it and without.
+
+  ```json
+  {"type":"click","view":1,"request":7,"selector":"#delete"}
+  {"type":"done","view":1,"request":7,"url":"https://…","title":"…","loading":false,
+   "dialog":{"type":"dialog","view":1,"id":12,"kind":"confirm","message":"Sure?","default":null,"origin":"https://…"},
+   "status":200}
+  {"type":"eval","view":1,"request":8,"source":"document.title"}
+  {"type":"error","view":1,"request":8,"message":"a dialog holds the page up; dialog_closed answers it",
+   "url":"https://…","title":"…","loading":false,"dialog":{…},"status":200}
+  ```
+- A dialog of the view that holds its page up (§6.3) is in the way of what needs a
+  script of the page or a new picture of it: an `eval`, a `click`, a `fill`, a
+  `wait_for`, and a `screenshot` other than a `visible` one of a view that the client
+  shows. With `"answer_state"` they are an `error` whose `message` names
+  `dialog_closed`, in place of the wait: at once for one that comes while the dialog
+  holds the page up, and for one that still waits when the dialog comes to hold the
+  page up, 300 ms after it opened, then. So it is for the `eval` whose script opened
+  the dialog: the script goes on when the dialog is answered, and its value is dropped.
+  A `click` that the page has had is answered `done` instead (§6.3), and a dialog that
+  is answered within the 300 ms is in the way of nothing. `request_source`,
+  `request_selection` and the messages of the first rows of the table are answered as
+  ever. What the client sends waits for the dialog as §6.2 and §6.3 say, since its user
+  answers it. A dialog of another view whose page is in the same process holds the page
+  up as well (§6.3), and what it is in the way of waits as it does for the client.
 - A server has up to 16 control connections.
 - The client can send `request_views` and `wait_for_load` too.
 

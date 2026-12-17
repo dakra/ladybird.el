@@ -931,6 +931,13 @@ A page it opens is hidden, and while Emacs is connected it gets no buffer:
 later gives it one, as it does every page it finds.  Pages stay open until something
 closes them.
 
+Every answer about a page that is open says how that page is: its =url= and =title=,
+whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
+=load_error= of its load.  So an answer tells where a click led, without a =request_views=
+behind it.  After a =load= the =url= is the new one at once, and while =loading= is true the
+=status= and the =load_error= are still those of the page before.  This needs a server that
+lists the =answer_state= feature.
+
 =wait_for_load= is an error when the page could not be loaded, and its message has the
 reason: there was no connection, the host is unknown, the file is missing, or the server
 answered an error without a page.  It stays an error for as long as that is what the view
@@ -951,11 +958,19 @@ is an error that says that the click was made.  Not waited for are a page that t
 opens in a new view, a frame, and a page that goes on later by itself, from a timer or
 after a request; =wait_for= an element of the next page does that.
 
-A dialog, such as a confirmation, holds its page up until it is answered.  =request_views=
-lists it, and =dialog_closed= answers it.  A =click= that opens one is answered while it is
-open, and the answer to the =dialog_closed= then waits as that of the click would have: for
-the script behind the dialog and the page it leads to.  A =wait_for_load= that has a load
-to wait for is an error while a dialog holds the page up.
+A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
+about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one
+is answered while it is open, and the answer to the =dialog_closed= then waits as that of
+the click would have: for the script behind the dialog and the page it leads to.
+
+Once the dialog has been open for 300 ms, a message that needs the page to run a script
+or to draw is an error, which says that a dialog holds the page up: =eval=, =click=, =fill=,
+=wait_for=, and a =screenshot= of a hidden page, of a =full= page or of an element.  A script
+of an =eval= that opens a dialog itself is such an error too; it goes on when the dialog is
+answered, and its value is lost.  =request_source= and =request_selection= are answered.
+With a server that does not list the =answer_state= feature, =eval=, =click=, =fill= and
+=wait_for= wait for their =timeout=, and a screenshot until the dialog is answered.  A
+=wait_for_load= that has a load to wait for is an error while a dialog holds the page up.
 
 Emacs asks about a dialog too, also for a page without a buffer, and the first answer
 counts.  It answers an alert at once, unless =ladybird-alert-style= is =prompt=, and a click

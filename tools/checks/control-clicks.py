@@ -1,4 +1,5 @@
-"""When a click and a dialog_closed of a control connection are answered (protocol sections 6.3 and 6.7).
+"""When a click and a dialog_closed of a control connection are answered, and what its answers tell of the view
+(protocol sections 6.3 and 6.7).
 
 Usage: control-clicks.py SOCKET PAGES, with no client connected to the server on SOCKET; PAGES is the URL of the
 pages directory.
@@ -8,6 +9,7 @@ import json
 import os
 import socket
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ladybird_protocol as proto  # noqa: E402
@@ -15,6 +17,7 @@ import ladybird_protocol as proto  # noqa: E402
 path, pages = sys.argv[1:]
 control = proto.ControlConnection(path, "control-clicks.py")
 control.sock.settimeout(15)
+IN_THE_WAY = "a dialog holds the page up; dialog_closed answers it"
 
 
 def check(answer, **fields):
@@ -71,9 +74,10 @@ class Client:
                     return message
 
 
+# The answer to a create_view tells the load that it began.
 view = check(control.ask({"type": "create_view", "url": f"{pages}/text.html", "width": 400, "height": 300}),
-             type="view_created")["view"]
-check(ask("wait_for_load"), type="done")
+             type="view_created", url=f"{pages}/text.html", loading=True)["view"]
+check(ask("wait_for_load"), type="done", title="text", loading=False, dialog=None, status=200)
 
 # A click in a page that still loads waits for the page it leads to, and not for the one it is in.
 silent = socket.create_server(("127.0.0.1", 0))
@@ -123,7 +127,7 @@ assert title() == "text"
 # answer to the dialog_closed comes when the page has stayed or the next one has loaded.
 load("asks.html")
 dialog = held_up_click("#link", "beforeunload")
-check(ask("wait_for_load"), type="error", message="a dialog holds the page up")
+check(ask("wait_for_load"), type="error", message=IN_THE_WAY)
 check(ask("dialog_closed", id=dialog["id"], accepted=False), type="done")
 assert title() == "Asks"
 check(ask("wait_for_load"), type="done")
@@ -136,10 +140,57 @@ load("asks.html")
 check(ask("click", selector="#link"), type="done")
 check(ask("dialog_closed", id=the_view()["dialog"]["id"], accepted=False), type="done")
 check(ask("load", url=f"{pages}/text.html"), type="done")
-check(ask("wait_for_load"), type="error", message="a dialog holds the page up")
+check(ask("wait_for_load"), type="error", message=IN_THE_WAY)
 check(ask("dialog_closed", id=the_view()["dialog"]["id"], accepted=True), type="done")
 assert title() == "text"
 
+# Every answer about a view tells how the view is, and one about no view does not.
+load("leave.html")
+check(ask("eval", source="1"), type="eval_result", url=f"{pages}/leave.html", title="Leave", loading=False,
+      dialog=None, status=200)
+assert "url" not in check(control.ask({"type": "eval", "view": 99, "source": "1"}), type="error")
+
+# A click that opens a dialog has it in its answer, and what the dialog holds up behind it is an error at once, with
+# the dialog.  The page still tells what needs no script.
+started = time.monotonic()
+dialog = check(ask("click", selector="#ask"), type="done")["dialog"]
+assert (dialog["kind"], dialog["message"]) == ("confirm", "Leave?"), dialog
+for message in ({"type": "fill", "selector": "input", "text": "x"}, {"type": "eval", "source": "1"},
+                {"type": "wait_for", "selector": "#stay"}, {"type": "click", "selector": "#stay"},
+                {"type": "screenshot", "kind": "full"}, {"type": "screenshot", "kind": "element", "selector": "#ask"}):
+    answer = check(control.ask({**message, "view": view}), type="error", message=IN_THE_WAY)
+    assert answer["dialog"]["id"] == dialog["id"], answer
+for kind, answer in (("request_source", "source"), ("request_selection", "selection")):
+    assert check(ask(kind), type=answer)["dialog"]["id"] == dialog["id"]
+assert time.monotonic() - started < 2
+check(ask("dialog_closed", id=dialog["id"], accepted=False), type="done", dialog=None, title="Kept")
+
+# A script that opens a dialog is told of it too.
+started = time.monotonic()
+answer = check(ask("eval", source="confirm('Sure?')"), type="error", message=IN_THE_WAY)
+assert answer["dialog"]["message"] == "Sure?" and time.monotonic() - started < 1, answer
+check(ask("dialog_closed", id=answer["dialog"]["id"], accepted=True), type="done")
+
+# What waits for the page when a dialog opens is told of it once the dialog holds the page up.
+check(ask("eval", source="setTimeout(() => confirm('Later?'), 0); 1"), type="eval_result")
+answer = check(ask("wait_for", selector="#none"), type="error", message=IN_THE_WAY)
+assert answer["dialog"]["message"] == "Later?", answer
+check(ask("dialog_closed", id=answer["dialog"]["id"], accepted=True), type="done")
+
+# The client's answers are as ever, and what it asks for waits for the dialog.
+client.send({"type": "eval", "view": view, "request": 1, "source": "document.title"})
+answer = client.message("eval_result")
+assert answer == {"type": "eval_result", "view": view, "request": 1, "value": "Kept"}, answer
+client.send({"type": "click", "view": view, "request": 2, "selector": "#stay"})
+answer = client.message("done")
+assert answer == {"type": "done", "view": view, "request": 2}, answer
+dialog = check(ask("click", selector="#ask"), type="done")["dialog"]
+client.send({"type": "fill", "view": view, "request": 3, "selector": "input", "text": "x", "timeout": 600})
+answer = client.message("error")
+assert answer == {"type": "error", "view": view, "request": 3,
+                  "message": "a dialog holds the page up, after 600 ms"}, answer
+check(ask("dialog_closed", id=dialog["id"], accepted=False), type="done")
+
 client.sock.close()
-check(ask("close_view"), type="done")
+assert check(ask("close_view"), type="done").keys() == {"type", "view", "request"}
 control.close()
