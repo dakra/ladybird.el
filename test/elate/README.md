@@ -122,7 +122,7 @@ places, and `ladybird-live-color` reads a pixel through the module's test access
 | `live-navigation` | link click, `C-c C-l` with the pages visited as completions and `M-n` for the page's URL, back and forward, reload with and without the cache, zoom with `C-x C-+` and its repeat keys, stop |
 | `live-scroll` | the page's own scrolling on the cursor keys, `SPC`, the page keys and the Emacs motion keys; the scroll commands of command mode; wheel; position and pixels |
 | `live-keyboard` | page mode: letters, shift, text without a key, function keys, the Emacs editing keys, paste, the motion keys in a textarea, `C-c C-q`; command mode round trip; a field focused by a click, `TAB`, a script after a click and autofocus leaves command mode, with `activation` as expected |
-| `live-mouse` | click, double click, drag selection and `M-w`, hover, context menu |
+| `live-mouse` | click, double click, drag selection and `M-w`, hover and the URL at point, context menu |
 | `live-dialogs` | alert, confirm, prompt, beforeunload, select, file, colour, date, a granted permission |
 | `live-permission` | a stray key, dismissal and refusal of a permission; geolocation |
 | `live-crash` | a prompt withdrawn by a crash, the crash message, the page coming back |

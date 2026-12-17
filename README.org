@@ -669,6 +669,10 @@ A right click pops up a menu for the link, image, selection or text field under 
 pointer.  Its "Open Link" and "Open Link in New Buffer" load the same URLs as
 =C-u C-c C-o=.
 
+=(thing-at-point 'url)= in a page buffer is the URL of the link under the pointer, else
+the page's URL, so =browse-url-at-point= and Embark's actions on a URL act on it.
+=revert-buffer= and =C-x x g= reload the page.
+
 On a page of the local server, a link to a file of this machine opens the file in another
 window, not in the page, when it is clicked with the left button and no modifier or its
 label of =C-c C-o= is typed.  Such a link is a =file:= URL, or an http or https URL of

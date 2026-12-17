@@ -3149,6 +3149,29 @@ CONN is ready it gets a welcome whose server keeps a history."
       (should-error (funcall command) :type 'user-error))
     (should-not (ladybird-test-sent))))
 
+(ert-deftest ladybird-render-test-url-at-point-and-revert ()
+  (ladybird-render-test-with-view
+    (ladybird-test-receive conn (ladybird-render-test-state '(url . "mock://now")))
+    (should (equal (thing-at-point 'url) "mock://now"))
+    (ladybird-test-receive conn '((type . "link_hover") (view . 1)
+                                  (url . "https://link.example/")))
+    (should (equal (thing-at-point 'url) "https://link.example/"))
+    (require 'browse-url)
+    (should (equal (browse-url-url-at-point) "https://link.example/"))
+    (ladybird-test-receive conn '((type . "link_hover") (view . 1) (url)))
+    (should (equal (thing-at-point 'url) "mock://now"))
+    (with-temp-buffer
+      (should-not (thing-at-point 'url)))
+    (setq ladybird-test-sent nil)
+    (revert-buffer)
+    (should (equal (ladybird-test-sent)
+                   '(((type . "reload") (view . 1) (bypass_cache)))))
+    ;; A view made again has no link under the mouse until the page says so.
+    (ladybird-test-receive conn '((type . "link_hover") (view . 1)
+                                  (url . "https://link.example/")))
+    (ladybird--forget-view)
+    (should (equal (thing-at-point 'url) "mock://now"))))
+
 (ert-deftest ladybird-render-test-copy-url-and-new-buffer ()
   (ladybird-render-test-with-view
     (ladybird-test-receive conn (ladybird-render-test-state '(url . "mock://now")))

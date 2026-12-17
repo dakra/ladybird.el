@@ -96,7 +96,7 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-connect` | Dial a host without opening a view (shows existing views as buffers). |
 | `ladybird-reconnect` | Redial this buffer's connection now (also after `replaced`). |
 | `ladybird-goto-url` (`C-c C-l`; `g` in command mode) | `completing-read` over the latest 1000 pages of the server's browsing history (`request_browsing_history`, protocol 6.5), latest first, category `url`, titles as annotations, `SPC` and `?` self-inserting; empty input, the default, is the current URL → `load`; with a prefix argument the URL opens in a new buffer on the same host. |
-| `ladybird-reload` (`C-c C-r`; `r`), `ladybird-reload-bypass-cache` (`R`), `ladybird-stop` (`C-c C-k`; `k`) | `ladybird-reload` bypasses the cache with a prefix argument. |
+| `ladybird-reload` (`C-c C-r`; `r`), `ladybird-reload-bypass-cache` (`R`), `ladybird-stop` (`C-c C-k`; `k`) | `ladybird-reload` bypasses the cache with a prefix argument; `revert-buffer` is `ladybird-reload`. |
 | `ladybird-back` (`C-c C-b`; `b`), `ladybird-forward` (`C-c C-f`; `f`) | `history` −1/+1; disabled when `can_go_back`/`can_go_forward` is false (`user-error`). |
 | `ladybird-scroll-down-line`, `-up-line`, `-down-page`, `-up-page`, `-left`, `-right`, `-top`, `-bottom` (command mode: `n`/`p`, `C-n`/`C-p`, `<down>`/`<up>`, `SPC`/`DEL`/`S-SPC`, `C-v`/`M-v`, `<next>`/`<prior>`, `<left>`/`<right>`, `C-b`/`C-f`, `<`/`>`, `M-<`/`M->`) | Send `mouse wheel` at the canvas center with `dy`/`dx` in device pixels; a page is `(window-body-height win t)` − one line; top/bottom send ±10⁶. Command mode also remaps `scroll-up-command` and the like to them. |
 | `ladybird-zoom-adjust` (`[remap text-scale-adjust]`: `C-x C-+`, `C-x C-=`, `C-x C--`, `C-x C-0`) | `zoom` in, out or reset by the last key's base character; a transient map lets `+ = - 0` repeat, as `text-scale-adjust` does. `ladybird-zoom-in` (`+`, `=`), `-out` (`-`), `-reset` (`0`) in command mode. |
@@ -107,6 +107,7 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-send-next-key` (`C-c C-q`, `[remap quoted-insert]`) | Reads one key and sends it untranslated (`read-event` in a graphical frame, `read-key` in a terminal, where an `ESC` read with a key is that key with Meta); a mouse event is put back on `unread-command-events`. |
 | `ladybird-focus-next` (`C-c C-n`), `ladybird-focus-previous` (`C-c C-p`) | Send `Tab` / `Shift+Tab`. |
 | `ladybird-copy-url` (`C-c C-w`; `w`) | `kill-new` the URL, message it. |
+| `thing-at-point` of `url` | `thing-at-point-provider-alist`: the link under the pointer (`link_hover`), else the page's URL; Embark's URL target and `browse-url-at-point` use it. |
 | `ladybird-copy-selection` (`M-w`) | `request_selection` → `kill-new`. |
 | `ladybird-yank` (`C-y`, `C-c C-y`) | `paste` with `(current-kill 0)`. |
 | `ladybird-select-all` (`C-x h` via `[remap mark-whole-buffer]`) | `edit select_all`. |

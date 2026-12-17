@@ -42,6 +42,7 @@
 (require 'format-spec)
 (require 'face-remap)
 (require 'pulse)
+(require 'thingatpt)
 (require 'url-parse)
 (require 'url-util)
 (require 'ladybird-conn)
@@ -811,7 +812,9 @@ view is reported gone to `ladybird-field-focus-functions'."
         ladybird--creating nil
         ladybird--requested-size nil
         ladybird--visible 'unknown
-        ladybird--focused 'unknown)
+        ladybird--focused 'unknown
+        ladybird--hover-url nil
+        ladybird--tooltip nil)
   (if killing
       (setq ladybird--field-focused nil)
     (ladybird--set-field-focus nil nil)))
@@ -2089,7 +2092,10 @@ prefix argument only this buffer."
               right-margin-width 0
               fringe-indicator-alist nil
               mode-line-process '(:eval (ladybird--mode-line-process))
-              bookmark-make-record-function #'ladybird-bookmark-make-record)
+              bookmark-make-record-function #'ladybird-bookmark-make-record
+              revert-buffer-function #'ladybird--revert
+              thing-at-point-provider-alist
+              (cons '(url . ladybird--url-at-point) thing-at-point-provider-alist))
   (when ladybird-header-line
     (setq-local header-line-format '(:eval (ladybird--header-line))))
   (add-hook 'window-size-change-functions #'ladybird--window-size-changed nil t)
@@ -2955,6 +2961,15 @@ Interactively BYPASS-CACHE is the prefix argument."
   (let ((url (or (ladybird--url) (user-error "This page has no URL"))))
     (kill-new url)
     (message "%s" url)))
+
+(defun ladybird--url-at-point ()
+  "Return the URL of the link under the mouse, else the page's URL.
+This is `thing-at-point' of `url' in a page buffer."
+  (or ladybird--hover-url (ladybird--url)))
+
+(defun ladybird--revert (&rest _)
+  "Load the page again, as `revert-buffer' does in a page buffer."
+  (ladybird-reload))
 
 (defun ladybird-new-buffer ()
   "Open the current page's URL in a new page buffer on the same host."
