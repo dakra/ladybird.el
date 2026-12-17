@@ -27,8 +27,7 @@ cursor/link hover, the dialogs and pickers of protocol section 7, find-in-page, 
 zoom, screenshot, console, `browse-url` integration, reconnection with
 re-attachment to surviving views, ERT tests, a Python mock server, elate scenarios.
 
-Non-goals for v1: a tabs UI, view source (`request_source` is protocol v2), file
-uploads (the file picker returns server-side paths), IME caret placement,
+Non-goals for v1: a tabs UI, file uploads (the file picker returns server-side paths), IME caret placement,
 cookies/profile management, `context_menu_action`, TRAMP names for the file picker,
 Windows.
 
@@ -111,9 +110,10 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-copy-selection` (`M-w`) | `request_selection` → `kill-new`. |
 | `ladybird-yank` (`C-y`, `C-c C-y`) | `paste` with `(current-kill 0)`. |
 | `ladybird-select-all` (`C-x h` via `[remap mark-whole-buffer]`) | `edit select_all`. |
-| `ladybird-view-source` | v2 (section 6.10); not defined in v1. |
-| `ladybird-screenshot` (`S`) | `read-string` server path, `read-multiple-choice` visible/full/element, a selector for element. |
+| `ladybird-view-source` (`v`) | `request_source` (protocol §6.6) → `*ladybird-source*` in `mhtml-mode` and `view-mode`. From Lisp: `(ladybird-page-source CALLBACK TIMEOUT)`. |
+| `ladybird-screenshot` (`S`) | `read-string` server path, `read-multiple-choice` visible/full/element, a selector for element. An empty path visits the file the server chose, over TRAMP for an ssh host. |
 | `ladybird-eval` | Reads JavaScript, `eval` (protocol §6.2), shows the value. From Lisp: `(ladybird-eval SOURCE CALLBACK ARGS TIMEOUT)`, `ladybird-eval-sync`. |
+| `view_added` (protocol §6.7) | A page that a control connection opened goes to the connection's `kept` views: `ladybird-attach` and `ladybird-switch-to-page` offer it. |
 | `ladybird-click`, `ladybird-fill`, `ladybird-wait-for` | `click`, `fill`, `wait_for` (protocol §6.3). From Lisp they wait for `done` unless given a callback; interactively they read a selector and do not wait. |
 | `ladybird-repl` | `comint` buffer per page with a pipe process as its process; input goes out as `eval` with `print`, `completion-at-point` sends `complete`, and the page's console output (turned on) is inserted above the prompt. |
 | `ladybird-downloads` | `tabulated-list-mode` buffer of the downloads of every connection, from `welcome.downloads`, `download` and `download_removed` (protocol §6.4), printed again as they change; `RET`, `o` and `d` visit the file or Dired (a TRAMP name for an ssh endpoint), `k`, `P` and `C` send `cancel_download`, `pause_download` or `resume_download`, and `clear_downloads`. `ladybird-download-directory` goes out in the hello; `ladybird-download-finished-functions` run when a download is over, also one that ended while the connection was redialled, found in the welcome of the same server process. Downloads of a connection that is down show as `disconnected`. |
@@ -787,9 +787,8 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
    `(add-to-list 'browse-url-handlers '("\\`https?://.*\\.internal/" . ladybird-browse-url))`.
    Host choice: `ladybird-default-host`; v2: a `browse-url` from a TRAMP buffer picks the host
    whose `ladybird-hosts` entry has `:tramp-host` equal to `(file-remote-p default-directory 'host)`.
-10. `ladybird-view-source` (**v2**, `request_source` is not in protocol v1; keep the command
-    unbound until then): `request_source` with a request id in `pending`; the `source`
-    reply opens `*ladybird-source: URL*` in `mhtml-mode` (or `html-mode`) read-only.
+10. `ladybird-view-source`: waits for the `source` that answers `request_source` and shows
+    it in another window, read-only, with line ends of the page turned into newlines.
 11. `selection` reply → `kill-new` + message; `screenshot_saved` → message with path;
     `console` → append `[level] text` to `ladybird-console-buffer` (`special-mode`).
 12. `popup_blocked`: a "Popup blocked: URL" message (see 4.6); `ladybird-open-blocked-popup`
@@ -1013,7 +1012,7 @@ M ≈ 300, L ≈ 600 of code plus tests.
 
 All protocol feedback items below were resolved in `01-protocol.md` v1 (its §11 lists the
 decisions). The body of this plan was patched for the module API (3.4, 3.5, 4.2), key code
-points, the keypad modifier, permissions, popups and `request_source`; where anything else
+points, the keypad modifier, permissions and popups; where anything else
 in this plan still contradicts the protocol, the protocol wins.
 
 Risks:

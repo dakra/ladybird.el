@@ -58,6 +58,7 @@ Emacs buffer can be checked against the formula outside the overlays.
 | `test/fixtures/gen_stream.py` + `test/fixtures/*.ladybird` | T-2 (right after T-1, before M and E start; spec is 03 T3) | M (Zig + ERT), E-A3 fake module tests | 03 T3; files: `basic-raw-full`, `damage-mix`, `zstd`, `resize`, `shm`, `bad`, `control-utf8`, each with sidecar JSON |
 | `tools/mock-server.py` | E-A4 | E (ERT, elate), also a smoke test for M | 04 A4 (flags `--stdio --socket --tcp --views --fps --log --no-pong --exit-after --reject --zstd`, `mock://` URLs) |
 | `tools/ladybird-client.py` + `tools/checks/*.txt` | S-T9 | S acceptance checks, I1 | 02 T9 (`--server/--socket`, `--url`, `--png`, `--script`, `--dump`, `--no-ack`, `--strict`) |
+| `tools/ladybird-control.py` | | agents and shell scripts: one control connection (01 §6.7), a JSON message and a line of answer each | `ControlConnection` in `tools/ladybird_protocol.py`; `tools/checks/control.sh` |
 | `test/ladybird-fake-module.el` | E-A3 | E tests before the module exists | 04 A3, implements 03 §2 names |
 | `test/elate/` (`run.sh`, `lib/ladybird-setup.el`, `matrix/*.json`) | E-E1 | I2–I5 | 04 E1, layout as `/Users/daniel/.emacs.d/lib/rexel/test/elate/` |
 

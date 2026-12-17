@@ -20,7 +20,7 @@ v1 delivers `Ladybird --headless=emacs`:
   `--emacs-socket-activation` serves a socket that systemd or launchd made (§2.13)
 - frame encodings raw (0), zstd (1), shm (2); one frame in flight, coalesced damage, `frame_ack`
 - full input: `mouse` (down/up/move/wheel/leave, click counts), `key`, `text`
-- navigation and page commands of protocol section 6 except `request_source` (see 8.4)
+- navigation and page commands of protocol section 6
 - `state`, `cursor`, `link_hover`, `tooltip`, `favicon`, `background_color`,
   `find_result`, `ime`, `console`, `crashed`
 - dialogs and pickers of section 7 including `context_menu` and `external_url`
@@ -146,12 +146,14 @@ Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
 | `edit` | `select_all()`, `undo()`, `redo()`; `cut` → `cut_selected_text()` promise, resolved text sent as `clipboard` |
 | `paste` | `Application::the().insert_clipboard_item({ .system_clipboard_representations = { { "text/plain"_string, ByteString(text) } } })` then `paste_from_clipboard(Web::Clipboard::PasteMode::PlainTextOnly)` — gives the page a real paste event with user activation (`ViewImplementation.cpp:2818`) |
 | `request_selection` | `selected_text()->when_resolved(...)` → `selection` |
-| `request_source` | answer `error` in v1 (8.4) |
-| `screenshot` | `visible`: encode `displayed_frame()` bitmap with `PNGWriter` to `path`; `full`: `take_screenshot(ScreenshotType::Full)->when_resolved(LexicalPath)` then move the file to `path` with `FileSystem::move_file` (8.3) |
+| `request_source` | IPC `get_document_source` → `Document::source()` of the active top-level document, which the HTML and XML parsers keep; `did_get_document_source` → `source` or `error`. It waits as `eval` does, with a timer |
+| `screenshot` | `visible` of a view the client shows: the `displayed_frame()` bitmap. `full`, and `visible` of any other view: IPC `take_document_screenshot`, with the view rendering until the picture is there (`update_visibility`), cut to the viewport for `visible`. `PNGWriter` writes it to `path` |
 | `eval` | IPC `evaluate_script` → `Web::evaluate_script` (`Libraries/LibWeb/Page/ScriptEvaluation.cpp`) in a queued global task of the active document; `did_evaluate_script` → `eval_result` or `error`. `EmacsWebView` keeps the requests that wait, with a timer each, and answers them itself at the timeout, on another document, a crash and `close_view` |
 | `complete` | `complete_js_console_input` → `completions`; a timer answers with an error at the timeout |
 | `click`, `fill`, `wait_for`, `screenshot` of kind `element` | IPC `act_on_element` → `PageElements::act` (`Services/WebContent/PageElements.cpp`), which finds the element in the top-level document and says what keeps it from being used; `EmacsWebView` asks again every 100 ms until the timeout, also of the next document's process, clicks with the guarded click of hints (`click_guarded`) and takes the screenshot with `take_dom_node_screenshot` |
 | `pause_download`, `resume_download`, `cancel_download`, `clear_downloads` | `FileDownloader::pause_download`, `resume_download`, `cancel_download` once `EmacsServer` has checked the status, `prune_inactive_downloads`; the downloader's observer methods of `EmacsServer` send what changes as `download` and `download_removed` |
+| `control_hello` (protocol §6.7) | `EmacsTransport` keeps the connection in `m_control_connections` beside `m_client`. `EmacsServer::handle_control_connection_message` puts an object that names the connection in the place of the message's `request` and hands it to the handlers of the client's messages; `EmacsServer::send` finds it in the answer, puts the `request` back and sends it there. A command that has no answer for the client is confirmed with `done` (`EmacsWebView::confirm_command`; `close_view` in `EmacsServer::handle_close_view`) |
+| `wait_for_load` | an element request without an element: asked every 100 ms whether the view still loads |
 | `request_browsing_history` | `HistoryStore::list_entries` of the store `EmacsServer` opens on the profile's History database, as the Qt app opens it; `browsing_history` |
 | `set_console` | `start_sending_console_output(enabled, enabled)` |
 | `frame_ack` | 2.4 |
@@ -1022,7 +1024,7 @@ Roughly 2.9 k lines, ~10 working days.
 
 All items below were resolved in `01-protocol.md` v1 (its §11 lists the decisions:
 keypad bit, `click_count`, `precise`, code points, enumerator key names, `clipboard`
-message, optional screenshot path, `request_source` in v2, separators and device-pixel
+message, optional screenshot path, separators and device-pixel
 `min_width`, four permission outcomes plus `permission_cancelled`, `dialog_update`,
 `popup_blocked`, `shm` message, banding with the `more` flag, extra `welcome` fields,
 server runs with zero views). Implement against the protocol file, not against the
@@ -1034,7 +1036,7 @@ should be resolved in the protocol file.
 1. **Modifier bitmask** (§5): Ladybird's `KeyModifier` is `Alt=1, Ctrl=2, Shift=4, Super=8, Keypad=16`; the protocol order is fine (the server maps), but there is no AltGr modifier in Ladybird — `Key_AltGr` is a key code. Either drop bit 16 or redefine it as `keypad` (`Mod_Keypad`, used by `is_keyboard_scroll_key`).
 2. **Clicks and key code points** (§5): there is no `DoubleClick` event type; Ladybird uses `MouseEvent::click_count` on `MouseDown` and `MouseUp` (Qt and terminal frontends). Say "`clicks` sets `click_count`" and let `up` carry `clicks` too. Add optional `"precise":true` on `wheel` for touchpad pixel deltas (`WheelDeltaPrecision::Precise`). Document the code points the engine expects for special keys: Return `10`, Tab `9`, Backspace `8`, Escape `27` (as `TerminalInputParser` sends), 0 for everything that types nothing. The `leave` example has `view` twice.
 3. **`screenshot.path`** (§6): `ViewImplementation::take_screenshot` chooses its own file (`write_screenshot`); the server can honour `path` for `visible` (it encodes the displayed frame itself) and must *move* the file for `full`. Make `path` optional and have `screenshot_saved.path` be authoritative.
-4. **`request_source`** (§6): `get_source()` does not return text — it opens a view-source tab through `Application::open_blank_new_tab`, which is a no-op in headless (`WebContentPage::did_get_highlighted_source`, `WebContentPage.cpp:3085`). Options: move to v2; or define `source.text` as the serialized DOM (`inspect_dom_tree()` + `get_dom_node_outer_html(root)` → `on_received_dom_node_html`); or as page text (`request_internal_page_info(PageInfoType::Text)`). v1 answers `error`.
+4. **`request_source`** (§6): `get_source()` does not return text — it opens a view-source tab through `Application::open_blank_new_tab`, which is a no-op in headless. The page's process has the text the parser got (`Document::source()`); `get_document_source` sends it.
 5. **`select` items and units** (§7): Ladybird's `SelectItem` is a variant of option, option *group* and *separator*; add `"separator":true` items (or `kind`). `min_width` arrives already divided by the device pixel ratio (CSS px, `ViewImplementation.cpp:2799`) while `x`,`y` are device px — state the units, or let the server convert `min_width` back to device px.
 6. **Permissions** (§7): Ladybird distinguishes `AllowAlways`/`AllowOnce`/`Block`/`Dismissed`; `"granted"` should become `"granted_once"` and `"granted_always"` (or add `persist:bool`). Add server → client `permission_cancelled {view,id}` for `on_cancel_permission_prompt` (page navigated away). The `name` values are `geolocation`, `microphone`, `notifications` (`Web::Permissions::to_string`).
 7. **Prompt default text updates** (§7): `on_request_set_prompt_text` can change the default while a prompt is open (WebDriver). Either add `dialog_update {view,id,default}` or state that it is ignored.

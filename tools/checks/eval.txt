@@ -1,5 +1,5 @@
 # Eval (protocol section 6.2): run with --url eval.html.
-welcome features#=5
+welcome features.1=eval
 {"type":"eval","request":1,"source":"document.title"}
 expect eval_result request=1 value=Eval
 
@@ -143,8 +143,8 @@ expect eval_result request=1 value.0="From a string"
 expect error request=3 message~=kind
 {"type":"screenshot","request":4,"kind":"visible","path":"/nonexistent/a.png"}
 expect error request=4 "message~=cannot save"
-{"type":"request_source","request":5}
-expect error request=5
+{"type":"complete","request":5}
+expect error request=5 "message=complete needs a source"
 {"type":"request_selection","request":6}
 expect selection request=6
 

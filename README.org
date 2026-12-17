@@ -594,7 +594,8 @@ shows =:Page= or =:Command=; a click on it switches.
 | =o=                            | =ladybird-follow-hint=                            |
 | =w=                            | copy the page's URL                             |
 | =c=                            | the same URL in a new buffer                    |
-| =S=                            | screenshot, saved on the server's machine       |
+| =S=                            | screenshot, shown or saved, see [[*Screenshots]]    |
+| =v=                            | view the page's source                          |
 | =q=                            | bury the buffer; the page stays open            |
 | =Q=                            | close the page and kill the buffer              |
 | =d=                            | detach, as =C-c C-d=                            |
@@ -707,18 +708,48 @@ history.  The pages the server holds get buffers then, as with =M-x ladybird-con
 when the prompt is quit; a connection that no page then uses closes again.  A host that
 cannot be reached is an error before the prompt, with what the echo area said about it.
 
-* Bookmarks and Org links
+* Screenshots
+
+=M-x ladybird-screenshot= (=S= in command mode) takes a picture of what the window shows,
+of the whole page, or of the element a CSS selector finds.  It reads a file name first: a
+file on the server's machine, where the PNG is saved.  With an empty name the picture
+opens in another window, from the file the server chose for it; Emacs reads that file by
+its name when the server runs on this machine and over TRAMP when the server is reached
+by ssh.  For a server reached in another way the echo area has the name of the file.
+
+* Page source
+
+=M-x ladybird-view-source= (=v= in command mode) shows the source of the page in another
+window, as the server received it and without what scripts changed since.  Only pages of
+HTML and XML have one.  It needs a server whose welcome lists the =source= feature.
+
+* Bookmarks and Org
 
 =C-x r m= (=bookmark-set=) in a page buffer bookmarks the page under its title, and
 =C-x r b= (=bookmark-jump=) opens it in a new page buffer.  The bookmark keeps the label
 the page's host has in =ladybird-hosts= and opens there; a page of the local server opens
 where =M-x ladybird= opens pages.
 
-=lisp/ladybird-org.el= makes =org-store-link= in a page buffer store the page's URL, with
-its title as the description.  It is enabled with
+=lisp/ladybird-org.el= brings pages to Org.  It is enabled with
 
 #+begin_src emacs-lisp
 (with-eval-after-load 'org (require 'ladybird-org))
+#+end_src
+
+- =org-store-link= in a page buffer stores the page's URL, with its title as the
+  description.
+- A key bound to =org-capture= runs =ladybird-org-capture= in a page buffer.  The page's
+  selection is the initial text then, =%i= in a template, as the region is elsewhere; =%a=
+  is the link to the page.  =M-x org-capture= has the link only.
+- =M-x ladybird-org-insert-screenshot= in an Org buffer takes a picture of the page used
+  last, attaches it to the entry at point, and inserts and shows a link to it.  It asks
+  what to take a picture of, as =ladybird-screenshot= does.  The server has to run on this
+  machine or be reached by ssh; for another one the picture stays there and the echo area
+  has its name.
+
+#+begin_src emacs-lisp
+(setq org-capture-templates
+      '(("w" "Web page" entry (file "notes.org") "* %a\n#+begin_quote\n%i\n#+end_quote\n%?")))
 #+end_src
 
 * Downloads
@@ -779,6 +810,7 @@ server also while its connection is down.
 | =(ladybird-eval-sync SOURCE &optional ARGS TIMEOUT)= | run it, wait for the value and return it    |
 | =(ladybird-current-url)=, =(ladybird-current-title)= | the page's URL and title                    |
 | =(ladybird-load-html HTML)=                      | show a string of HTML                           |
+| =(ladybird-page-source &optional CALLBACK TIMEOUT)= | the source of the page, returned or given to CALLBACK |
 | =(ladybird-screenshot PATH KIND &optional CALLBACK SELECTOR)= | save a PNG of the page: KIND ="visible"=, ="full"= or ="element"= for what SELECTOR finds, PATH nil for a file the server chooses |
 | =(ladybird-click SELECTOR &optional CALLBACK TIMEOUT)= | click the element that a CSS selector finds |
 | =(ladybird-fill SELECTOR TEXT &optional CALLBACK TIMEOUT)= | put TEXT in the field it finds, as typing does, or choose an option of a select |
@@ -829,8 +861,8 @@ else with the value TEXT.  =M-x ladybird-click= reads a selector and =M-x ladybi
 a selector and a text; they do not wait.  These need a server whose welcome lists the
 =elements= feature.
 
-A page in no window renders nothing: a ="visible"= screenshot of it has what a window
-showed last, or fails if none did, and the other kinds are saved once a window shows it.
+A page in no window renders nothing, except for a screenshot: its scripts see it become
+visible until that is taken.
 
 =M-x ladybird-eval= reads a script in the minibuffer and shows its value.  It needs a
 server whose welcome lists the =eval= feature.
@@ -868,6 +900,43 @@ The hooks say what a page does.  Their functions are called in the page buffer:
 
 The hooks run in a process filter, as callbacks mostly do, and waiting is not possible
 there: =ladybird-eval= works, =ladybird-eval-sync= signals an error.
+
+* Pages for agents and shell scripts
+
+=tools/ladybird-control.py= lets a program that is not Emacs, such as a coding agent, use the
+pages of a server while Emacs stays connected to it.  It needs Python 3.11 and a server on
+a socket; without =--socket= it uses the default socket, where a server started with
+=--emacs-default-socket= listens.  Each argument, or line of standard input, is a message in
+JSON, and each answer a line of JSON:
+
+#+begin_src sh
+python3 -I tools/ladybird-control.py '{"type":"request_views"}'
+python3 -I tools/ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \
+    '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}' \
+    '{"type":"screenshot","kind":"full"}' '{"type":"close_view"}'
+#+end_src
+
+=--help= lists the messages: open, load and close pages, run JavaScript, click, fill, wait
+for an element, read the source and the selection, take screenshots, answer dialogs.  An
+error ends the program with status 1.
+
+It sees all pages of the server, also those open in Emacs, and what it does there shows.
+A page it opens is hidden, and while Emacs is connected it gets no buffer:
+=M-x ladybird-attach= and =M-x ladybird-switch-to-page= offer it.  An Emacs that connects
+later gives it one, as it does every page it finds.  Pages stay open until something
+closes them.
+
+A dialog, such as a confirmation, holds its page up until it is answered.  =request_views=
+lists it, and =dialog_closed= answers it.  Emacs asks about it too, also for a page without
+a buffer, and the first answer counts.  Emacs answers an alert at once, unless
+=ladybird-alert-style= is =prompt=.
+
+Whoever can connect to the socket can do all this in the pages you are logged in to, as
+with Emacs itself.
+
+The server has to list the =control= feature; an older one refuses the connection.  The
+messages are described in [[file:plans/01-protocol.md][plans/01-protocol.md]], section 6.7, for programs that speak the
+protocol themselves.
 
 * Display resolution
 
@@ -987,9 +1056,10 @@ python3 -I tools/mock-server.py --help
   the dispatch of incoming records.
 - =lisp/ladybird.el= has the major mode, the canvas and its sizing, input, the page's
   dialogs, the commands and the functions for Lisp.
-- =lisp/ladybird-org.el= stores Org links to pages.
+- =lisp/ladybird-org.el= has the Org links, capture and attached screenshots.
 - =src/= is the native module: it parses the stream, decodes zstd and shared memory
   frames and copies pixels into the canvas.
+- =tools/ladybird-control.py= sends the messages of agents and shell scripts to a server.
 - =test/ladybird-fake-module.el= implements the module's functions in Lisp; the ERT tests
   of the package run with it.
 - =test/elate/= has the scenarios of the mock matrix and, under =live/=, those of the

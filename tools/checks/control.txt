@@ -1,0 +1,131 @@
+# Control connections (protocol section 6.7) beside a client: run with --socket and --url eval.html.
+welcome features.6=control
+control {"type":"request_views"}
+answer views views#=1 views.0.view=1 views.0.title=Eval views.0.visible=true views.0.dialog=null
+{"type":"ping","id":1}
+expect pong id=1
+
+# What it asks is answered to it alone, and what it does shows to the client.
+control {"type":"eval","view":1,"source":"document.title = 'Named'"}
+answer eval_result value=Named view=1
+expect state title=Named
+expect-no eval_result 0.3
+control {"type":"load","view":1,"url":"$pages/text.html"}
+answer done view=1
+control {"type":"wait_for_load","view":1}
+answer done view=1
+{"type":"ping","id":2}
+expect pong id=2
+control {"type":"request_views"}
+answer views views.0.title=text views.0.can_go_back=true
+control {"type":"request_source","view":1}
+answer source text~=<title>text</title>
+control {"type":"request_selection","view":1}
+answer selection
+control {"type":"request_browsing_history","limit":1}
+answer browsing_history entries.0.title=text
+
+# Errors go to it too, one for each message.
+control {"type":"load","view":1,"url":""}
+answer error view=1 message~=URL
+control {"type":"load","view":1}
+answer error "message=load needs url"
+control {"type":"load_html","view":1}
+answer error "message=load_html needs html"
+control {"type":"eval","view":1,"source":"throw 1"}
+answer error message~=1
+control {"type":"wait_for","view":1,"selector":"#no","timeout":200}
+answer error "message~=nothing matches"
+control {"type":"stop","view":99}
+answer error view=99 "message=unknown view"
+control {"type":"close_view","view":99}
+answer error view=99 "message=unknown view"
+control {"type":"key","view":1,"kind":"down","key":"A"}
+answer error "message=not a message for a control connection: key"
+control {"type":"set_visibility","view":1,"visible":false}
+answer error "message~=not a message"
+control {"type":"create_view","dpr":100}
+answer error
+expect-no error 0.3
+{"type":"request_views"}
+expect error "message=request_views needs a request"
+{"type":"request_views","request":{"control_connection":1}}
+expect error "message=a request is an integer"
+
+# A view it makes is hidden, and the client hears of it.
+control {"type":"create_view","url":"$pages/eval.html","width":320,"height":240}
+answer view_created view=2 width=320 height=240
+expect view_added view=2 width=320
+expect state view=2 loading=true
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"eval","view":2,"source":"[document.title, document.visibilityState]"}
+answer eval_result value.0=Eval value.1=hidden
+expect-no-frame 1 view=2
+
+# Its screenshots are of the page as it is now, what the window would show or the whole page, and nobody sees a frame.
+control {"type":"load","view":2,"url":"$pages/tall.html"}
+answer done
+control {"type":"wait_for_load","view":2}
+answer done
+control {"type":"eval","view":2,"source":"scrollTo(0, 100); [scrollY, document.documentElement.scrollHeight > 400]"}
+answer eval_result value.0=100 value.1=true
+control {"type":"screenshot","view":2,"kind":"visible","path":"$tmp/visible.png"}
+answer screenshot_saved path=$tmp/visible.png
+png-size $tmp/visible.png 320 240
+control {"type":"screenshot","view":2,"kind":"full"}
+answer screenshot_saved path~=.png
+remove "$answer.path"
+control {"type":"load_html","view":2,"html":"<body style='margin:0'><div id=a style='width:50px;height:30px;background:red'></div>"}
+answer done
+control {"type":"screenshot","view":2,"kind":"element","selector":"#a","path":"$tmp/a.png"}
+answer screenshot_saved
+png-size $tmp/a.png 50 30
+control {"type":"eval","view":2,"source":"document.visibilityState"}
+answer eval_result value=hidden
+expect-no-frame 1 view=2
+
+# The client can show it.
+{"type":"set_visibility","view":2,"visible":true}
+expect-frame view=2 full
+control {"type":"request_views"}
+answer views views#=2 views.1.visible=true
+
+# Hidden and shown again while a busy page owes a screenshot, it starts with a whole frame.
+settle 0.5
+control {"type":"eval","view":2,"source":"setTimeout(() => { let end = Date.now() + 1500; while (Date.now() < end); }, 0); 1"}
+answer eval_result
+expect-no-frame 0.3 view=2
+{"type":"screenshot","view":2,"request":3,"kind":"full","path":"$tmp/busy.png"}
+{"type":"set_visibility","view":2,"visible":false}
+{"type":"set_visibility","view":2,"visible":true}
+expect-frame view=2 full
+expect screenshot_saved view=2 request=3
+
+# A dialog waits for whoever answers it first.
+control {"type":"eval","view":2,"source":"setTimeout(() => { window.sure = [confirm('Sure?')] }, 0); 1"}
+answer eval_result
+expect dialog view=2 message=Sure?
+keep question
+control {"type":"request_views"}
+answer views views.1.dialog.message=Sure? views.1.dialog.kind=confirm
+control {"type":"click","view":2,"selector":"#a","timeout":300}
+answer error "message~=a dialog holds the page up"
+control {"type":"dialog_closed","view":2,"id":0,"accepted":true}
+answer error "message=the page has no dialog with this id"
+control {"type":"dialog_closed","view":2,"id":"$kept.question.id","accepted":true}
+answer done
+expect request_cancelled view=2
+control {"type":"eval","view":2,"source":"sure"}
+answer eval_result value.0=true
+control {"type":"request_views"}
+answer views views.1.dialog=null
+
+# Either closes any view.
+control {"type":"close_view","view":1}
+answer done view=1
+expect view_closed view=1 reason=client
+{"type":"close_view","view":2}
+expect view_closed view=2
+control {"type":"request_views"}
+answer views views#=0

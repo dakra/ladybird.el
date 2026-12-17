@@ -6,8 +6,11 @@ library only.
 """
 
 import json
+import os
 import random
 import shutil
+import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -113,6 +116,63 @@ class RecordReader:
     @property
     def buffered(self):
         return len(self._buffer)
+
+
+def default_socket():
+    """Return the default socket (section 1), or raise OSError for one in a
+    directory that others could have made."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if runtime.startswith("/"):
+        return runtime.rstrip("/") + "/ladybird-emacs.sock"
+    parent = os.environ.get("TMPDIR", "")
+    parent = parent.rstrip("/") or "/" if parent.startswith("/") else "/tmp"
+    directory = os.path.join(parent, f"ladybird-emacs-{os.getuid()}")
+    inner, outer = os.lstat(directory), os.stat(parent)
+    if not stat.S_ISDIR(inner.st_mode) or inner.st_uid != os.getuid() or inner.st_mode & 0o077 \
+            or outer.st_uid not in (0, os.getuid()) \
+            or outer.st_mode & 0o022 and not outer.st_mode & stat.S_ISVTX:
+        raise PermissionError(f"{directory} is not private")
+    return directory + "/ladybird-emacs.sock"
+
+
+class ControlConnection:
+    """A control connection (section 6.7) to the server on a Unix socket."""
+
+    def __init__(self, path, name):
+        self.reader = RecordReader()
+        self.messages = []
+        self.next_request = 1
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(path)
+        self.send({"type": "control_hello", "protocol": PROTOCOL_VERSION, "client": name})
+        self.welcome = self.receive()
+        if self.welcome.get("type") != "welcome":
+            self.close()
+            raise ConnectionError(self.welcome.get("reason", "the server sent no welcome"))
+
+    def send(self, message):
+        self.sock.sendall(encode_control(message))
+
+    def receive(self):
+        while not self.messages:
+            data = self.sock.recv(1 << 20)
+            if not data:
+                raise ConnectionError("the server closed the connection")
+            self.messages += [json.loads(payload) for kind, payload in self.reader.feed(data)
+                              if kind == KIND_CONTROL]
+        return self.messages.pop(0)
+
+    def ask(self, message):
+        """Send MESSAGE with a request of its own and return the answer."""
+        request = self.next_request
+        self.next_request += 1
+        self.send({**message, "request": request})
+        while (answer := self.receive()).get("request") != request:
+            pass
+        return answer
+
+    def close(self):
+        self.sock.close()
 
 
 class FrameHeader:

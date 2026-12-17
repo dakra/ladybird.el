@@ -1,6 +1,6 @@
 # Downloads (protocol section 6.4): run with --popups --download-directory $dl --url $http/downloads.html on a server
 # without a profile database.
-welcome features#=5 downloads#=0
+welcome features.3=downloads downloads#=0
 
 # A download is saved in the client's directory under the name the response gives, and a second one gets a number.
 {"type":"click","request":1,"selector":"#file"}

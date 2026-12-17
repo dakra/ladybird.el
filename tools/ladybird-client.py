@@ -30,7 +30,8 @@ Script lines (--script FILE, one command per line, `#` starts a comment):
                             width, height, dpr, encoding (raw, zstd, shm)
   expect-no-frame N [view=V]
                             fail when a frame (of view V) arrives within N
-                            seconds
+                            seconds; the next `expect-frame` waits for a
+                            frame after that
   welcome [K=V ...]         fail unless the welcome message has those fields
   use VIEW                  make VIEW the view that messages without a "view"
                             and the pixel, png and frame commands are about
@@ -40,6 +41,13 @@ Script lines (--script FILE, one command per line, `#` starts a comment):
                             fields) arrives within N seconds
   expect-order TYPE...      wait for control messages of these types and
                             fail unless they arrived in this order
+  control {"type": ...}     send a message on a control connection (section
+                            6.7) to the --socket, which the first of these
+                            opens, and wait for its answer; a message that
+                            waits on what this client does needs a timeout
+  answer TYPE [K=V ...]     fail unless the answer to the last `control` has
+                            that type and those fields; "$answer.KEY" then
+                            stands for its fields
   ack on|off [view=V] [bands]
                             start or stop acknowledging frames (of view V;
                             with bands, only those with more bands to follow);
@@ -191,6 +199,8 @@ class Client:
         self.hints = None
         self.hint = {}
         self.saved_frames = {}
+        self.control = None
+        self.answer = {}
 
     # -- transport ---------------------------------------------------------
 
@@ -210,6 +220,8 @@ class Client:
         os.set_blocking(self.read_fd, False)
 
     def close(self):
+        if self.control:
+            self.control.close()
         if self.sock:
             self.sock.close()
         if self.process:
@@ -553,7 +565,7 @@ class Client:
         if self.view_id is not None:
             text = text.replace('"$view"', str(self.view_id))
         text = text.replace('"$id"', json.dumps(self.last.get("id")))
-        for prefix, source in (('"$last.', self.last), ('"$hint.', self.hint), ('"$kept.', self.kept)):
+        for prefix, source in (('"$last.', self.last), ('"$hint.', self.hint), ('"$kept.', self.kept), ('"$answer.', self.answer)):
             while prefix in text:
                 start = text.index(prefix)
                 end = text.index('"', start + 1)
@@ -579,6 +591,16 @@ class Client:
             self.send(self.fill_in(json.loads(self.substitute(line, base))))
             return
         command, _, rest = self.substitute(line, base).partition(" ")
+        if command == "control":
+            if self.control is None:
+                self.control = proto.ControlConnection(self.args.socket, "ladybird-client.py")
+                self.control.sock.settimeout(self.args.timeout)
+            self.inbox.clear()
+            try:
+                self.answer = self.control.ask(json.loads(rest))
+            except OSError as error:
+                raise CheckFailed(f"the control connection got no answer: {error}") from None
+            return
         words = shlex.split(rest)
         timeout = self.args.timeout
         for word in list(words):
@@ -599,6 +621,9 @@ class Client:
             self.settle(float(words[0]) if words else 1.0)
         elif command == "expect":
             self.expect(words[0], [control_condition(word) for word in words[1:]], timeout)
+        elif command == "answer":
+            if self.answer.get("type") != words[0] or not all(control_condition(word)(self.answer) for word in words[1:]):
+                raise CheckFailed(f"the answer was {json.dumps(self.answer)[:300]}")
         elif command == "expect-frame":
             self.expect_frame([frame_condition(word) for word in words], timeout)
         elif command == "expect-no-frame":
@@ -608,6 +633,7 @@ class Client:
             self.pump_for(float(words[0]))
             if count() != before:
                 raise CheckFailed(f"{count() - before} frame(s) arrived")
+            self.frame_cursor = len(self.frames)
         elif command == "welcome":
             for condition, word in ((control_condition(word), word) for word in words):
                 if not condition(self.welcome):

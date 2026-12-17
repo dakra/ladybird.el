@@ -97,7 +97,7 @@ Decisions already made (do not reopen without a reason):
    20× slower). Module calls `canvas-refresh` itself, coalesced per `feed`.
 4. Key names are `KeyCode` enumerator names; Return is code point 10; modifier bit 16
    is keypad. `clicks` sets `click_count`.
-5. Popups are blocked in v1 (`popup_blocked`); `request_source` is v2.
+5. Popups are blocked in v1 (`popup_blocked`).
 6. Locally prefer stdio (or shm) over a Unix socket: macOS Unix sockets hand Emacs 8 KiB
    per read.
 7. Retina: render at `frame-scale-factor` and display the canvas with `:scale (/ 1.0 dpr)`.

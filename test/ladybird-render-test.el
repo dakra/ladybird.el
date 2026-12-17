@@ -1940,7 +1940,7 @@ A key press is (KEY MODIFIERS), an edit message its operation."
                 (should-not (string-match-p
                              "down-mouse\\|wheel-\\|kp-[0-9]\\|kp-add\\|mouse-movement\\|<f5>"
                              text))
-                (should (< (length (string-lines text)) (if command-mode 130 80)))
+                (should (< (length (string-lines text)) (if command-mode 140 80)))
                 (should (equal (string-match-p "q\t+ladybird-quit" text)
                                (and command-mode
                                     (string-match-p "q\t+ladybird-quit" text))))))))))
@@ -2896,9 +2896,9 @@ Buffers of files in `dir' are killed afterwards."
   (let ((ssh (ladybird--make-conn :host "box"
                                   :endpoint '(:kind ssh :host "me@box" :port 2222)))
         (tcp (ladybird--make-conn :host "far" :endpoint '(:kind tcp :host "far" :port 1))))
-    (should (equal (ladybird--download-file ssh "/home/me/a.pdf")
+    (should (equal (ladybird--server-file ssh "/home/me/a.pdf")
                    "/ssh:me@box#2222:/home/me/a.pdf"))
-    (should-not (ladybird--download-file tcp "/home/me/a.pdf"))
+    (should-not (ladybird--server-file tcp "/home/me/a.pdf"))
     (should (equal (ladybird--download-place tcp '((path . "/home/me/a.pdf")))
                    "/home/me/a.pdf on far"))))
 
@@ -2975,6 +2975,7 @@ Buffers of files in `dir' are killed afterwards."
                        ("=" . ladybird-zoom-in) ("-" . ladybird-zoom-out)
                        ("0" . ladybird-zoom-reset) ("w" . ladybird-copy-url)
                        ("c" . ladybird-new-buffer) ("S" . ladybird-screenshot)
+                       ("v" . ladybird-view-source)
                        ("o" . ladybird-follow-hint) ("q" . ladybird-quit)
                        ("Q" . ladybird-close) ("i" . ladybird-page-mode)
                        ("RET" . ladybird-page-mode)))
@@ -3590,6 +3591,191 @@ argument as type and the others as fields."
                      '(("https://mock.invalid/a?b=c" "A [title]"))))
       (with-temp-buffer
         (should-not (ladybird-org-store-link))))))
+
+(ert-deftest ladybird-render-test-view-added ()
+  ;; The page of a control connection has no buffer until one is asked for.
+  (ladybird-render-test-with-view
+    (let ((buffers (buffer-list)))
+      (ladybird-test-receive conn '((type . "view_added") (view . 7)
+                                    (url . "about:blank") (title . "")))
+      (ladybird-test-receive conn '((type . "state") (view . 7)
+                                    (url . "mock://agent") (title . "Agent")))
+      (should (equal (buffer-list) buffers))
+      (should-not ladybird-test-sent)
+      (should (assoc "Agent  mock://agent" (ladybird--page-candidates)))
+      (let ((new (car (ladybird--restore-kept conn 7))))
+        (should (equal (alist-get 'title (buffer-local-value 'ladybird--state new))
+                       "Agent"))
+        (should (eq (gethash 7 (ladybird--conn-views conn)) new))))
+    ;; One that closes first is forgotten.
+    (ladybird-test-receive conn '((type . "view_added") (view . 8)
+                                  (url . "about:blank") (title . "")))
+    (ladybird-test-receive conn '((type . "view_closed") (view . 8)
+                                  (reason . "client")))
+    (should-not (ladybird--conn-kept conn))))
+
+(ert-deftest ladybird-render-test-page-source ()
+  (ladybird-render-test-with-view
+    (let ((answers nil)
+          (answer (lambda (&rest fields)
+                    (ladybird-test-receive
+                     conn `((view . 1)
+                            (request . ,(alist-get 'request (car ladybird-test-sent)))
+                            ,@fields)))))
+      (should-error (ladybird-page-source #'ignore) :type 'user-error)
+      (should-not ladybird-test-sent)
+      (setf (alist-get 'features (ladybird--conn-server-info conn)) ["source"])
+      (ladybird-page-source (lambda (text error) (push (list text error) answers)) 2)
+      (should (equal (alist-get 'timeout (car (ladybird-test-sent "request_source")))
+                     2000))
+      (funcall answer '(type . "source") '(text . "<p>"))
+      (ladybird-page-source (lambda (text error) (push (list text error) answers)))
+      (should-not (assq 'timeout (car ladybird-test-sent)))
+      (funcall answer '(type . "error") '(message . "the page crashed"))
+      (should (equal answers '((nil "the page crashed") ("<p>" nil))))
+      ;; The command waits, and shows it.
+      (let ((text "<p>One\r\nTwo\rThree\n"))
+        (cl-letf (((symbol-function 'accept-process-output)
+                   (lambda (&rest _)
+                     (funcall answer '(type . "source") `(text . ,text))
+                     t)))
+          (unwind-protect
+              (save-window-excursion
+                (ladybird-view-source)
+                (should (equal (buffer-name (window-buffer)) "*ladybird-source*"))
+                (with-current-buffer "*ladybird-source*"
+                  (should (equal (buffer-string) "<p>One\nTwo\nThree\n"))
+                  (should (derived-mode-p 'mhtml-mode))
+                  (should buffer-read-only))
+                (set-buffer buffer)
+                (setq text "<b>")
+                (ladybird-view-source)
+                (with-current-buffer "*ladybird-source*"
+                  (should (equal (buffer-string) "<b>")))
+                (set-buffer buffer)
+                (setq text "")
+                (should-error (ladybird-view-source) :type 'user-error))
+            (when (get-buffer "*ladybird-source*")
+              (kill-buffer "*ladybird-source*"))))))))
+
+(defvar org-capture-templates)
+(defvar org-adapt-indentation)
+(defvar org-id-track-globally)
+(defvar org-attach-id-dir)
+
+(ert-deftest ladybird-render-test-org-capture ()
+  (require 'ladybird-org)
+  (require 'org-capture)
+  (let* ((file (make-temp-file "ladybird-test-" nil ".org"))
+         (org-capture-templates
+          `(("p" "Page" entry (file ,file) "* %a\n%i\n" :immediate-finish t)))
+         (answer nil))
+    (unwind-protect
+        (ladybird-render-test-with-view
+          (ladybird-test-receive conn (ladybird-render-test-state
+                                       '(url . "https://mock.invalid/")
+                                       '(title . "Mock")))
+          (should (eq (command-remapping 'org-capture) 'ladybird-org-capture))
+          (cl-letf (((symbol-function 'accept-process-output)
+                     (lambda (&rest _)
+                       (when-let* ((sent (car (ladybird-test-sent "request_selection"))))
+                         (setq ladybird-test-sent nil)
+                         (ladybird-test-receive
+                          conn `((view . 1) (request . ,(alist-get 'request sent))
+                                 ,@answer))
+                         t))))
+            (cl-flet ((captured ()
+                        (with-current-buffer buffer
+                          (ladybird-org-capture nil "p"))
+                        (with-current-buffer (find-file-noselect file)
+                          (prog1 (buffer-substring-no-properties
+                                  (point-min) (point-max))
+                            (erase-buffer)))))
+              (setq answer '((type . "selection") (text . "two\nlines")))
+              (should (equal (captured)
+                             "* [[https://mock.invalid/][Mock]]\ntwo\nlines\n"))
+              ;; Without a selection there is no text.
+              (setq answer '((type . "selection") (text . "")))
+              (should (equal (captured) "* [[https://mock.invalid/][Mock]]\n"))
+              (setq answer '((type . "error") (message . "the page crashed")))
+              (should (member "ladybird: no selection: the page crashed"
+                              (ladybird-render-test-messages
+                                (should (equal (captured)
+                                               "* [[https://mock.invalid/][Mock]]\n"))))))))
+      (when-let* ((visiting (find-buffer-visiting file)))
+        (with-current-buffer visiting (set-buffer-modified-p nil))
+        (kill-buffer visiting))
+      (delete-file file))))
+
+(ert-deftest ladybird-render-test-org-screenshot ()
+  (require 'ladybird-org)
+  (require 'org-attach)
+  (let* ((directory (file-name-as-directory (make-temp-file "ladybird-test-" t)))
+         (shot (expand-file-name "shot.png" directory))
+         (org-attach-id-dir (expand-file-name "data" directory))
+         (org-id-track-globally nil)
+         (org-adapt-indentation nil))
+    (unwind-protect
+        (ladybird-render-test-with-view
+          (setq ladybird--last-buffer buffer)
+          (with-temp-file shot (insert "a picture"))
+          (cl-letf (((symbol-function 'ladybird--local-server-p) #'always)
+                    ((symbol-function 'run-at-time)
+                     (lambda (_time _repeat function &rest args) (apply function args))))
+            (with-temp-buffer
+              (setq buffer-file-name (expand-file-name "a.org" directory)
+                    default-directory directory)
+              (insert "* Entry\nSee here.\n")
+              (org-mode)
+              (goto-char (point-min))
+              (search-forward "See ")
+              (ladybird-org-insert-screenshot "element" "#go")
+              (let ((sent (car (ladybird-test-sent "screenshot"))))
+                (should (equal (alist-get 'selector sent) "#go"))
+                (should-not (assq 'path sent))
+                ;; The picture goes where point was.
+                (goto-char (point-max))
+                (ladybird-test-receive
+                 conn `((type . "screenshot_saved") (view . 1) (path . ,shot)
+                        (request . ,(alist-get 'request sent)))))
+              (goto-char (point-min))
+              (should (re-search-forward
+                       "^See \\[\\[attachment:\\(ladybird-[0-9-]+\\.png\\)\\]\\]here\\.$" nil t))
+              (let ((file (expand-file-name (match-string 1) (org-attach-dir))))
+                (should (equal (with-temp-buffer
+                                 (insert-file-contents file)
+                                 (buffer-string))
+                               "a picture")))
+              (should-not (file-exists-p shot))
+              (set-buffer-modified-p nil))))
+      (delete-directory directory t))))
+
+(ert-deftest ladybird-render-test-screenshot-shown ()
+  (ladybird-render-test-with-view
+    (let ((file (make-temp-file "ladybird-test-" nil ".png")) (local t))
+      (unwind-protect
+          (cl-letf (((symbol-function 'ladybird--local-server-p) (lambda (_) local))
+                    ((symbol-function 'read-string) (lambda (&rest _) ""))
+                    ((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?f "full")))
+                    ((symbol-function 'run-at-time)
+                     (lambda (_time _repeat function &rest args) (apply function args))))
+            (cl-flet ((shoot ()
+                        (call-interactively #'ladybird-screenshot)
+                        (ladybird-test-receive
+                         conn `((type . "screenshot_saved") (view . 1) (path . ,file)
+                                (request . ,(alist-get 'request
+                                                       (car ladybird-test-sent)))))))
+              (save-window-excursion
+                (shoot)
+                (should (equal (buffer-file-name (window-buffer)) file)))
+              (kill-buffer (find-buffer-visiting file))
+              ;; The files of a server that is not reached by ssh are out of reach.
+              (setq local nil)
+              (should (equal (ladybird-render-test-messages (shoot))
+                             (list (format "ladybird: screenshot saved on test as %s"
+                                           file))))
+              (should-not (find-buffer-visiting file))))
+        (delete-file file)))))
 
 (ert-deftest ladybird-render-test-toggle-console ()
   (ladybird-render-test-with-view

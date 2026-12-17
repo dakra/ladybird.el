@@ -718,8 +718,8 @@ It is the welcome's `max_views'; a server that does not send it holds one."
 
 (defun ladybird--view-count (conn)
   "Return the number of views CONN's server holds or is making for it.
-These are the views of CONN's buffers, those of killed buffers left on
-the server and those asked for and not yet made."
+These are the views of CONN's buffers, those without a buffer here and
+those asked for and not yet made."
   (+ (hash-table-count (ladybird--conn-views conn))
      (length (ladybird--conn-kept conn))
      (length (ladybird--conn-creating conn))))
@@ -755,10 +755,10 @@ the server and those asked for and not yet made."
 (defun ladybird--restore-kept (conn &optional view)
   "Give the views of CONN's server without a buffer here a buffer.
 These are the views of CONN's `kept': those of buffers killed with
-`ladybird-keep-view-on-kill' or detached alone, and those
-`ladybird-attach' gave no buffer.  With VIEW only that view.  A buffer
-gets the view's last state; its frame comes when a window shows it.
-Return the new buffers."
+`ladybird-keep-view-on-kill' or detached alone, those `ladybird-attach'
+gave no buffer and those of control connections.  With VIEW only that
+view.  A buffer gets the view's last state; its frame comes when a window
+shows it.  Return the new buffers."
   (let (buffers)
     (dolist (entry (reverse (ladybird--conn-kept conn)))
       (when (or (null view) (eql view (car entry)))
@@ -986,6 +986,12 @@ the background does not render."
                  (substitute-command-keys
                   " in the background; \\<ladybird-mode-map>\\[ladybird-switch-to-page] \
 switches to it"))))))
+
+(ladybird--defhandler "view_added" (conn msg)
+  "Keep the view that a control connection made on CONN's server.
+It gets no buffer until `ladybird-attach' or `ladybird-switch-to-page'
+picks it."
+  (push (cons (alist-get 'view msg) msg) (ladybird--conn-kept conn)))
 
 (ladybird--defhandler "state" (conn msg)
   "Record the state of a view on CONN.
@@ -1854,6 +1860,7 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "w" #'ladybird-copy-url)
     (define-key map "c" #'ladybird-new-buffer)
     (define-key map "S" #'ladybird-screenshot)
+    (define-key map "v" #'ladybird-view-source)
     (define-key map "o" #'ladybird-follow-hint)
     (define-key map "q" #'ladybird-quit)
     (define-key map "Q" #'ladybird-close)
@@ -2636,11 +2643,11 @@ category `ladybird-page'."
   "Show the page BUFFER, read with completion over titles and URLs.
 The pages of every server are offered, also those of a connected server
 without a buffer here: of buffers killed with `ladybird-keep-view-on-kill'
-or detached alone with `ladybird-detach', and those `ladybird-attach'
-gave none.  Such a page gets a buffer.  A page that a
-page opened is annotated with its opener, and with several servers each
-page with its host.  Any part of a title or URL completes, in the
-completion category `ladybird-page'."
+or detached alone with `ladybird-detach', those `ladybird-attach' gave
+none and those another program opened.  Such a page gets a buffer.  A
+page that a page opened is annotated with its opener, and with several
+servers each page with its host.  Any part of a title or URL completes,
+in the completion category `ladybird-page'."
   (interactive
    (let* ((candidates (or (ladybird--page-candidates)
                           (user-error "No page is open")))
@@ -2976,6 +2983,26 @@ This is `thing-at-point' of `url' in a page buffer."
   (interactive nil ladybird-mode)
   (ladybird--open (or (ladybird--url) ladybird-home-url) ladybird--host))
 
+(defun ladybird--read-screenshot-kind ()
+  "Read what of a page to take a screenshot of, as a list (KIND SELECTOR)."
+  (let ((kind (cadr (read-multiple-choice
+                     "Screenshot of"
+                     '((?v "visible" "What the window shows")
+                       (?f "full" "The whole page")
+                       (?e "element" "The element a selector finds"))))))
+    (list kind (and (equal kind "element")
+                    (read-string "Selector: " nil 'ladybird-selector-history)))))
+
+(defun ladybird--show-screenshot (conn path error)
+  "Show the screenshot PATH, a file of CONN's server, or the message ERROR.
+One on a machine whose files Emacs cannot open is only reported."
+  (let ((file (and path (ladybird--server-file conn path))))
+    (cond (error (message "ladybird: %s" error))
+          ;; From a timer, as the file can be on another machine.
+          (file (run-at-time 0 nil (lambda ()
+                                     (pop-to-buffer (find-file-noselect file)))))
+          (t (ladybird--recv-screenshot-saved conn `((path . ,path)))))))
+
 (defun ladybird-screenshot (path kind &optional callback selector)
   "Have the server save a screenshot of the page as the PNG file PATH.
 PATH names a file on the server's machine; if it is nil or empty the
@@ -2983,25 +3010,26 @@ server chooses one.  KIND is \"visible\" for what the window shows,
 \"full\" for the whole page, or \"element\" for the box of the element
 that the CSS SELECTOR finds, which is waited for as `ladybird-click'
 waits.  The page is that of the current page or REPL buffer, else of
-the one used last.  While no window shows it, \"visible\" is what one
-showed last, an error if none did, and the others wait until one does.
+the one used last.  One that no window shows becomes visible to its
+scripts until the screenshot is taken.
 
 CALLBACK, if non-nil, is called as that of `ladybird-eval' is, with the
 path of the file instead of a value.  Without it the echo area tells
-how it went."
+how it went.
+
+Interactively, an empty PATH shows the screenshot in another window, or
+only reports its name when it is on another machine that is not reached
+by ssh."
   (interactive
    (progn
      (ladybird--check-view)
-     (let ((path (read-string (format "Save screenshot on %s as (empty: its choice): "
+     (let ((path (read-string (format "Save screenshot on %s as (empty: show it): "
                                       (ladybird--conn-name ladybird--conn))))
-           (kind (cadr (read-multiple-choice
-                        "Screenshot of"
-                        '((?v "visible" "What the window shows")
-                          (?f "full" "The whole page")
-                          (?e "element" "The element a selector finds"))))))
-       (list path kind nil
-             (and (equal kind "element")
-                  (read-string "Selector: " nil 'ladybird-selector-history)))))
+           (what (ladybird--read-screenshot-kind)))
+       (list path (car what)
+             (and (string-empty-p path)
+                  (apply-partially #'ladybird--show-screenshot ladybird--conn))
+             (cadr what))))
    ladybird-mode)
   (let* ((buffer (ladybird--target-buffer t))
          (conn (buffer-local-value 'ladybird--conn buffer))
@@ -3074,6 +3102,50 @@ The page is that of the current page or REPL buffer, else of the one
 used last."
   (with-current-buffer (ladybird--target-buffer t)
     (ladybird--send-view "load_html" `(html . ,html))))
+
+(defun ladybird-page-source (&optional callback timeout)
+  "Return the source of a page as the server received it.
+The page is that of the current page or REPL buffer, else of the one
+used last.  The source is without what scripts changed since, and empty
+for a document that is not HTML or XML.
+
+Without CALLBACK wait for it and return it, or signal an error that says
+what went wrong, such as TIMEOUT seconds without an answer, by default
+30.  Waiting is not possible where `ladybird-eval-sync' cannot wait.
+
+With CALLBACK return nil at once.  CALLBACK is called as that of
+`ladybird-eval' is, with the source as the value."
+  (if (not callback)
+      (ladybird--wait (lambda (callback) (ladybird-page-source callback timeout))
+                      (or timeout 30))
+    (with-current-buffer (ladybird--target-buffer t)
+      (unless (ladybird--feature-p ladybird--conn "source")
+        (user-error "The server on %s does not offer page sources"
+                    (ladybird--conn-name ladybird--conn)))
+      (ladybird--request-value
+       "request_source"
+       (when timeout `((timeout . ,(round (* 1000 timeout)))))
+       'text callback))
+    nil))
+
+(defun ladybird-view-source ()
+  "Show the source of the page in another window.
+It is the source as the server received it, see `ladybird-page-source'."
+  (interactive nil ladybird-mode)
+  (ladybird--check-view)
+  (let ((source (ladybird-page-source)))
+    (when (string-empty-p source)
+      (user-error "This page has no source"))
+    (with-current-buffer (get-buffer-create "*ladybird-source*")
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert source)
+        (goto-char (point-min))
+        (while (re-search-forward "\r\n?" nil t)
+          (replace-match "\n"))
+        (goto-char (point-min)))
+      (mhtml-mode)
+      (view-buffer-other-window (current-buffer)))))
 
 (defun ladybird--report-error (_value error)
   "Show the message ERROR, if there is one."
@@ -3426,7 +3498,7 @@ while it is there; see `ladybird-load-finished-functions' for how."
 (defconst ladybird--downloads-buffer "*ladybird-downloads*"
   "Name of the buffer of `ladybird-downloads'.")
 
-(defun ladybird--download-file (conn path)
+(defun ladybird--server-file (conn path)
   "Return the name Emacs opens PATH by, a file of CONN's server, or nil.
 That is PATH for a server on this machine, a remote file name for one
 reached by ssh, and nil for others."
@@ -3440,7 +3512,7 @@ reached by ssh, and nil for others."
 (defun ladybird--download-place (conn download)
   "Return where DOWNLOAD of CONN is, to be shown."
   (let ((path (alist-get 'path download)))
-    (or (ladybird--download-file conn path)
+    (or (ladybird--server-file conn path)
         (format "%s on %s" path (ladybird--conn-name conn)))))
 
 (defun ladybird--note-download (conn download &optional quiet)
@@ -3472,7 +3544,7 @@ With QUIET a download that CONN did not have is not reported."
           (with-current-buffer (if (buffer-live-p buffer) buffer (current-buffer))
             (ladybird--run-functions
              'ladybird-download-finished-functions
-             (cons (cons 'file (ladybird--download-file
+             (cons (cons 'file (ladybird--server-file
                                 conn (alist-get 'path download)))
                    download))))))))
 
@@ -3611,7 +3683,7 @@ The list goes on changing while it is shown."
   (pcase-let ((`(,conn . ,download) (ladybird--download-at-point)))
     (unless (equal (alist-get 'status download) "completed")
       (user-error "%s is not downloaded" (alist-get 'name download)))
-    (or (ladybird--download-file conn (alist-get 'path download))
+    (or (ladybird--server-file conn (alist-get 'path download))
         (user-error "%s is on %s, the server's machine"
                     (alist-get 'path download) (ladybird--conn-name conn)))))
 
@@ -3629,7 +3701,7 @@ The list goes on changing while it is shown."
   "Show the directory of the download at point in Dired, at its file."
   (interactive nil ladybird-downloads-mode)
   (pcase-let ((`(,conn . ,download) (ladybird--download-at-point)))
-    (dired-jump nil (or (ladybird--download-file conn (alist-get 'path download))
+    (dired-jump nil (or (ladybird--server-file conn (alist-get 'path download))
                         (user-error "%s is on %s, the server's machine"
                                     (alist-get 'path download)
                                     (ladybird--conn-name conn))))))

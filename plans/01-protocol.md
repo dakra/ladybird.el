@@ -65,7 +65,8 @@ are ignored. Integers are JSON numbers; booleans are `true`/`false`; absent mean
 The server serves one client at a time. A second connection gets a `welcome`, and the
 previous client gets `{"type":"replaced"}` and a close. A client that disconnects leaves
 every view running; the next client sees them in its `welcome`. The server keeps
-running with zero views; `welcome.views` is then `[]`.
+running with zero views; `welcome.views` is then `[]`. Beside the client, programs that
+drive pages without showing them have control connections (§6.7).
 
 All stderr/debug output of the server and its helpers goes to a log file, never to the
 stream (`TerminalWebView::take_over_terminal()` shows how to redirect it).
@@ -102,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -113,7 +114,8 @@ Server answers:
 use shared memory (the segment itself is announced with `shm` messages, §4.3). `log` is
 the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
-`"history"`, §6.5); a
+`"history"`, §6.5; `"source"`, §6.6;
+`"control"`, §6.7); a
 server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
@@ -374,8 +376,8 @@ Commands are not ordered after input events still on their way to the page: a
 | `find_step` | `view`, `direction`: `"next"`, `"previous"` | |
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
 | `paste` | `view`, `text` | Paste `text` at the caret (Emacs owns the clipboard) |
-| `request_selection` | `view`, `request` | Server answers `selection` `{view, request, text}` |
-| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). Of a hidden view `"visible"` is the last frame it had, an `error` if it had none, and `"full"` waits until the view is visible, or ends in an `error` when a page of another process takes over, WebContent crashes or the view closes before that |
+| `request_selection` | `view`, `request` | Server answers `selection` `{view, request, text}`, or `error` when the page gives none within 30 s |
+| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). A hidden view renders while its screenshot is taken, so its page is told that it is visible for that long; no frame is sent. Waiting for a page ends in an `error` when a page of another process takes over, WebContent crashes or the view closes |
 | `set_console` | `view`, `enabled` | Turns `console` messages on or off |
 
 | Server → client | Fields | Meaning |
@@ -390,9 +392,6 @@ Commands are not ordered after input events still on their way to the page: a
 | `clipboard` | `view`, `text` | The page put text on the clipboard (cut, copy, `navigator.clipboard`); the client adds it to the kill ring |
 | `console` | `view`, `level`, `text` | Page console output, when enabled. `text` has the arguments with spaces between them, a string as it is and another value as `print` (§6.2) gives it, cut at 8192 UTF-16 code units with ` ...` after them. Output from before `set_console` turned it on, which the page process kept, comes first |
 | `error` | `view`, `message`, `request` (when it answers a message that has one) | A command failed (bad URL, unknown view, unsupported in v1). With a `request` it is the answer to that message (§8), otherwise informational |
-
-`request_source` is **v2**: Ladybird's `get_source()` opens a view-source tab, which a
-headless view cannot show. v2 will define it as serialized DOM or page text.
 
 ### 6.1 Hints
 
@@ -582,8 +581,8 @@ Rules:
   which can be something else. Both give the page user activation, as a click does.
 - Nothing is done to the page while one of its scripts waits: in a dialog (§7), of this
   page or of another in the same process, or for a synchronous `XMLHttpRequest`.
-- A page in a hidden view is acted on too; only a `screenshot` waits until it is visible,
-  as one of kind `"full"` does.
+- A page in a hidden view is acted on too. It renders only while its `screenshot` is
+  taken (§6).
 
 ### 6.4 Downloads
 
@@ -685,6 +684,86 @@ Rules:
   "request_browsing_history needs a request" without one and
   "request_browsing_history needs a limit from 1 to 2000" without such a `limit`.
 
+### 6.6 Page source
+
+A server that lists `"source"` in `welcome.features` (§2) answers with the source of a
+page.
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `request_source` | `view`, `request`, `timeout` (optional, as in §6.2) | Answer `source` |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `source` | `view`, `request`, `text` | The source of the active top-level document |
+
+`text` is the source as the parser got it, decoded, with its line ends as they were, and
+without what scripts changed since; while the page loads it is what has arrived, at
+least. Only documents of HTML and XML, such as SVG images, have one: for plain text,
+JSON and other images `text` is empty. A source is never cut: one that is longer than
+16 MiB of UTF-8, or whose message would not fit a record, is an `error`, as are a
+timeout, a crash, another document becoming active and the view closing before the
+answer.
+
+### 6.7 Control connections
+
+A program that drives pages without showing them, such as an agent, opens a **control
+connection**: it leaves the client connected, gets no frames and no messages but the
+answers to its own, and there can be several. A server on a socket takes them and lists
+`"control"` in `welcome.features` (§2).
+
+The first message is `control_hello`; a server that does not know it rejects it and
+keeps its client (§8).
+
+```json
+{"type":"control_hello","protocol":1,"client":"my-agent"}
+{"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
+ "log":"/run/user/1000/ladybird-emacs-12345.log",
+ "host":{"hostname":"devbox","platform":"linux"},
+ "features":["hints","eval","elements","downloads","history","source","control"],"max_views":16}
+{"type":"request_views","request":1}
+{"type":"views","request":1,
+ "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
+           "can_go_forward":false,"zoom":1.0,"width":1600,"height":1000,"dpr":2.0,
+           "visible":true,"dialog":null}]}
+```
+
+Every message after that has a `request` and is answered once, on the connection it came
+from; one without is an `error` without a `request`. These are the messages a control connection can send; any other is an `error`:
+
+| Message | Answer |
+| --- | --- |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, and `dialog`, the open `dialog` message of its page (§7) or null |
+| `create_view` (§3) | `view_created` |
+| `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
+| `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; `timeout` is optional, as in §6.2 |
+| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_browsing_history` (§6.5) | as for the client |
+| `dialog_closed` (§7) | `done`, or an `error` when the page has no dialog with the `id` |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `view_added` | as `view_created` (§3), without `request` | A control connection made a view. Its `state` follows |
+
+Rules:
+
+- A view that a control connection makes is hidden, and `view_added` tells the client of
+  it, which shows it with `set_visibility` if it wants to. All views are there for the
+  client and for every control connection, whoever made them: `load` in a view the client
+  shows changes what its user sees, and `close_view` closes it, with `view_closed` for the
+  client.
+- The client hears of what a control connection does only through the messages it gets
+  anyway, such as `state`.
+- A dialog (§7) is sent to the client as ever. The first answer counts: one from a
+  control connection withdraws the dialog from the client with `request_cancelled`.
+- When a control connection ends, what it waits for is dropped: a `click` whose element
+  has not shown does not happen. Its views stay. The client coming and going changes
+  nothing for it.
+- A load that a script or a click starts may begin only after the answer to that message,
+  so `wait_for_load` behind it can find nothing to wait for; `wait_for` an element of the
+  next page does.
+- A server has up to 16 control connections.
+- The client can send `request_views` and `wait_for_load` too.
+
 ## 7. Dialogs and pickers
 
 Every request has an `id` the client echoes. The server leaves the page blocked until
@@ -709,8 +788,9 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 `error` (§6) reports a failed command; the connection stays up. Framing errors (§1)
 end the connection.
 
-`create_view`, `request_selection`, `screenshot`, `eval`, `complete`, `click`, `fill`,
-`wait_for` and `request_browsing_history` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
+`create_view`, `request_selection`, `request_source`, `screenshot`, `eval`, `complete`,
+`click`, `fill`, `wait_for`, `wait_for_load`, `request_views` and
+`request_browsing_history` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
 `error`, and the answer carries the `request`. The answers of a view that closes come
 before its `view_closed`. A connection that ends takes the answers still to come with it:
 the next client gets none of them.
@@ -722,7 +802,7 @@ sent with `png` null. Wheel deltas beyond ±1e6 or not finite, a `code_point` th
 Unicode scalar value, and a history `delta` beyond ±10000 are answered with `error` and
 not forwarded. A `create_view` with an unusable URL or `dpr` fails with `error` and
 creates no view. `reject` reasons are "the first message must be hello", "unsupported
-protocol version" and "framing error".
+protocol version", "too many control connections" and "framing error".
 A connection replaces the current client only once its `hello` is accepted; the old client
 then receives `replaced` followed by end of stream. A connection that negotiated zstd
 still receives raw frames when zstd cannot shrink the pixels.
@@ -735,7 +815,7 @@ still receives raw frames when zstd cannot shrink the pixels.
 ## 10. Reserved for v2
 
 Multiple clients on one view,
-uploads for the file picker, `context_menu_action`, `request_source`/`source`,
+uploads for the file picker, `context_menu_action`,
 `request_history`/`history_list` (full session history with titles), video-codec frame
 encodings (`encoding` 3+), per-view `set_user_agent`, devtools port forwarding, TCP listener
 authentication via `hello.token`.
@@ -753,7 +833,7 @@ written against the draft; read their bodies with these corrections.
 4. `key` names are enumerator names; stated explicitly.
 5. `text` vs `paste` defined; `edit cut` yields a `clipboard` message; new `clipboard`
    message for page-initiated clipboard writes.
-6. `screenshot.path` optional, answer authoritative. `request_source` moved to v2.
+6. `screenshot.path` optional, answer authoritative.
 7. `select` gains separators and device-pixel `min_width`; `dialog` gains `origin`;
    `dialog_update` added; `file_picker` gains `directory`; `permission` outcomes are
    `allow_once`/`allow_always`/`deny`/`dismiss`, plus `permission_cancelled`;
@@ -798,3 +878,5 @@ written against the draft; read their bodies with these corrections.
 21. Elements (§6.3): `click`, `fill`, `wait_for`, `done`, `screenshot` of `kind`
     `"element"`, and `"elements"` in `welcome.features`. `eval` takes `print`; `complete`
     and `completions` (§6.2). `console.text` shows objects as `print` does.
+22. Downloads (§6.4), browsing history (§6.5), page source (§6.6) and control connections
+    (§6.7).

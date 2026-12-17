@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Drive the pages of a Ladybird Emacs server from a shell or an agent.
+
+  ladybird-control.py [--socket PATH] [MESSAGE...]
+
+MESSAGE is a JSON object, a request of plans/01-protocol.md section 6.7;
+without any, they are read from standard input, one in a line.  Each is sent
+once the one before is answered, and its answer is printed as a line of JSON.
+An "error" ends the program with status 1.
+
+The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
+socket, by default the default socket, where a server started with
+--emacs-default-socket listens.
+
+Messages ("view" may be left out for the view of the answer before):
+
+  {"type":"request_views"}                    the open pages
+  {"type":"create_view","url":URL}            open a page, hidden from the user;
+                                              "width", "height" and "dpr" too
+  {"type":"close_view","view":N}
+  {"type":"load","url":URL}                   also "load_html" with "html",
+                                              "reload" and "stop"
+  {"type":"wait_for_load"}                    wait until the page has loaded
+  {"type":"wait_for","selector":CSS}          wait until an element shows
+  {"type":"click","selector":CSS}
+  {"type":"fill","selector":CSS,"text":TEXT}
+  {"type":"eval","source":JS}                 the value of a script; with "args"
+                                              JS is a function they are passed to
+  {"type":"request_source"}                   the page's HTML as it was received
+  {"type":"request_selection"}                the selected text
+  {"type":"screenshot","kind":KIND}           "visible", "full", or "element" with
+                                              a "selector"; the PNG is saved as
+                                              "path", an absolute one, or a file
+                                              the server chooses
+  {"type":"dialog_closed","id":N,"accepted":BOOL}
+                                              answer the dialog request_views
+                                              shows; "text" for a prompt
+  {"type":"request_browsing_history","limit":N}
+
+The messages that wait take a "timeout" in milliseconds, 30000 by default.
+
+  ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
+      '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'
+"""
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ladybird_protocol as proto  # noqa: E402
+
+WITHOUT_VIEW = {"request_views", "create_view", "request_browsing_history"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     usage=argparse.SUPPRESS)
+    parser.add_argument("--socket", help=argparse.SUPPRESS)
+    parser.add_argument("messages", nargs="*", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    try:
+        connection = proto.ControlConnection(args.socket or proto.default_socket(), "ladybird-control.py")
+    except OSError as error:
+        sys.exit(f"ladybird-control.py: cannot connect to the server: {error}")
+    view = None
+    for text in args.messages or sys.stdin:
+        if not text.strip():
+            continue
+        try:
+            message = json.loads(text)
+        except ValueError as error:
+            sys.exit(f"ladybird-control.py: not JSON: {error}: {text.strip()}")
+        if not isinstance(message, dict):
+            sys.exit(f"ladybird-control.py: not an object: {text.strip()}")
+        if message.get("type") not in WITHOUT_VIEW and view is not None:
+            message.setdefault("view", view)
+        try:
+            answer = connection.ask(message)
+        except (OSError, proto.Desync) as error:
+            sys.exit(f"ladybird-control.py: {error}")
+        del answer["request"]
+        print(json.dumps(answer, ensure_ascii=False), flush=True)
+        if answer["type"] == "error":
+            sys.exit(1)
+        view = answer.get("view", view)
+
+
+if __name__ == "__main__":
+    main()

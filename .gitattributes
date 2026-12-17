@@ -1,0 +1,2 @@
+# The source check counts its CRLF.
+tools/checks/pages/source.html -text whitespace=cr-at-eol

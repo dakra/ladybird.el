@@ -1,17 +1,11 @@
 # Run with --url http://127.0.0.1:PORT/eval.html#PORT: the page goes to another site, which is in another process, while
 # it owes answers.
 {"type":"eval","request":1,"source":"new Promise(() => {})"}
-# A hidden page takes no screenshot of the whole page until it is shown.
-{"type":"set_visibility","visible":false}
-{"type":"screenshot","request":2,"kind":"full","path":"$tmp/first.png"}
-expect-no screenshot_saved 1
 {"type":"eval","request":3,"source":"location.href = 'http://localhost:' + location.hash.slice(1) + '/text.html'; 'gone'"}
 expect eval_result request=3 value=gone
 expect error request=1 "message~=another document"
-expect error request=2 "message~=another document"
 expect load_finished url~=localhost
-{"type":"set_visibility","visible":true}
-{"type":"screenshot","request":4,"kind":"full","path":"$tmp/second.png"}
-expect screenshot_saved request=4
-{"type":"eval","request":5,"source":"location.hostname"}
-expect eval_result request=5 value=localhost
+{"type":"screenshot","request":2,"kind":"full","path":"$tmp/full.png"}
+expect screenshot_saved request=2
+{"type":"eval","request":4,"source":"location.hostname"}
+expect eval_result request=4 value=localhost

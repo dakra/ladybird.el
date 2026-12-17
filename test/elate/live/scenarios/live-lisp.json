@@ -1,6 +1,6 @@
 {
   "name": "live-lisp",
-  "comment": "Pages from Lisp: filling, clicking and waiting by selector, an element's screenshot, and the JavaScript REPL with completion and console output.",
+  "comment": "Pages from Lisp: filling, clicking and waiting by selector, screenshots, the page's source, and the JavaScript REPL with completion and console output.",
   "params": {
     "server": "stdio"
   },
@@ -115,6 +115,35 @@
       "assert": {
         "eval": "(> (ladybird-live-server-file-size ladybird-live-scratch) 0)"
       }
+    },
+    {
+      "group": "show",
+      "comment": "ladybird--show-screenshot shows the screenshot of a server on this machine"
+    },
+    {
+      "eval": "(progn (unless (ladybird-live-remote-p) (ladybird-live-in-page (ladybird-screenshot nil \"visible\" (apply-partially #'ladybird--show-screenshot ladybird--conn)))) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(or (ladybird-live-remote-p) (with-current-buffer (window-buffer) (and (derived-mode-p 'image-mode) (string-suffix-p \".png\" buffer-file-name))))"
+    },
+    {
+      "eval": "(progn (unless (ladybird-live-remote-p) (with-current-buffer (window-buffer) (delete-file buffer-file-name)) (quit-window t)) t)"
+    },
+    {
+      "group": "source",
+      "comment": "the source as the server received it, in another window"
+    },
+    {
+      "eval": "(progn (select-window (get-buffer-window (ladybird-live-buffer))) (ladybird-live-in-page (call-interactively #'ladybird-view-source)) t)"
+    },
+    {
+      "assert": {
+        "eval": "(with-current-buffer (window-buffer) (and (equal (buffer-name) \"*ladybird-source*\") (derived-mode-p 'mhtml-mode) buffer-read-only (string-prefix-p \"<!doctype html>\\n\" (buffer-string)) t))"
+      }
+    },
+    {
+      "eval": "(progn (quit-window t) (select-window (get-buffer-window (ladybird-live-buffer))) t)"
     },
     {
       "group": "repl",

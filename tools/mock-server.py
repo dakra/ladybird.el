@@ -57,6 +57,10 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
                       ignore request_browsing_history
+  --no-source         leave "source" out of the welcome's features and
+                      ignore request_source
+  --no-control        leave "control" out of the welcome's features and
+                      reject control connections
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -67,6 +71,10 @@ of the record being written to it, "replaced" and the end of the
 stream; a client whose framing is broken gets the same with a reject.
 What such a connection still sends is dropped until it closes, for at
 most 3 seconds.
+A connection to the socket that says control_hello is a control
+connection (protocol section 6.7), beside the client; its messages are
+logged as {"type":"_control","message"}.  The mock has no dialog to show
+or close there, and its wait_for_load knows no timeout.
 At most 8 connections wait for their hello; a ninth closes the oldest.
 A second hello of the client is answered with an error.
 
@@ -291,8 +299,9 @@ class View:
         self.old_shm = None
         self.shm_announced = False
         self.hints = None  # {"id", "items", "prefix"} of the hint session
-        self.evals = []  # the requests of the evals that have no answer yet
-        self.waits = []  # those of the clicks, fills and wait_fors
+        # The requests of the evals that have no answer yet, each under an object of its own.
+        self.evals = {}
+        self.waits = {}  # those of the clicks, fills and wait_fors
         self.loads = 0
         self.bands = []  # (x, y, w, h, flags) of the frame's bands not sent
         self.resize(width, height, dpr)
@@ -404,6 +413,25 @@ class Client:
         self.writing = False
 
 
+class ControlRequest:
+    """The request of a message that the control connection CLIENT sent.
+
+    It stands in for the request while the server handles the message, so
+    that `tell' finds where the answer goes."""
+
+    def __init__(self, client, request):
+        self.client = client
+        self.request = request
+
+
+# What a control connection may send: what has an answer of its own, and what
+# is answered with done.
+CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "wait_for",
+                    "wait_for_load", "screenshot", "request_source", "request_selection",
+                    "request_browsing_history"}
+CONTROL_COMMANDS = {"close_view", "dialog_closed", "load", "load_html", "reload", "stop"}
+
+
 class Server:
     def __init__(self, args):
         self.args = args
@@ -419,6 +447,9 @@ class Server:
         self.download_directory = None
         self.shm_generation = 0
         self.client = None
+        self.controls = []
+        # The ControlRequest of the command being handled until it is answered.
+        self.command = None
         self.pending = []
         self.retiring = []
         self.listener = None
@@ -510,7 +541,8 @@ class Server:
 
     def hello_refusal(self, m):
         """Return why the first message M of a connection is refused, or None."""
-        if m.get("type") != "hello":
+        if m.get("type") != "hello" and (
+                m.get("type") != "control_hello" or not self.listener or self.args.no_control):
             return "the first message must be hello"
         if self.args.reject:
             return "rejected by --reject"
@@ -537,14 +569,13 @@ class Server:
         for view in self.views.values():
             view.in_flight = None
             view.shm_announced = False
-            # The next client gets no answer to what this one asked.
-            view.evals = []
-            view.waits = []
             # A client that goes away ends its hint sessions.
             if view.hints:
                 view.hints = None
                 view.dirty = True
                 view.damage_all()
+        # The next client gets no answer to what this one asked.
+        self.drop_requests()
         self.log({"type": "_disconnected"})
 
     def hang_up(self, message=None):
@@ -602,11 +633,96 @@ class Server:
 
     def connected(self, client):
         return (client is self.client or client in self.pending
-                or client in self.retiring)
+                or client in self.controls or client in self.retiring)
+
+    # Control connections
+
+    def drop_control(self, client):
+        """Forget the control connection CLIENT and what it waits for."""
+        self.controls.remove(client)
+        self.drop_requests(client)
+
+    def drop_requests(self, control=None):
+        """Forget what the connection CONTROL waits for, without one what the client does."""
+        for view in self.views.values():
+            for requests in (view.evals, view.waits):
+                for key, request in list(requests.items()):
+                    if getattr(request, "client", None) is control:
+                        del requests[key]
+
+    def welcome(self):
+        """Return what a welcome to the client and a control connection share."""
+        names = [name for name, left_out in (("hints", self.args.no_hints),
+                                             ("eval", self.args.no_eval),
+                                             ("elements", self.args.no_elements),
+                                             ("downloads", self.args.no_downloads),
+                                             ("history", self.args.no_history),
+                                             ("source", self.args.no_source),
+                                             ("control", self.args.no_control or not self.listener))
+                 if not left_out]
+        features = {"features": names} if names else {}
+        if not self.args.no_max_views:
+            features["max_views"] = self.args.max_views
+        return {"type": "welcome", "protocol": lp.PROTOCOL_VERSION,
+                "server": f"ladybird mock server ({os.getpid()})",
+                "log": self.args.log,
+                "host": {"hostname": self.args.hostname or socket.gethostname(),
+                         "platform": self.args.platform},
+                **features}
+
+    def on_control_message(self, client, m):
+        """Handle the message M of the control connection CLIENT."""
+        self.log({"type": "_control", "message": m})
+        kind = m.get("type")
+        if kind == "control_hello":
+            self.send(client, self.welcome())
+            return
+        if m.get("request") is None:
+            self.send(client, {"type": "error", "message":
+                               "a message of a control connection needs a request"})
+            return
+        request = ControlRequest(client, m["request"])
+        m = {**m, "request": request}
+        if kind in CONTROL_COMMANDS:
+            self.command = request
+            getattr(self, "on_" + kind)(client, m)
+            if self.command:
+                self.tell({"type": "done", "view": m.get("view"), "request": request})
+        elif kind in CONTROL_REQUESTS:
+            getattr(self, "on_" + kind)(client, m)
+        else:
+            self.tell({"type": "error", "request": request,
+                       "message": f"not a message for a control connection: {kind}"})
+
+    def on_dialog_closed(self, _client, m):
+        if self.command and self.view_of(m):
+            self.tell({"type": "error", "view": m["view"],
+                       "message": "the page has no dialog with this id"})
+
+    def on_request_views(self, _client, m):
+        if self.args.no_control:
+            return
+        if m.get("request") is None:
+            self.tell({"type": "error", "message": "request_views needs a request"})
+            return
+        self.tell({"type": "views", "request": m["request"],
+                   "views": [{**view.describe(), "dialog": None,
+                              "visible": bool(self.client and view.visible)}
+                             for view in self.views.values()]})
+
+    def on_wait_for_load(self, client, m):
+        view = None if self.args.no_control else self.view_of(m)
+        if view and view.loading:
+            self.after(0.05, lambda: self.on_wait_for_load(client, m))
+        elif view:
+            self.tell({"type": "done", "view": view.id, "request": m.get("request")})
 
     def framing_error(self, client):
         if client in self.pending:
             self.reject(client, "framing error")
+        elif client in self.controls:
+            self.drop_control(client)
+            self.retire(client, {"type": "reject", "reason": "framing error"})
         else:
             self.hang_up({"type": "reject", "reason": "framing error"})
 
@@ -625,6 +741,9 @@ class Server:
         if not data:
             if client in self.pending:
                 self.close_pending(client)
+            elif client in self.controls:
+                self.drop_control(client)
+                self.close(client)
             else:
                 self.hang_up()
             return
@@ -642,12 +761,23 @@ class Server:
                 continue
             if not isinstance(message, dict):
                 continue
+            if client in self.controls:
+                self.on_control_message(client, message)
+                continue
             if client in self.pending:
                 refusal = self.hello_refusal(message)
                 if refusal:
                     self.log(message)
                     self.reject(client, refusal)
                     return
+                if message["type"] == "control_hello":
+                    if len(self.controls) >= 16:
+                        self.reject(client, "too many control connections")
+                        return
+                    self.pending.remove(client)
+                    self.controls.append(client)
+                    self.on_control_message(client, message)
+                    continue
                 self.attach(client)
             elif client is not self.client:
                 return
@@ -656,7 +786,7 @@ class Server:
             if handler:
                 handler(client, message)
         # A framing error behind the records shows on the next feed.
-        if client is self.client or client in self.pending:
+        if client is self.client or client in self.pending or client in self.controls:
             try:
                 client.reader.feed(b"")
             except lp.Desync:
@@ -708,7 +838,16 @@ class Server:
             self.finish_writing(client)
 
     def tell(self, obj):
-        if self.client and self.client.ready:
+        """Send OBJ to the client, or an answer to the control connection that asked."""
+        if self.command and obj["type"] == "error" and obj.get("request") is None:
+            obj = {**obj, "request": self.command}
+        request = obj.get("request")
+        if isinstance(request, ControlRequest):
+            if request is self.command:
+                self.command = None
+            if request.client in self.controls:
+                self.send(request.client, {**obj, "request": request.request})
+        elif self.client and self.client.ready:
             self.send(self.client, obj)
 
     # Views and frames
@@ -1179,25 +1318,10 @@ class Server:
         client.ready = True
         directory = m.get("download_directory")
         self.download_directory = directory if isinstance(directory, str) else None
-        names = [name for name, left_out in (("hints", self.args.no_hints),
-                                             ("eval", self.args.no_eval),
-                                             ("elements", self.args.no_elements),
-                                             ("downloads", self.args.no_downloads),
-                                             ("history", self.args.no_history))
-                 if not left_out]
-        features = {"features": names} if names else {}
-        if not self.args.no_max_views:
-            features["max_views"] = self.args.max_views
-        if not self.args.no_downloads:
-            features["downloads"] = [self.download_fields(d) for d in self.downloads.values()]
+        downloads = {} if self.args.no_downloads else {
+            "downloads": [self.download_fields(d) for d in self.downloads.values()]}
         self.send(client, {
-            "type": "welcome", "protocol": lp.PROTOCOL_VERSION,
-            "server": f"ladybird mock server ({os.getpid()})",
-            "encoding": client.encoding,
-            "shm": client.shm, "log": self.args.log,
-            "host": {"hostname": self.args.hostname or socket.gethostname(),
-                     "platform": self.args.platform},
-            **features,
+            **self.welcome(), "encoding": client.encoding, "shm": client.shm, **downloads,
             "views": [view.describe() for view in self.views.values()]})
         for view in list(self.views.values()):
             self.send_state(view)
@@ -1229,6 +1353,9 @@ class Server:
         view = self.add_view(url, m.get("width", width), m.get("height", height),
                              m.get("dpr", dpr))
         view.title = self.title_for(url)
+        if isinstance(m.get("request"), ControlRequest):
+            view.visible = False
+            self.tell({"type": "view_added", **view.describe()})
         self.tell({"type": "view_created", "view": view.id, **request,
                    "url": view.url, "title": view.title, "width": view.width,
                    "height": view.height, "dpr": view.dpr})
@@ -1444,10 +1571,10 @@ class Server:
     # Eval
 
     def fail_evals(self, view, message):
-        for request in view.evals:
+        requests, view.evals = view.evals, {}
+        for request in requests.values():
             self.tell({"type": "error", "view": view.id, "request": request,
                        "message": message})
-        view.evals = []
 
     def on_eval(self, _client, m):
         view = None if self.args.no_eval else self.view_of(m)
@@ -1469,12 +1596,11 @@ class Server:
         elif source == "mock.disconnect":
             self.hang_up()
         elif source == "mock.hang":
-            evals = view.evals
-            evals.append(request)
+            key = object()
+            view.evals[key] = request
 
             def timeout():
-                if view.evals is evals and request in evals:
-                    evals.remove(request)
+                if view.evals.pop(key, None) is not None:
                     fail(f"the script gave no value within {milliseconds} ms")
             milliseconds = 30000 if m.get("timeout") is None else m["timeout"]
             self.after(milliseconds / 1000, timeout)
@@ -1495,6 +1621,17 @@ class Server:
     COMPLETIONS = {"": ["console", "document", "location", "window"],
                    "document": ["URL", "body", "title"],
                    "window": ["document", "location"]}
+
+    def on_request_source(self, _client, m):
+        view = None if self.args.no_source else self.view_of(m)
+        if not view:
+            return
+        if m.get("request") is None:
+            self.tell({"type": "error", "view": view.id,
+                       "message": "request_source needs a request"})
+            return
+        self.tell({"type": "source", "view": view.id, "request": m["request"],
+                   "text": f"<!DOCTYPE html>\r\n<title>{view.title}</title>\r\n"})
 
     def on_complete(self, _client, m):
         view = None if self.args.no_eval else self.view_of(m)
@@ -1518,10 +1655,10 @@ class Server:
     # Elements
 
     def fail_waits(self, view, message):
-        for request in view.waits:
+        requests, view.waits = view.waits, {}
+        for request in requests.values():
             self.tell({"type": "error", "view": view.id, "request": request,
                        "message": message})
-        view.waits = []
 
     def on_element(self, client, m):
         kind = m.get("type")
@@ -1550,12 +1687,11 @@ class Server:
         elif kind == "fill" and selector == "mock.checkbox":
             fail(f"what {selector} finds is neither a text field nor a select")
         elif selector in ("mock.missing", "mock.later"):
-            waits = view.waits
-            waits.append(request)
+            key = object()
+            view.waits[key] = request
 
             def end(message):
-                if view.waits is waits and request in waits:
-                    waits.remove(request)
+                if view.waits.pop(key, None) is not None:
                     if message:
                         fail(message)
                     else:
@@ -1949,6 +2085,7 @@ def selftest():
     selftest_elements(serve, hello)
     selftest_downloads(serve, hello)
     selftest_history(serve, hello)
+    selftest_control(hello)
     selftest_views(serve, hello)
     selftest_popups(serve, hello)
     selftest_takeover(hello)
@@ -2327,7 +2464,8 @@ def selftest_hints(serve, hello):
     client, thread = serve("--views", "1")
     client.send({**hello, "viewport": {"width": 400, "height": 200, "dpr": 1.0}})
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history"]
+    assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
+                                   "source"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -2467,7 +2605,7 @@ def selftest_hints(serve, hello):
     thread.join(5)
 
     client, thread = serve("--no-hints", "--no-eval", "--no-elements", "--no-downloads", "--no-history",
-                           "--views", "1")
+                           "--no-source", "--no-control", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
     assert "features" not in welcome and "downloads" not in welcome
@@ -2521,6 +2659,13 @@ def selftest_eval(serve, hello):
                                        "message": "unknown view"}
     ask(10, "mock.hang", timeout=100)
     assert "100 ms" in refused(10)
+
+    client.send({"type": "request_source", "view": view, "request": 17})
+    assert client.control("source") == {
+        "type": "source", "view": view, "request": 17,
+        "text": f"<!DOCTYPE html>\r\n<title>Mock: {url}</title>\r\n"}
+    client.send({"type": "request_source", "view": view})
+    assert client.control("error")["message"] == "request_source needs a request"
 
     # A load that finishes, and one that is stopped.
     ask(11, "mock.hang", timeout=100)
@@ -2681,6 +2826,53 @@ def selftest_history(serve, hello):
     thread.join(5)
 
 
+def selftest_control(hello):
+    server = Listening("--max-views", "3")
+    client = server.connect()
+    client.loads = True
+    client.send(hello)
+    client.expect("welcome")
+    client.send({"type": "create_view", "url": "mock://one"})
+    view = next_of(client, "view_created")["view"]
+    next_of(client, "load_finished")
+
+    control = lp.ControlConnection(server.path, "selftest")
+    assert "control" in control.welcome["features"] and "views" not in control.welcome
+    # Errors and answers go to who asked, one for each message.
+    assert control.ask({"type": "eval", "view": view, "source": "document.title"}) == {
+        "type": "eval_result", "view": view, "request": 1, "value": "Mock: mock://one"}
+    for kind in ("close_view", "stop", "dialog_closed"):
+        assert control.ask({"type": kind, "view": 99})["message"] == "unknown view"
+    assert "no dialog" in control.ask({"type": "dialog_closed", "view": view, "id": 1})["message"]
+    assert "not a message" in control.ask({"type": "mouse", "view": view})["message"]
+    control.send({"type": "request_views"})
+    assert "needs a request" in control.receive()["message"]
+    # A view of its own is hidden, and the client hears of it.
+    added = control.ask({"type": "create_view", "url": "mock://two", "width": 64, "height": 48})["view"]
+    assert next_of(client, "view_added")["view"] == added
+    assert next_of(client, "load_finished")["view"] == added
+    assert control.ask({"type": "load", "view": added, "url": "mock://three"})["type"] == "done"
+    assert control.ask({"type": "wait_for_load", "view": added})["type"] == "done"
+    views = control.ask({"type": "request_views"})["views"]
+    assert [(v["view"], v["visible"], v["url"]) for v in views] == [
+        (view, True, "mock://one"), (added, False, "mock://three")], views
+    # It outlives the client, and what it waits for does too.
+    control.send({"type": "wait_for", "view": added, "request": 50, "selector": "mock.later"})
+    client.sock.close()
+    assert control.receive() == {"type": "done", "view": added, "request": 50}
+    assert control.ask({"type": "close_view", "view": view})["type"] == "done"
+    # There is room for 16.
+    others = [lp.ControlConnection(server.path, "selftest") for _ in range(15)]
+    try:
+        lp.ControlConnection(server.path, "selftest")
+        raise AssertionError("a 17th control connection")
+    except ConnectionError as error:
+        assert "too many" in str(error), error
+    for connection in (control, *others):
+        connection.close()
+    server.stop()
+
+
 def selftest_elements(serve, hello):
     client, thread = serve("--views", "1")
     client.loads = True
@@ -2763,6 +2955,8 @@ def parse_arguments(argv):
     parser.add_argument("--no-elements", action="store_true")
     parser.add_argument("--no-downloads", action="store_true")
     parser.add_argument("--no-history", action="store_true")
+    parser.add_argument("--no-source", action="store_true")
+    parser.add_argument("--no-control", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

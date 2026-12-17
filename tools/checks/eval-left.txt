@@ -1,5 +1,4 @@
-# The client leaves while a script runs and a screenshot is taken.
-{"type":"eval","request":1,"source":"new Promise(resolve => setTimeout(() => resolve('late'), 1000))"}
-# A hidden page takes no screenshot of the whole page until it is shown.
-{"type":"set_visibility","visible":false}
+# The client leaves while a script runs, which the page takes no screenshot during.
+{"type":"eval","request":1,"source":"new Promise(resolve => setTimeout(() => { let end = Date.now() + 1000; while (Date.now() < end); resolve('late') }, 100))"}
+sleep 0.3
 {"type":"screenshot","request":2,"kind":"full"}

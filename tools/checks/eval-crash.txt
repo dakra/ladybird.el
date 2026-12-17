@@ -1,10 +1,18 @@
 # Run while something kills the page's WebContent process after the echo.
-{"type":"eval","request":1,"source":"new Promise(() => {})"}
+{"type":"eval","request":1,"source":"setTimeout(() => { for (;;); }, 100); new Promise(() => {})"}
+sleep 0.5
+{"type":"screenshot","request":3,"kind":"full"}
+sleep 0.2
 echo eval is waiting
 expect error request=1 message~=crashed timeout=20
+expect error request=3 message~=crashed
 expect crashed
 sleep 1
+{"type":"request_selection","request":4}
+expect selection request=4 text=
 {"type":"load","url":"$pages/eval.html"}
 expect load_finished url~=eval.html
 {"type":"eval","request":2,"source":"document.title"}
 expect eval_result request=2 value=Eval
+{"type":"screenshot","request":5,"kind":"full","path":"$tmp/full.png"}
+expect screenshot_saved request=5
