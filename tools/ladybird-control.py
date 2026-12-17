@@ -40,12 +40,13 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed to
   {"type":"request_source"}                   the page's HTML as it was received
-  {"type":"request_console"}                  what the page logged and which
-                                              errors its scripts ran into, the
-                                              latest 100; "since":N for those
-                                              after the "next" of an answer
-                                              before, "limit":N for another
-                                              number
+  {"type":"request_console"}                  what the page logged, which
+                                              errors its scripts ran into and
+                                              what it asked for and did not
+                                              get, the latest 100; "since":N
+                                              for those after the "next" of an
+                                              answer before, "limit":N for
+                                              another number
   {"type":"request_selection"}                the selected text
   {"type":"screenshot","kind":KIND}           "visible", "full", or "element" with
                                               a "selector"; the PNG is saved as

@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"`, §6.8); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -735,7 +735,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -872,8 +872,8 @@ A message has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `level` | `"error"` for `console.error`, a `console.assert` that failed, an error that no script caught, also in the script of an `eval` (§6.2), and a promise whose rejection none handled; `"warn"`, `"info"`, `"debug"` and `"trace"` for the functions of `console` of these names; `"log"` for the other output of `console` |
-| `text` | As in `console` (§6); for an error that was thrown its name and message, as in `ReferenceError: 'x' is not defined`, and for `console.trace` its label |
+| `level` | `"error"` for `console.error`, a `console.assert` that failed, an error that no script caught, also in the script of an `eval` (§6.2), a promise whose rejection none handled, and a resource that the page did not get (below); `"warn"`, `"info"`, `"debug"` and `"trace"` for the functions of `console` of these names; `"log"` for the other output of `console` |
+| `text` | As in `console` (§6); for an error that was thrown its name and message, as in `ReferenceError: 'x' is not defined`, for `console.trace` its label, and for a resource that the page did not get the method and the URL of the request and how it ended, as in `GET https://…/app.js 404 (Not Found)` and `GET https://…/app.js failed: Unable to connect` |
 | `time` | When the page output it, in milliseconds since 1970-01-01 00:00 UTC |
 | `url` | The URL of the page that the view showed then, at most its first 2048 bytes. Left out when that is the `url` that the view has now, as its `state` (§3) and an answer to a control connection (§6.7) tell it |
 | `file`, `line`, `column` | Where the script was: for an error that was thrown where it was made, and for `console.trace` where it was called. `file` is the URL of the script, at most its first 2048 bytes, and `(eval)` for the script of an `eval`. Left out for the other output of `console`, for a script without a name, as that of an `onclick` attribute, and for a syntax error, which has its line and column in `text` |
@@ -896,6 +896,23 @@ Rules:
   `error`.
 - What `set_console` (§6) turns on and off is only whether the client gets `console`
   messages.
+- A server that lists `"console_load_errors"` in `welcome.features` (§2) makes a
+  message of a request of the page that failed: one that got an answer with a status
+  of 400 or more, no answer, or an answer that broke off. That is for a script, a
+  style sheet, an image and the like that an element asks for, and for what a script
+  asks for, as with `fetch`. `text` has the method and the URL of the request, at most
+  their first 2048 bytes, and how it ended: the status, with its reason in parentheses
+  when the answer has one, or `failed:` and why. After a redirect the URL is the one
+  that it led to. The client gets the message as a `console` message too. A message
+  for what the load of a page waits for, as the script, the style sheet or the image
+  of an element, comes before the load ends, so the `errors` of the answer to
+  `wait_for_load` counts it.
+- No message is made of a request that the page gave up, as with `abort()`; of one
+  that did not go to the network: one that the server did not let the page make, as
+  to a blocked port, one that a service worker or the memory cache of the page
+  answered, as that cache can for a failed answer that it may keep, and one for a
+  `file:` URL; and of the load of the page of the view or of a frame: how that of the
+  view ended is its `status` or `load_error` (§6.7).
 
 ## 7. Dialogs and pickers
 

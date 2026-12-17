@@ -967,9 +967,22 @@ Every answer about a page also has =errors=, how many messages of the level =err
 page has had.  When that is more than in the answer before, the page ran into an error
 and =request_console= shows it.  An error that a script threw while the page had a =click=
 is counted in the answer to that click, and one that comes later, from a timer or a
-rejected promise, in an answer after it.  A resource that could not be loaded, such as a
-script that is not there, is no message.  This needs a server that lists the
+rejected promise, in an answer after it.  This needs a server that lists the
 =console_messages= feature.
+
+A resource that the page asked for and did not get is a message of the =level= =error=
+too, with the request and how it ended as its =text=, such as
+=GET https://example.org/app.js 404 (Not Found)=, without the reason when the answer has
+none, or =... failed: Unable to connect=: a script, a style sheet or an image that is not
+there, and a =fetch= that the server answered with an error.  Those that the load of the
+page waits for are counted in the =errors= of the answer to =wait_for_load=.  The page of
+the view itself is not among them, as =status= and =load_error= tell how its load ended,
+and neither are the page of a frame, a request that the page gave up, and one that did
+not go to the network: a =file:= resource, one that the browser did not let the page make,
+and one that the browser's cache answered.  A site can let browsers keep a failed answer
+for a while, and then a reload in that time may give no message for it.  The console in
+Emacs shows these messages as well.  This needs a server that lists the
+=console_load_errors= feature.
 
 A =click= is answered when the page has had it and, when it leads to another page, when
 that page has loaded: the next message meets the new page, without a =wait_for_load= in
