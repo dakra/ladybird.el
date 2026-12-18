@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ladybird_protocol as proto  # noqa: E402
@@ -14,6 +15,15 @@ import ladybird_protocol as proto  # noqa: E402
 path = sys.argv[1]
 
 OPENER = "<!DOCTYPE html><title>Opener</title><a id=blank target=_blank href='about:blank'>blank</a>"
+# A page that counts its animation frames, what an observer tells it and the ticks of a timer.
+PACE = """<!DOCTYPE html><div id=box style='height:50px'></div><script>
+var frames = 0, seen = 0, ticks = 0;
+function frame() { frames++; requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+new IntersectionObserver(entries => { seen += entries.length; }).observe(document.getElementById('box'));
+setInterval(() => ticks++, 100);
+</script>"""
+PACED = "new Promise(done => setTimeout(done, 1000)).then(() => [document.visibilityState, frames, seen, ticks])"
 
 
 def connection(name, own_views=False):
@@ -53,6 +63,37 @@ fourth = everything.ask({"type": "create_view", "url": "about:blank", "width": 3
 owners = {view: description["owner"] for view, description in views(everything).items() if view not in before}
 assert owners == {users: None, first: "own-one", second: "own-two", third: "", fourth: "own-all"}, owners
 
+# The page of a view with an owner is in no background tab, which that of a view that the client has hidden is.
+for view in (first, users):
+    assert everything.ask({"type": "load_html", "view": view, "html": PACE})["type"] == "done"
+    assert everything.ask({"type": "wait_for", "view": view, "selector": "#box"})["type"] == "done"
+state, frames, seen, ticks = everything.ask({"type": "eval", "view": first, "source": PACED})["value"]
+assert state == "visible" and frames >= 20 and seen >= 1 and ticks >= 6, (state, frames, seen, ticks)
+assert views(everything)[first]["visible"] is False, views(everything)[first]
+# A screenshot leaves the hidden page hidden.
+shot = everything.ask({"type": "screenshot", "view": users, "kind": "visible"})
+assert shot["type"] == "screenshot_saved", shot
+os.remove(shot["path"])
+assert everything.ask({"type": "eval", "view": users, "source": "document.visibilityState"})["value"] == "hidden"
+
+
+def shown(view, visible):
+    """Have the client show or hide VIEW, and wait until the server has it so."""
+    client.sendall(proto.encode_control({"type": "set_visibility", "view": view, "visible": visible}))
+    deadline = time.monotonic() + 10
+    while views(everything)[view]["visible"] is not visible and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert views(everything)[view]["visible"] is visible, views(everything)[view]
+
+
+# What the client shows and hides is the view, not the page of a view with an owner.
+changes = "document.addEventListener('visibilitychange', () => { window.changes = (window.changes || 0) + 1; })"
+everything.ask({"type": "eval", "view": first, "source": changes})
+shown(first, True)
+shown(first, False)
+assert everything.ask({"type": "eval", "view": first, "source": "[document.visibilityState, window.changes]"})[
+    "value"] == ["visible", None]
+
 # A connection that asked for its own views has those of its name, and so has a later one of that name.
 assert list(views(one)) == [first] and views(one)[first]["owner"] == "own-one", views(one)
 assert list(views(two)) == [second] and list(views(nameless)) == [third]
@@ -85,6 +126,7 @@ assert one.ask({"type": "wait_for", "view": first, "selector": "#blank"})["type"
 assert one.ask({"type": "eval", "view": first, "source": "document.title"})["value"] == "Opener"
 opened = one.ask({"type": "click", "view": first, "selector": "#blank"})["opened"]
 assert views(one)[opened[0]]["owner"] == "own-one" and views(one)[opened[0]]["opener"] == first, views(one)
+assert one.ask({"type": "eval", "view": opened[0], "source": "document.visibilityState"})["value"] == "visible"
 assert opened[0] not in views(two)
 assert two.ask({"type": "eval", "view": opened[0], "source": "1"})["message"] == "unknown view"
 
@@ -98,5 +140,19 @@ for connection_of, view in ((one, opened[0]), (one, first), (two, second), (name
                             (everything, unowned[0]), (everything, users)):
     assert connection_of.ask({"type": "close_view", "view": view})["type"] == "done"
 assert set(views(everything)) == before
+
+# With no client the page of a view with an owner goes on.
+last = one.ask({"type": "create_view", "width": 300, "height": 200})["view"]
+assert one.ask({"type": "load_html", "view": last, "html": PACE})["type"] == "done"
+assert one.ask({"type": "wait_for", "view": last, "selector": "#box"})["type"] == "done"
+shown(last, True)
 client.close()
+deadline = time.monotonic() + 10
+while views(one)[last]["visible"] and time.monotonic() < deadline:
+    time.sleep(0.05)
+assert views(one)[last]["visible"] is False, views(one)[last]
+start = one.ask({"type": "eval", "view": last, "source": "frames"})["value"]
+state, frames, seen, ticks = one.ask({"type": "eval", "view": last, "source": PACED})["value"]
+assert state == "visible" and frames - start >= 20, (state, start, frames)
+assert one.ask({"type": "close_view", "view": last})["type"] == "done"
 print("control-own: ok")

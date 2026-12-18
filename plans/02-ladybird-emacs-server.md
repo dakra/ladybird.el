@@ -387,12 +387,13 @@ announces a new one to the next client.
   with `error`.
 - **Visibility.** A view renders while a client knows it and has not hidden it with
   `set_visibility`; a new view is visible. While no client is connected every view is
-  hidden, so a detached server renders nothing. The visibility the client last chose for a
-  view comes back when the next client's `hello` is done: after `welcome` every view sends
-  its `state` and its open requests, and the visible ones a whole frame. A view that becomes
-  visible sends a whole frame first; a hidden one sends no frames. Hiding a view ends a
-  frame it was sending in bands, and drops its segment and compression buffer once the
-  client has acknowledged the frame in flight.
+  hidden, so a detached server renders nothing. A view with an owner (protocol §6.7) is the
+  exception: its page always renders, and only its frames follow the client. The visibility
+  the client last chose for a view comes back when the next client's `hello` is done: after
+  `welcome` every view sends its `state` and its open requests, and the visible ones a whole
+  frame. A view that becomes visible sends a whole frame first; a hidden one sends no
+  frames. Hiding a view ends a frame it was sending in bands, and drops its segment and
+  compression buffer once the client has acknowledged the frame in flight.
 - **Turns on the connection** (`EmacsFrameTurns`, unit-tested in `TestEmacsProtocol`). A
   view asks `EmacsServer::begin_frame_turn` before it sends a frame record and ends every
   turn it was given with `end_frame_turn`, whether it sent a record or not. It does not

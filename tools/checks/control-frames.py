@@ -386,6 +386,8 @@ assert error("click", ref=stale) == f"{stale} names no element of the page as it
 after = outline()
 assert 'iframe "Back"' not in after and ref_of(after, 'button "Top"') == ref_of(text, 'button "Top"'), after
 assert ref_of(after, 'button "Button other2"') not in refs, after
+# NB: The pointer rests where the link was, and the document that the frame shows now has a link there too.
+told("over-other2")
 done("click", ref=ref_of(after, 'button "Button other2"'))
 told("other2")
 

@@ -247,7 +247,9 @@ def over(entry, **fields):
 over(found("/style.css"), method="GET", url=site + "/style.css", initiator="css", status=200, mime="text/css", size=21)
 over(found("/app.js"), method="GET", url=site + "/app.js", initiator="script", status=200, mime="text/javascript",
      size=15)
-assert found("/pixel.png")["mime"] == "image/png" and found("/pixel.png")["size"] == 264, listed
+# NB: The parser asks for the image ahead of its element, which may ask again.
+pixels = [each for each in listed if each["url"] == site + "/pixel.png"]
+assert pixels and all((each["mime"], each["size"]) == ("image/png", 264) for each in pixels), listed
 over(found("/api/data"), method="GET", url=site + "/api/data", initiator="fetch", status=200,
      mime="application/json", size=12)
 over(found("/api/save", "POST"), method="POST", url=site + "/api/save", initiator="fetch", status=200,

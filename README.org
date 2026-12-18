@@ -464,10 +464,11 @@ A page that a page opens, after a click or key of the user in it, gets a buffer 
 own on the same server, and the echo area names the page that opened it and says that
 =C-c C-s= gets there.  It appears in no window, so a page that opens one on every click
 takes no window and no focus; it is told it is hidden and renders nothing until a window
-shows it.  =C-c C-s= annotates it with the page that opened it.  A page that closes its
-window takes its buffer along: a window made for it is deleted and any other shows the
-buffer it showed before (=quit-restore-window=); the selected window stays selected.  The
-buffer goes through =display-buffer= with the category =ladybird-popup=, so a rule of
+shows it, unless a program opened the page that opened it (see below).  =C-c C-s=
+annotates it with the page that opened it.  A page that closes its window takes its
+buffer along: a window made for it is deleted and any other shows the buffer it showed
+before (=quit-restore-window=); the selected window stays selected.  The buffer goes
+through =display-buffer= with the category =ladybird-popup=, so a rule of
 =display-buffer-alist= can show it, without selecting its window:
 
 #+begin_src emacs-lisp
@@ -484,7 +485,8 @@ page there is on a server that holds one page, or nothing while a server holds a
 pages it can.
 
 A page in no window is told it is hidden, and its server sends it no frames until a
-window shows it again; then it repaints in full.  Iconifying a frame or showing it
+window shows it again; then it repaints in full.  A page that a program opened, or that
+such a page opened, is not told that it is hidden.  Iconifying a frame or showing it
 again counts as hiding or showing its pages.  After a reconnect the pages that were
 shown before send a whole frame at once, the others when a window shows them; every page
 is told whether a window shows it as soon as the reconnecting command has shown its
@@ -886,7 +888,8 @@ the label TEXT, or else with the value TEXT.  =M-x ladybird-click= reads a selec
 welcome lists the =elements= feature.
 
 A page in no window renders nothing, except for a screenshot: its scripts see it become
-visible until that is taken.
+visible until that is taken.  A page that a program opened, or that such a page opened,
+renders all the time.
 
 =M-x ladybird-eval= reads a script in the minibuffer and shows its value.  It needs a
 server whose welcome lists the =eval= feature.
@@ -987,7 +990,12 @@ does shows; =request_views= then gives the =owner= of a page that a name opened,
 A page it opens is hidden, and while Emacs is connected it gets no buffer:
 =M-x ladybird-attach= and =M-x ladybird-switch-to-page= offer it.  An Emacs that connects
 later gives it one, as it does every page it finds.  Pages stay open until something
-closes them.
+closes them.  Such a page, and one that it opens, is not told that it is hidden, in a
+window or not: its animations, observers and timers run as those of a page in a window
+do, and it goes on drawing until it is closed.  While no window shows it, it gets no
+passkey, and a permission for the camera or the microphone does not count for it,
+unless a window shows a page that it opened or that opened it and that has the
+permission.
 
 =--start-server= starts a server for the tool alone, which has none of your pages, logins
 and history, and prints the path of its socket:

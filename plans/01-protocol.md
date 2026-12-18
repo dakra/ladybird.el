@@ -143,7 +143,8 @@ with `set_visibility` sends no frames; when it becomes visible again its next fr
 a full one. A new view is visible. While no client is connected no view renders; a
 view has the visibility its last client gave it when a client connects again, and
 `welcome` does not say which, so a client sends `set_visibility` for every view after
-`welcome`. `welcome.views` is in the order of the view ids.
+`welcome`. The page of a view with an owner (§6.7) renders whoever is connected and
+whatever `set_visibility` said. `welcome.views` is in the order of the view ids.
 
 A view sends a frame when it is its turn: while one view's frame is in bands, or the
 server has 64 MiB or more that the client has not read from the connection, the others
@@ -171,7 +172,7 @@ input and output until the client disconnects.
 | `create_view` | `url` (optional), `width`, `height`, `dpr`, `request` (optional integer) | Server creates a view and answers with `view_created` followed by `state` and a frame, or with an `error` when it cannot (the server has `max_views` views already). Both answers echo `request` |
 | `close_view` | `view` | Closes it; server answers `view_closed`. A `close_view` for a view that is closed already gets no answer, one for an id that never existed an `error` |
 | `set_viewport` | `view`, `width`, `height`, `dpr` | Device pixels. Server resizes the view; the next frame has the new size and the `full` flag. The server clamps each dimension to 16000 and the area to 64 000 000 pixels (reducing the height); a `dpr` outside 0.25–8 is answered with `error` and changes nothing |
-| `set_visibility` | `view`, `visible` | Maps to `set_system_visibility_state`; a hidden view stops presenting frames |
+| `set_visibility` | `view`, `visible` | Maps to `set_system_visibility_state`, except for a view with an owner (§6.7); a hidden view sends no frames |
 | `set_focus` | `view`, `focused` | Maps to `set_has_system_focus` |
 
 | Server → client | Fields | Meaning |
@@ -383,7 +384,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
 | `paste` | `view`, `text` | Paste `text` at the caret (Emacs owns the clipboard) |
 | `request_selection` | `view`, `request` | Server answers `selection` `{view, request, text}`, or `error` when the page gives none within 30 s |
-| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). A hidden view renders while its screenshot is taken, so its page is told that it is visible for that long; no frame is sent. Waiting for a page ends in an `error` when a page of another process takes over, WebContent crashes or the view closes |
+| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). A hidden view without an owner (§6.7) renders while its screenshot is taken, so its page is told that it is visible for that long; no frame is sent. Waiting for a page ends in an `error` when a page of another process takes over, WebContent crashes or the view closes |
 | `set_console` | `view`, `enabled` | Turns `console` messages on or off |
 
 | Server → client | Fields | Meaning |
@@ -657,8 +658,8 @@ Rules:
   have run, and waits for nothing that they begin.
 - Nothing is done to the page while one of its scripts waits: in a dialog (§7), of this
   page or of another in the same process, or for a synchronous `XMLHttpRequest`.
-- A page in a hidden view is acted on too. It renders only while its `screenshot` is
-  taken (§6).
+- A page in a hidden view is acted on too. That of a view without an owner (§6.7)
+  renders only while its `screenshot` is taken (§6).
 
 ### 6.4 Downloads
 
@@ -839,6 +840,16 @@ Rules:
   empty string when that named none. A view that a page opened (§3.1) has the owner of
   the view whose page opened it. `request_views` gives the owner as `owner`, which is
   null for every other view.
+- The page of a view with an owner is not told that the view is hidden: its
+  `document.visibilityState` is `visible` and it renders, whether a client shows the
+  view or not and with no client too, so that its animation frames, its observers and
+  its timers run as those of a page in a window do. For such a view `set_visibility`
+  decides only whether the client is sent its frames, and `visible` in `views` says
+  that. While no client shows the view, its page gets no passkey, and a grant for the
+  camera or the microphone does not count for the view. The server decides capture
+  for a process: such a page can capture while a page of its process may, which is
+  one of a window that it opened, or of the one that opened it, in a view that a
+  client shows.
 - A `control_hello` with `"views":"own"` keeps its connection to the views whose owner
   is its `client`, the empty string for one without. `request_views` lists those. A
   message for another view is the

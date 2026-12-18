@@ -83,7 +83,7 @@ expect state view=2 loading=true
 control {"type":"wait_for_load","view":2}
 answer done
 control {"type":"eval","view":2,"source":"[document.title, document.visibilityState]"}
-answer eval_result value.0=Eval value.1=hidden
+answer eval_result value.0=Eval value.1=visible
 expect-no-frame 1 view=2
 
 # Its screenshots are of the page as it is now, what the window would show or the whole page, and nobody sees a frame.
@@ -105,7 +105,7 @@ control {"type":"screenshot","view":2,"kind":"element","selector":"#a","path":"$
 answer screenshot_saved
 png-size $tmp/a.png 50 30
 control {"type":"eval","view":2,"source":"document.visibilityState"}
-answer eval_result value=hidden
+answer eval_result value=visible
 expect-no-frame 1 view=2
 
 # The client can show it.
