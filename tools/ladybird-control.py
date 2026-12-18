@@ -128,6 +128,12 @@ Messages ("view" may be left out for the view of the answer before):
                                               for those after the "next" of an
                                               answer before, "limit":N for
                                               another number
+  {"type":"request_network"}                  what the page asked the network
+                                              for and how each request ended,
+                                              the latest 100; "since" and
+                                              "limit" as for the console
+  {"type":"request_network","id":N}           request N of that list with its
+                                              headers and bodies
   {"type":"request_selection"}                the selected text
   {"type":"screenshot","kind":KIND}           "visible", "full", or "element" with
                                               a "selector"; the PNG is saved as

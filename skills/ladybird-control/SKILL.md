@@ -76,6 +76,11 @@ and for no other.
 - `errors` counts the errors in the console of the view so far, with those of the pages
   that it showed before and the requests that failed.  When it is more than in the
   answer before, there is a new one, and `request_console` shows them.
+- `request_network` lists what the page asked the network for: method, `url`, `status`,
+  size, and `error` for a request that got no answer.  With the `id` of one, as
+  `{"type":"request_network","id":14}`, it has the headers and bodies of that request,
+  for a page that you opened.  The page itself is not in the list, nor what a frame of
+  another site asks for.
 - A click that opens a dialog is answered with it, in `dialog`.  Answer the dialog with
   `dialog_closed` before anything else: until then most messages are an error.
 - A click on a file input, or on the button that stands for one, is answered with a

@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -799,7 +799,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -817,7 +817,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
-| `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
+| `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_network` (§6.10), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
 | `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 | `select_closed`, `file_picker_closed`, `color_picker_closed`, `date_picker_closed`, `permission_closed`, `external_url_closed` (§7), with `"control_pickers"` (§2) and with `timeout` (optional, as in §6.2) | `done` once the page has taken the answer and has loaded what that led to (below). An `error` at once, which leaves open what the page asks, when the page asks nothing of that kind with the `id`, when `timeout` is not a number, and for a `file_picker_closed` with a path that cannot be read |
@@ -997,8 +997,8 @@ Rules:
   opened it when its element got the focus sends no key.
   A `click` that the page has had and a `press` whose key went down are answered `done`
   instead (§6.3), and a dialog that is answered within the 300 ms is in the way of nothing. `request_source`,
-  `request_selection`, `request_console` and the messages of the first rows of the
-  table are answered as ever. What the client sends waits for the dialog as §6.2 and
+  `request_selection`, `request_console`, `request_network` and the messages of the
+  first rows of the table are answered as ever. What the client sends waits for the dialog as §6.2 and
   §6.3 say, since its user answers it. A dialog of another view whose page is in the same process holds the page
   up as well (§6.3), and what it is in the way of waits as it does for the client.
 - A `shut_down` ends the server as a signal to its process does: its views close, the
@@ -1202,6 +1202,95 @@ Rules:
   `error`, as are a `selector` that is no string, and what is an `error` in §6.3.
 - The outline is not made while a script waits (§6.3) in the process of the top-level
   document: the message waits for a dialog (§7) as a `wait_for` does (§6.3, §6.7).
+
+### 6.10 Network requests
+
+A server that lists `"network_requests"` in `welcome.features` (§2) keeps what the
+pages of a view ask the network for, whether anyone asked or not, and answers with
+it. That is for a control connection (§6.7), and the client can ask too.
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `request_network` | `view`, `request`, `since` (optional), `limit` (optional, 100) | Answer `network_requests` with the requests of the view |
+| `request_network` | `view`, `request`, `id` | Answer `network_requests` with that one request, its headers and its bodies |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `network_requests` | `view`, `request`, `requests`, `next`, `total`, `dropped` | Requests of the view, the oldest first |
+
+```json
+{"type":"request_network","view":1,"request":9,"since":12}
+{"type":"network_requests","view":1,"request":9,"next":14,"total":2,"dropped":0,
+ "requests":[{"id":13,"method":"GET","url":"https://…/app.js","initiator":"script","time":1797538492713,
+              "status":200,"mime":"text/javascript","size":18234,"duration":41},
+             {"id":14,"method":"POST","url":"https://…/api/save","initiator":"fetch","time":1797538492950,
+              "size":0,"duration":3,"error":"Unable to connect"}]}
+{"type":"request_network","view":1,"request":10,"id":13}
+{"type":"network_requests","view":1,"request":10,"next":14,"total":1,"dropped":0,
+ "requests":[{"id":13,"method":"GET","url":"https://…/app.js","initiator":"script","time":1797538492713,
+              "status":200,"mime":"text/javascript","size":18234,"duration":41,"reason":"OK",
+              "request_headers":[["Accept","*/*"]],
+              "response_headers":[["Content-Type","text/javascript"]],"body":"…"}]}
+```
+
+A request has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The number of the request in the view |
+| `method`, `url` | What was asked for; of `url` at most its first 2048 bytes |
+| `initiator` | What asked, as the page tells it: `script`, `css`, `img`, `fetch`, `xmlhttprequest` and the like. Left out when the page tells none, as for what the parser asks for ahead of the elements |
+| `time` | When it began, in milliseconds since 1970-01-01 00:00 UTC |
+| `page` | The URL of the page that the view showed then, at most its first 2048 bytes. Left out when that is the `url` that the view has now |
+| `status` | The status of the answer, once its headers have come |
+| `mime` | The `Content-Type` of the answer without its parameters, when it has one |
+| `cache` | `"local"` when the answer is from the cache of the server, `"validated"` when the server first asked whether what it has still holds. Left out otherwise |
+| `pending` | `true` while the request has not ended. Then it has none of the three below |
+| `size` | The bytes of the body of the answer as the page gets it, so after a `Content-Encoding` is undone |
+| `duration` | The milliseconds from its begin to its end |
+| `error` | Why it failed, when it got no answer or the answer broke off |
+
+With `id` the request has these too, where the server keeps them (below):
+
+| Field | Meaning |
+| --- | --- |
+| `reason` | The reason phrase of the answer, when it has one |
+| `request_headers`, `response_headers` | Arrays of `[name, value]` in their order. `response_headers` is there once the headers of the answer have come |
+| `request_body`, `body` | What was sent and what came, when it is UTF-8; `body` is as the page gets it. Left out when empty |
+| `request_body_base64`, `body_base64` | The same in base64, in place of the two above, when it is not UTF-8 |
+| `request_body_cut`, `body_cut` | `true` when the body is longer than what the server keeps of it |
+
+Rules:
+
+- The requests are those that the process of the top-level document makes for its
+  documents: for the scripts, style sheets, images and the like of the page and of
+  its frames in the same process, and for what their scripts ask for, as with
+  `fetch`. The request for a document itself, of the page or of a frame, is not
+  among them: how the load of the page ended is the `status` or `load_error` of the
+  view (§6.7), and what came is its source (§6.6). Neither are the requests of a
+  frame that another process hosts, nor what the page answers from the cache that
+  it has in memory.
+- Each step of a redirect is a request: the one that was redirected has the status
+  of the redirect, and the next one the URL that it led to.
+- A request that the page gives up, as with `abort()` or by going to another page,
+  has no end: it stays `pending`.
+- The requests stay when the view shows another page. The server keeps the latest
+  1000 requests of a view.
+- The server keeps the headers and bodies of the requests of a view that has an
+  owner (§6.7): of the headers of a request and of those of its answer the first
+  64 KiB each, where a header counts for 64 bytes beside its name and value, and of
+  either body the first MiB. It keeps 32 MiB for a view: the headers and bodies of
+  the oldest requests go to make room. A request of a view without an owner has
+  neither. The `body` of a request that is `pending` is what has come of it.
+- The requests of a view are numbered from 1 in the order they began. `since`,
+  `limit`, `next`, `total` and `dropped` are as in §6.8, with requests for messages.
+  With `id`, `requests` has the request of that number, `total` is 1 and `dropped`
+  is 0; an `id` that the view has not had, and one that the server no longer keeps,
+  is an `error`.
+- A request that is listed while it is `pending` is not listed again when it ends:
+  `id` gives how it ended.
+- `id`, `since` and `limit` are whole numbers, `limit` at least 1, and `id` comes
+  without the other two; anything else is an `error`.
 
 ## 7. Dialogs and pickers
 

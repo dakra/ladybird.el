@@ -17,6 +17,7 @@ python3 -I "$CHECKS_DIR/control-input.py" "$SOCKET" || fail "control-input"
 python3 -I "$CHECKS_DIR/control-own.py" "$SOCKET" || fail "control-own"
 python3 -I "$CHECKS_DIR/control-pickers.py" "$SOCKET" || fail "control-pickers"
 python3 -I "$CHECKS_DIR/control-frames.py" "$SOCKET" || fail "control-frames"
+python3 -I "$CHECKS_DIR/control-network.py" "$SOCKET" || fail "control-network"
 
 # The tool, without a client.
 CONTROL=(python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$SOCKET")

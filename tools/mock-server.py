@@ -72,10 +72,11 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       "console_messages", "console_load_errors",
                       "control_popups", "control_input",
                       "control_own_views", "shut_down",
-                      "control_pickers" and "control_downloads" out of the
-                      welcome's features, reject control connections and
-                      ignore request_console, press, hover and the request
-                      of a history
+                      "control_pickers", "control_downloads" and
+                      "network_requests" out of the welcome's features,
+                      reject control connections and ignore
+                      request_console, request_network, press, hover and
+                      the request of a history
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -99,14 +100,18 @@ The console messages of a view (protocol section 6.8) are those that
 mock://console, mock://console-error and mock://console-load-error, a
 page with a resource that is not there, made in it, which stay as long
 as the view; none is dropped.
+The network requests of a view (protocol section 6.10) are those of
+mock://network, a page that asks for mock://data.json and gets it and
+sends mock://save something that gets no answer, and the one of
+mock://console-load-error; none is dropped.
 At most 8 connections wait for their hello; a ninth closes the oldest.
 A second hello of the client is answered with an error.
 
 Loading a mock:// URL makes the server emit a request or event:
 mock://alert, confirm, prompt, beforeunload, select, file, files, color,
 date, permission, permission-cancel, external, context, popup, crash,
-hover, favicon, console, console-error, console-load-error, clipboard,
-background, error, close.
+hover, favicon, console, console-error, console-load-error, network,
+clipboard, background, error, close.
 mock://close-later closes its view half a second after it loads.
 
 mock://popup opens a view at mock://popped, as a page that opens a
@@ -359,6 +364,7 @@ class View:
         self.next_ref = 1
         self.loads = 0
         self.console = []  # the messages, as console_messages has them
+        self.network = []  # the requests, as network_requests has them with an id; "kept" is for an owner
         self.bands = []  # (x, y, w, h, flags) of the frame's bands not sent
         self.resize(width, height, dpr)
 
@@ -538,7 +544,8 @@ def outline_part(text, offset, limit):
 # is answered with done.
 CONTROL_REQUESTS = {"request_views", "request_downloads", "create_view", "eval", "click", "fill", "press", "hover",
                     "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
-                    "request_source", "request_selection", "request_console", "request_snapshot",
+                    "request_source", "request_selection", "request_console", "request_network",
+                    "request_snapshot",
                     "request_browsing_history", "shut_down", "select_closed", "file_picker_closed",
                     "color_picker_closed", "date_picker_closed", "permission_closed", "external_url_closed"}
 # The keys that a press can name, beside any one character.
@@ -786,7 +793,8 @@ class Server:
                                              ("shut_down", self.args.no_control or self.args.no_shut_down),
                                              ("control_pickers", self.args.no_control),
                                              ("control_downloads", self.args.no_control or self.args.no_downloads),
-                                             ("elements_in_frames", self.args.no_elements))
+                                             ("elements_in_frames", self.args.no_elements),
+                                             ("network_requests", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -912,6 +920,36 @@ class Server:
                    "messages": [{name: value for name, value in message.items()
                                  if (name, value) != ("url", view.url)} for message in wanted[-limit:]],
                    "next": len(view.console), "total": len(wanted), "dropped": 0})
+
+    def on_request_network(self, _client, m):
+        view = None if self.args.no_control else self.view_of(m)
+        if not view:
+            return
+        number, since, limit = m.get("id"), m.get("since", 0), m.get("limit", 100)
+        if (m.get("request") is None or any(type(each) is not int or each < 0 for each in (number or 0, since, limit))
+                or limit < 1 or ("id" in m and (number is None or "since" in m or "limit" in m))):
+            self.tell({"type": "error", "view": view.id, **self.request_of(m), "message":
+                       "request_network needs a request" if m.get("request") is None else
+                       "request_network needs a whole number for id, or whole numbers for since and limit, and a"
+                       " limit of at least 1"})
+            return
+        if "id" in m and not 1 <= number <= len(view.network):
+            self.tell({"type": "error", "view": view.id, "request": m["request"],
+                       "message": f"the view has had no request {number}"})
+            return
+        wanted = view.network[number - 1:number] if "id" in m else view.network[since:]
+        self.tell({"type": "network_requests", "view": view.id, "request": m["request"],
+                   "requests": [{**{name: value for name, value in request.items()
+                                    if name != "kept" and (name, value) != ("page", view.url)},
+                                 **(request["kept"] if "id" in m and view.owner is not None else {})}
+                                for request in wanted[-limit:]],
+                   "next": len(view.network), "total": len(wanted), "dropped": 0})
+
+    def note_request(self, view, method, url, initiator, kept, **fields):
+        """Keep a request that VIEW's page made.  KEPT is what the server keeps of it for a view with an owner."""
+        view.network.append({"id": len(view.network) + 1, "method": method, "url": url, "initiator": initiator,
+                             "time": int(time.time() * 1000), "page": view.url, **fields, "duration": 1,
+                             "kept": {"request_headers": [["Accept", "*/*"]], **kept}})
 
     def on_wait_for_load(self, client, m):
         view = None if self.args.no_control else self.view_of(m)
@@ -1506,6 +1544,16 @@ class Server:
             self.tell({"type": "console", "view": v, **message})
             where = {"file": view.url, "line": 1, "column": 1} if name == "console-error" else {}
             view.console.append({**message, "time": int(time.time() * 1000), "url": view.url, **where})
+            if name == "console-load-error":
+                self.note_request(view, "GET", "mock://missing.js", "script",
+                                  {"response_headers": [["Content-Type", "text/plain"]], "body": "gone"},
+                                  status=404, mime="text/plain", size=4)
+        elif name == "network":
+            self.note_request(view, "GET", "mock://data.json", "fetch",
+                              {"response_headers": [["Content-Type", "application/json"]], "body": '{"ok": true}'},
+                              status=200, mime="application/json", size=12)
+            self.note_request(view, "POST", "mock://save", "fetch", {"request_body": '{"id": 7}'},
+                              size=0, error="Unable to connect")
         elif name == "clipboard":
             self.tell({"type": "clipboard", "view": v, "text": "mock clipboard"})
         elif name == "background":
@@ -2829,7 +2877,7 @@ def selftest_hints(serve, hello):
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
-                                   "control_downloads", "elements_in_frames"]
+                                   "control_downloads", "elements_in_frames", "network_requests"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3234,6 +3282,33 @@ def selftest_control(hello):
     assert control.ask({"type": "request_console", "view": added, "since": 3})["messages"] == []
     assert "whole numbers" in control.ask({"type": "request_console", "view": added, "limit": 0})["message"]
     assert control.ask({"type": "request_console", "view": view})["next"] == 0
+    # The network requests of a view are numbered too, and one of a view with an owner has its headers and bodies.
+    assert "network_requests" in control.welcome["features"]
+    network = control.ask({"type": "request_network", "view": added})
+    assert [(r["id"], r["method"], r["url"], r["status"], r["page"]) for r in network["requests"]] == [
+        (1, "GET", "mock://missing.js", 404, "mock://console-load-error")], network
+    assert (network["next"], network["total"], network["dropped"]) == (1, 1, 0), network
+    assert control.ask({"type": "load", "view": added, "url": "mock://network"})["type"] == "done"
+    network = control.ask({"type": "request_network", "view": added, "since": 1})
+    assert network["requests"] == [
+        {"id": 2, "method": "GET", "url": "mock://data.json", "initiator": "fetch", "time": network["requests"][0]["time"],
+         "status": 200, "mime": "application/json", "size": 12, "duration": 1},
+        {"id": 3, "method": "POST", "url": "mock://save", "initiator": "fetch", "time": network["requests"][1]["time"],
+         "size": 0, "error": "Unable to connect", "duration": 1}], network
+    assert (network["next"], network["total"]) == (3, 2), network
+    assert len(control.ask({"type": "request_network", "view": added, "limit": 1})["requests"]) == 1
+    one = control.ask({"type": "request_network", "view": added, "id": 2})
+    assert one["total"] == 1 and one["requests"][0]["body"] == '{"ok": true}', one
+    assert one["requests"][0]["request_headers"] == [["Accept", "*/*"]], one
+    assert control.ask({"type": "request_network", "view": added, "id": 3})["requests"][0]["request_body"] == '{"id": 7}'
+    assert control.ask({"type": "request_network", "view": added, "id": 4})["message"] == "the view has had no request 4"
+    for fields in ({"id": 2, "limit": 1}, {"id": 2, "limit": "x"}, {"id": None}, {"id": "2"}, {"since": "x"}):
+        assert "whole number" in control.ask({"type": "request_network", "view": added, **fields})["message"], fields
+    assert "whole number" in control.ask({"type": "request_network", "view": added, "limit": 0})["message"]
+    # NB: The view that the client made has no owner.
+    assert control.ask({"type": "load", "view": view, "url": "mock://network"})["type"] == "done"
+    assert "request_headers" not in control.ask({"type": "request_network", "view": view, "id": 1})["requests"][0]
+    assert control.ask({"type": "load", "view": view, "url": "mock://one"})["type"] == "done"
     assert control.ask({"type": "load", "view": added, "url": "mock://unreachable"})["type"] == "done"
     failed = control.ask({"type": "wait_for_load", "view": added})
     assert failed["type"] == "error" and failed["message"].startswith("the page could not be loaded: "), failed
