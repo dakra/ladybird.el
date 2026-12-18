@@ -200,6 +200,8 @@ assert error("hover") == "a selector or a ref is needed"
 assert error("hover", selector="#asks") == "a dialog holds the page up; dialog_closed answers it"
 asked = control.ask({"type": "request_views"})["views"]
 done("dialog_closed", id=[v for v in asked if v["view"] == view][0]["dialog"]["id"], accepted=True)
+# The pointer rests there: the page would ask again when it is laid out anew and the element comes back under it.
+assert value("document.getElementById('asks').onmouseover = null") is None
 assert error("hover", selector="#deep", timeout=300) == "nothing that matches #deep shows, after 300 ms"
 
 # A view that no client is shown takes a new size.
