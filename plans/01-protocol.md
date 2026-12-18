@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -534,15 +534,16 @@ Rules:
 
 ### 6.3 Elements
 
-These act on an element that a CSS selector finds, once it is there. A server that
-implements them lists `"elements"` in `welcome.features` (§2).
+These act on an element that a CSS selector finds, once it is there, or that the `ref`
+of a snapshot names (§6.9). A server that implements them lists `"elements"` in
+`welcome.features` (§2).
 
 | Client → server | Fields | Meaning |
 | --- | --- | --- |
-| `wait_for` | `view`, `request`, `selector`, `timeout` (optional, as in §6.2) | Wait until an element shows |
+| `wait_for` | `view`, `request`, `selector` or `ref`, `timeout` (optional, as in §6.2) | Wait until an element shows |
 | `click` | as `wait_for` | Click it |
 | `fill` | as `wait_for`, and `text` | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected |
-| `screenshot` | `view`, `request`, `kind` `"element"`, `selector`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
+| `screenshot` | `view`, `request`, `kind` `"element"`, `selector` or `ref`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
@@ -560,6 +561,13 @@ Rules:
 - `selector` is looked up in the active top-level document, not in its frames or shadow
   roots. The element is the first match, in document order, that shows: it has a box that
   is not empty and is not hidden by `visibility`.
+- With `"snapshot"` (§2) a message has `ref` in place of `selector`: the element is the
+  one that the ref names, also one in a shadow root, and the rules are those of an
+  element that a selector found, so the server waits for one that does not show. A
+  message with both or with neither, and a `ref` that is not one, is an `error` at
+  once, and so is a ref whose element is not in the active top-level document, as
+  after the page went to another: the `error` says to take a new snapshot. Such an
+  element is not looked for in the next document.
 - The server looks until there is an element it can act on, or `timeout` is over; the
   `error` then says what was in the way: nothing matched, no match showed, the element was
   disabled, covered or read-only, or a dialog (§7) or a script that waits held the page
@@ -735,7 +743,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -752,7 +760,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
-| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
+| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 
 | Server → client | Fields | Meaning |
@@ -830,8 +838,8 @@ Rules:
   ```
 - A dialog of the view that holds its page up (§6.3) is in the way of what needs a
   script of the page or a new picture of it: an `eval`, a `click`, a `fill`, a
-  `wait_for`, and a `screenshot` other than a `visible` one of a view that the client
-  shows. With `"answer_state"` they are an `error` whose `message` names
+  `wait_for`, a `request_snapshot`, and a `screenshot` other than a `visible` one of a
+  view that the client shows. With `"answer_state"` they are an `error` whose `message` names
   `dialog_closed`, in place of the wait: at once for one that comes while the dialog
   holds the page up, and for one that still waits when the dialog comes to hold the
   page up, 300 ms after it opened, then. So it is for the `eval` whose script opened
@@ -913,6 +921,110 @@ Rules:
   answered, as that cache can for a failed answer that it may keep, and one for a
   `file:` URL; and of the load of the page of the view or of a frame: how that of the
   view ended is its `status` or `load_error` (§6.7).
+
+### 6.9 Snapshots
+
+A server that lists `"snapshot"` in `welcome.features` (§2) answers with an outline of
+a page as it is now: what its accessibility tree has, a line for each element and each
+piece of text, and for each element a `ref` that the messages of §6.3 take in place of
+a selector. That is how a control connection (§6.7) sees what is on a page and names
+what it acts on; the client can ask too.
+
+| Client → server | Fields | Meaning |
+| --- | --- | --- |
+| `request_snapshot` | `view`, `request`, `selector` or `ref` (optional), `offset` (optional, 0), `limit` (optional, 16000), `timeout` (optional, as in §6.2) | Answer `snapshot` |
+
+| Server → client | Fields | Meaning |
+| --- | --- | --- |
+| `snapshot` | `view`, `request`, `text`, `total`, `next` (optional) | The outline, or a part of it |
+
+```json
+{"type":"request_snapshot","view":1,"request":4}
+{"type":"snapshot","view":1,"request":4,"total":495,"text":"banner ref=e1\n  link \"Home\" ref=e2 url=\"/\"\nmain ref=e3\n  …"}
+{"type":"fill","view":1,"request":5,"ref":"e7","text":"Ada"}
+{"type":"click","view":1,"request":6,"ref":"e12"}
+```
+
+`text` of that answer, as it reads:
+
+```
+banner ref=e1
+  link "Home" ref=e2 url="/"
+main ref=e3
+  heading "Sign in" ref=e4 level=1
+  form ref=e5
+    text "Name"
+    textbox "Name" ref=e6 editable required
+    textbox "Email" ref=e7 value="ada@example.org" editable
+    checkbox "Remember me" ref=e8 checked
+    combobox "Colour" ref=e9
+      option "Red" ref=e10
+      option "Green" ref=e11 selected
+    button "Send" ref=e12
+  paragraph ref=e13
+    text "No account?"
+    link "Register" ref=e14 url="https://accounts.example.org/new"
+```
+
+A line is an element or text, and what is in an element follows it, two spaces further
+in. The line of an element has, with a space between them:
+
+| Part | Meaning |
+| --- | --- |
+| role | The ARIA role of the element, as `link`, `button`, `textbox`, `heading` or `generic`; `iframe` for a frame. For an element without a role the name of its tag, or `element` when that is `text` or has more in it than the letters `a` to `z`, digits and `-`; for an `input` without a role its type, as `password` and `file` |
+| name | In quotes, the accessible name of the element when it has one; else the text in it, when text is all that is in it; else, for an `input` and a `textarea`, its placeholder |
+| `ref=` | The ref of the element: `e` and a number |
+| `level=` | The level of a heading, or the `aria-level` of an item of a tree, a row or an item of a list |
+| `url=` | In quotes, where a link leads: the whole URL, or without its origin when that is the page's, as `"/about"`, or only its fragment when it leads into the document of the page, as `"#top"` |
+| `value=` | What a field holds, in quotes, which for a password is a `●` for each character; for a slider, a spin button, a progress bar and a meter their number, without quotes |
+| states | Of `checked`, `mixed`, `pressed`, `expanded`, `collapsed`, `selected`, `focused`, `disabled`, `editable`, `readonly`, `required` and `invalid` those that hold, in this order |
+
+The line of text is `text` and the text in quotes. In quotes a `"` and a `\` have a `\`
+before them, a run of whitespace and control characters is one space, with none at
+either end, and a surrogate without its pair is U+FFFD. Whitespace and control
+characters are U+0000 to U+0020, U+007F to U+00A0, U+2028 and U+2029. So what a page
+names an element, writes as text or links to puts no line into the outline: a line ends
+with U+000A, and nothing else in the outline ends one.
+
+Rules:
+
+- The outline is that of the active top-level document. With `selector` or `ref` it
+  is that of the element that they find, with what is in it, and the rules for finding
+  it are those of §6.3: the server looks until the element shows or `timeout` is over.
+- Not in the outline is what the accessibility tree leaves out: what is not rendered,
+  as with `display: none`, `visibility: hidden`, the `hidden` attribute, in a `details`
+  that is closed and in a `dialog` that is not open; what has `aria-hidden`; an image
+  with an empty `alt`; an `input` of the type `hidden`. So is an element without a
+  role and without an ARIA attribute, as one of a tag that HTML does not have: what is
+  in it is listed in its place. What is rendered where no one sees it is in the
+  outline: out of the viewport, clipped, or with an opacity of 0.
+- An element of the role `generic` without a name is not listed, as most `div` and
+  `span`: what is in it is listed in its place. One that a user acts on is listed: it
+  has a state, can have the focus, or has an `onclick` attribute. An element that only
+  holds others, as a `paragraph`, a `row` or a `listitem`, is not listed when it has no
+  name and nothing in it is listed.
+- Text is listed where the line of the element it is in does not have it, as the name
+  or the value. Pieces of text side by side in a line of the page are one line of the
+  outline. A `row`, a cell and a header of a table have no name when an element in
+  them is listed.
+- What is in a shadow root is in the outline, in the place of its host's content. A
+  frame is one line, without its document.
+- Every line of an element has a ref. An element keeps its ref from one snapshot to the
+  next while the view shows its document, and a view gives no ref a second time: the
+  ref of an element that has left the document, and one from a document that the view
+  no longer shows, name nothing (§6.3). The refs of two views are not told apart: a ref
+  names an element of the view that the message names.
+- `text` is cut: it begins `offset` bytes into the UTF-8 of the outline and has at most
+  `limit` bytes of it, and never more than 16 MiB. It ends with a whole line, without
+  the line end, unless one line alone is longer: that is cut between two characters,
+  and a `limit` below the length of a character gives that character. `total` is how
+  many bytes the outline has. `next` is there when the outline goes on after `text`: the `offset` of the rest.
+  The outline is made anew for each message, so after a change of the page the rest
+  may not join what came before.
+- `offset` and `limit` are whole numbers, `limit` at least 1; anything else is an
+  `error`, as are a `selector` that is no string, and what is an `error` in §6.3.
+- The outline is not made while a script of the page waits (§6.3): the message waits
+  for a dialog (§7) as a `wait_for` does (§6.3, §6.7).
 
 ## 7. Dialogs and pickers
 

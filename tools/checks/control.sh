@@ -11,6 +11,7 @@ python3 -I "$CHECKS_DIR/control-ends.py" "$SOCKET" "$(page eval.html)" || fail "
 python3 -I "$CHECKS_DIR/control-clicks.py" "$SOCKET" "file://$CHECKS_DIR/pages" || fail "control-clicks"
 python3 -I "$CHECKS_DIR/control-loads.py" "$SOCKET" "file://$CHECKS_DIR/pages" || fail "control-loads"
 python3 -I "$CHECKS_DIR/control-console.py" "$SOCKET" || fail "control-console"
+python3 -I "$CHECKS_DIR/control-snapshot.py" "$SOCKET" || fail "control-snapshot"
 
 # The tool, without a client.
 CONTROL=(python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$SOCKET")

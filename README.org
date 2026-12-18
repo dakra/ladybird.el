@@ -924,9 +924,9 @@ python3 -I tools/ladybird-control.py '{"type":"create_view","url":"https://examp
     '{"type":"screenshot","kind":"full"}' '{"type":"close_view"}'
 #+end_src
 
-=--help= lists the messages: open, load and close pages, run JavaScript, click, fill, wait
-for an element, read the source, the selection and the console, take screenshots, answer
-dialogs.  An error ends the program with status 1.
+=--help= lists the messages: open, load and close pages, read the outline of a page, run
+JavaScript, click, fill, wait for an element, read the source, the selection and the
+console, take screenshots, answer dialogs.  An error ends the program with status 1.
 
 It sees all pages of the server, also those open in Emacs, and what it does there shows.
 A page it opens is hidden, and while Emacs is connected it gets no buffer:
@@ -984,6 +984,46 @@ for a while, and then a reload in that time may give no message for it.  The con
 Emacs shows these messages as well.  This needs a server that lists the
 =console_load_errors= feature.
 
+=request_snapshot= answers with the outline of the page, which tells what is in it without
+a screenshot or its HTML: a line for each element, indented under the one it is in, with
+its role, its name, a =ref= and its state, and a line for each text.  The tool prints the
+outline as it is, and the rest of the answer as a line of JSON after it:
+
+#+begin_example
+banner ref=e1
+  link "Home" ref=e2 url="/"
+main ref=e3
+  heading "Sign in" ref=e4 level=1
+  form ref=e5
+    text "Name"
+    textbox "Name" ref=e6 editable required
+    textbox "Email" ref=e7 value="ada@example.org" editable
+    checkbox "Remember me" ref=e8 checked
+    button "Send" ref=e9
+{"type": "snapshot", "view": 3, "total": 290, "url": "https://example.org/", ...}
+#+end_example
+
+=click=, =fill=, =wait_for= and a =screenshot= of an element take such a =ref= in place of a
+=selector=, as ={"type":"click","ref":"e9"}=.  A ref names its element in every snapshot
+for as long as the element is in the page, and it reaches what a selector does not, such
+as a button in a shadow root.  Once the page has gone to another, its refs are an error
+that says to take a new snapshot.
+
+The outline is what the page tells a screen reader.  What is hidden from that has no
+line, such as an element with =display: none= or =aria-hidden= and what a closed =details=
+holds; what is off screen or transparent has one.  A =div= or a =span= without a name has
+none either, and what is in it is listed in its place, unless it has an =onclick=
+attribute or can have the focus.  One that only a script makes a button, with a listener,
+therefore looks like text, and a =selector= clicks it; so does an element of a tag of the
+page's own, such as =<my-button>=, that has no =role=.  A frame is one line, without the
+page in it.  A ref is of its page: the same ref in another page is another element.
+
+The answer has the first 16000 bytes of the outline, or as many as =limit= says, and ends
+with a whole line, unless one line alone is longer.  =total= says how long the outline is, and when it goes on, =next= is the
+=offset= of the =request_snapshot= for what follows.  With a =selector= or a =ref= the outline
+is that of one element and what is in it.  This needs a server that lists the =snapshot=
+feature.
+
 A =click= is answered when the page has had it and, when it leads to another page, when
 that page has loaded: the next message meets the new page, without a =wait_for_load= in
 between.  That holds for a link, for a button that submits a form and for one whose script
@@ -1000,7 +1040,8 @@ the click would have: for the script behind the dialog and the page it leads to.
 
 Once the dialog has been open for 300 ms, a message that needs the page to run a script
 or to draw is an error, which says that a dialog holds the page up: =eval=, =click=, =fill=,
-=wait_for=, and a =screenshot= of a hidden page, of a =full= page or of an element.  A script
+=wait_for=, =request_snapshot=, and a =screenshot= of a hidden page, of a =full= page or of an
+element.  A script
 of an =eval= that opens a dialog itself is such an error too; it goes on when the dialog is
 answered, and its value is lost.  =request_source= and =request_selection= are answered.
 With a server that does not list the =answer_state= feature, =eval=, =click=, =fill= and

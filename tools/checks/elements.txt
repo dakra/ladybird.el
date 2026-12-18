@@ -67,11 +67,19 @@ expect error request=26 "message=what #box finds is neither a text field nor a s
 {"type":"fill","request":27,"selector":"#q"}
 expect error request=27 "message=fill needs a text"
 {"type":"wait_for","request":28}
-expect error request=28 "message=a selector is needed"
+expect error request=28 "message=a selector or a ref is needed"
 {"type":"click","selector":"#q"}
 expect error "message=click needs a request"
 {"type":"fill","request":38,"selector":"#steal","text":"x"}
 expect error request=38 "message=what #steal finds does not keep the focus"
+
+# The client gets an outline as a control connection does, and names an element by its ref (protocol section 6.9).
+{"type":"request_snapshot","request":48,"selector":"#off"}
+expect snapshot request=48 "text=button \"off\" ref=e1" total=19
+{"type":"wait_for","request":49,"ref":"e1"}
+expect done request=49
+{"type":"wait_for","request":50,"ref":"e2"}
+expect error request=50 "message=e2 names no element of the page as it is now: take a new snapshot for the refs of the page"
 
 # Nothing is done while a dialog holds the page up.
 {"type":"eval","request":39,"source":"setTimeout(() => { alert('wait'); log.push('closed ' + q.value); }, 0); 0"}

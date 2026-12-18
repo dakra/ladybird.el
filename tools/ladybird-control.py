@@ -6,7 +6,8 @@
 MESSAGE is a JSON object, a request of plans/01-protocol.md section 6.7;
 without any, they are read from standard input, one in a line.  Each is sent
 once the one before is answered, and its answer is printed as a line of JSON.
-An "error" ends the program with status 1.
+The "text" of a "snapshot" is printed as it is, before the line with the rest
+of that answer.  An "error" ends the program with status 1.
 
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
@@ -16,8 +17,8 @@ An answer about a page that is open has its "url" and "title", whether it is
 "loading", the "dialog" that is open in it or null, the "status" or
 "load_error" of its load, and how many "errors" its console has had, which
 "request_console" shows.  Once a dialog has been open for 300 ms, "eval",
-"click", "fill", "wait_for" and most screenshots are an error;
-"dialog_closed" answers the dialog.
+"click", "fill", "wait_for", "request_snapshot" and most screenshots are an
+error; "dialog_closed" answers the dialog.
 
 Messages ("view" may be left out for the view of the answer before):
 
@@ -31,6 +32,16 @@ Messages ("view" may be left out for the view of the answer before):
                                               its HTTP "status", or an error
                                               when it could not be loaded or a
                                               dialog holds it up
+  {"type":"request_snapshot"}                 the outline of the page: a line
+                                              for each element with its role,
+                                              its name, its "ref" and its
+                                              state, and one for each text.
+                                              "selector" or "ref" for one
+                                              element with what is in it;
+                                              "limit":N for another number of
+                                              bytes than 16000, and "offset":N,
+                                              the "next" of an answer, for
+                                              what follows it
   {"type":"wait_for","selector":CSS}          wait until an element shows
   {"type":"click","selector":CSS}             answered when the page that the
                                               click leads to has loaded, or
@@ -58,10 +69,17 @@ Messages ("view" may be left out for the view of the answer before):
                                               Answered as a click is
   {"type":"request_browsing_history","limit":N}
 
+In place of "selector" a message takes "ref" with the ref of a snapshot, as
+"e12": it names that element for as long as it is in the page, also where no
+selector reaches, as in a shadow root.  After the page has gone to another,
+a ref is an error and a new snapshot gives those of the new page.
+
 The messages that wait take a "timeout" in milliseconds, 30000 by default.
 
   ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
       '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'
+  ladybird-control.py '{"type":"request_snapshot","view":3}' \\
+      '{"type":"click","ref":"e2"}' '{"type":"request_snapshot"}'
 """
 
 import argparse
@@ -102,6 +120,8 @@ def main():
         except (OSError, proto.Desync) as error:
             sys.exit(f"ladybird-control.py: {error}")
         del answer["request"]
+        if answer["type"] == "snapshot" and (outline := answer.pop("text")):
+            print(outline)
         print(json.dumps(answer, ensure_ascii=False), flush=True)
         if answer["type"] == "error":
             sys.exit(1)

@@ -52,7 +52,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       eval and complete, as a server that does not know them
                       does
   --no-elements       leave "elements" and "click_load" out of the welcome's
-                      features and ignore click, fill and wait_for
+                      features and ignore click, fill and wait_for; also
+                      leave out "snapshot" and ignore request_snapshot
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
@@ -144,6 +145,12 @@ Elements (protocol section 6.3): a selector that is empty or begins with
 0.3 seconds; "mock.checkbox" is no field to fill.  A click on "mock.link"
 loads mock://next, and its done comes when that has loaded, whatever its
 timeout.  Any other selector finds an element at once.
+
+Snapshots (protocol section 6.9): every page has the outline that the
+protocol shows, whose refs go on from those that the view gave before.  A
+"ref" of it names an element at once, and its outline is its line with
+those below it; after a load the refs name nothing.  With a "selector" the
+outline is the whole one, once the selector finds an element.
 
 A load, which takes 0.2 seconds, and a view being created send
 load_finished after the state, unless the load was stopped.
@@ -320,6 +327,8 @@ class View:
         # The requests of the evals that have no answer yet, each under an object of its own.
         self.evals = {}
         self.waits = {}  # those of the clicks, fills and wait_fors
+        self.refs = None  # the refs of the page's outline, once a snapshot gave them
+        self.next_ref = 1
         self.loads = 0
         self.console = []  # the messages, as console_messages has them
         self.bands = []  # (x, y, w, h, flags) of the frame's bands not sent
@@ -443,11 +452,61 @@ class ControlRequest:
         self.request = request
 
 
+# The outline of every page, which protocol section 6.9 shows.
+OUTLINE = """banner ref=e1
+  link "Home" ref=e2 url="/"
+main ref=e3
+  heading "Sign in" ref=e4 level=1
+  form ref=e5
+    text "Name"
+    textbox "Name" ref=e6 editable required
+    textbox "Email" ref=e7 value="ada@example.org" editable
+    checkbox "Remember me" ref=e8 checked
+    combobox "Colour" ref=e9
+      option "Red" ref=e10
+      option "Green" ref=e11 selected
+    button "Send" ref=e12
+  paragraph ref=e13
+    text "No account?"
+    link "Register" ref=e14 url="https://accounts.example.org/new\""""
+
+
+def whole_number(value, least=0):
+    """Whether VALUE is a count as the server takes one: a whole number, however it is written, below 2**64."""
+    return (type(value) is int or type(value) is float and value.is_integer()) and least <= value < 2 ** 64
+
+
+def outline_part(text, offset, limit):
+    """Return TEXT, the part of it that a snapshot with OFFSET and LIMIT has, and where the rest begins.
+
+    TEXT is the UTF-8 of an outline.  The part has at most LIMIT bytes and ends with a whole line, or between two
+    characters when one line alone is longer; nothing follows the last part.
+    """
+    def in_a_character(at):
+        return at < len(text) and text[at] & 0xC0 == 0x80
+    begin = min(offset, len(text))
+    while in_a_character(begin):
+        begin += 1
+    if len(text) - begin <= limit:
+        return text, text[begin:], None
+    end = text.rfind(b"\n", begin, begin + limit + 1)
+    if end >= 0:
+        return text, text[begin:end], end + 1
+    end = begin + limit
+    while end > begin and in_a_character(end):
+        end -= 1
+    if end == begin:
+        end += 1
+        while in_a_character(end):
+            end += 1
+    return text, text[begin:end], end
+
+
 # What a control connection may send: what has an answer of its own, and what
 # is answered with done.
 CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "wait_for",
                     "wait_for_load", "screenshot", "request_source", "request_selection",
-                    "request_console", "request_browsing_history"}
+                    "request_console", "request_snapshot", "request_browsing_history"}
 CONTROL_COMMANDS = {"close_view", "dialog_closed", "load", "load_html", "reload", "stop"}
 
 
@@ -682,7 +741,8 @@ class Server:
                                              ("load_result", self.args.no_control),
                                              ("answer_state", self.args.no_control),
                                              ("console_messages", self.args.no_control),
-                                             ("console_load_errors", self.args.no_control))
+                                             ("console_load_errors", self.args.no_control),
+                                             ("snapshot", self.args.no_elements))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1100,6 +1160,7 @@ class Server:
             return
         self.cancel_hints(view)
         self.fail_evals(view, "the page went to another document")
+        view.refs = None
         view.loads += 1
         load = view.loads
         view.url = url
@@ -1722,19 +1783,44 @@ class Server:
             self.tell({"type": "error", "view": view.id, "request": request,
                        "message": message})
 
+    def outline_of(self, view):
+        """Return the lines of the outline of VIEW's page, which have its refs."""
+        if view.refs is None:
+            count = len(re.findall(r" ref=e", OUTLINE))
+            view.refs = range(view.next_ref, view.next_ref + count)
+            view.next_ref += count
+        return re.sub(r"(?<= ref=e)\d+", lambda number: str(view.refs[int(number[0]) - 1]), OUTLINE).split("\n")
+
+    def snapshot(self, view, m):
+        lines = self.outline_of(view)
+        if "ref" in m:
+            # The line of the element, and those that are further in.
+            first = next(index for index, line in enumerate(lines) if f" ref=e{int(m['ref'][1:])} " in line + " ")
+            depth = len(lines[first]) - len(lines[first].lstrip())
+            last = next((index for index in range(first + 1, len(lines))
+                         if len(lines[index]) - len(lines[index].lstrip()) <= depth), len(lines))
+            lines = [line[depth:] for line in lines[first:last]]
+        text, part, following = outline_part("\n".join(lines).encode(), int(m.get("offset", 0)),
+                                             int(m.get("limit", 16000)))
+        self.tell({"type": "snapshot", "view": view.id, "request": m["request"], "text": part.decode(),
+                   "total": len(text), **({} if following is None else {"next": following})})
+
     def on_element(self, client, m):
         kind = m.get("type")
         view = None if self.args.no_elements and kind != "screenshot" else self.view_of(m)
         if not view:
             return
-        request, selector = m.get("request"), m.get("selector")
+        request, selector, ref = m.get("request"), m.get("selector"), m.get("ref")
+        is_snapshot = kind == "request_snapshot"
 
         def fail(message):
             self.tell({"type": "error", "view": view.id, **self.request_of(m),
                        "message": message})
 
         def found():
-            if kind == "screenshot":
+            if is_snapshot:
+                self.snapshot(view, m)
+            elif kind == "screenshot":
                 self.on_screenshot(client, {**m, "kind": "full"})
             elif kind == "click" and selector == "mock.link":
                 self.navigate(view, "mock://next")
@@ -1754,10 +1840,26 @@ class Server:
                 self.tell({"type": "done", "view": view.id, "request": request})
         if request is None:
             fail(f"{kind} needs a request")
-        elif not isinstance(selector, str):
-            fail("a selector is needed")
+        elif "ref" in m and "selector" in m:
+            fail("a selector or a ref is needed, not both")
+        elif "ref" in m and not (isinstance(ref, str) and re.fullmatch("e[0-9]+", ref) and int(ref[1:]) < 2 ** 64):
+            fail("a ref is e and a number, as a snapshot gives it")
+        elif is_snapshot and "selector" in m and not isinstance(selector, str):
+            fail("the selector is not a string")
+        elif "ref" not in m and not is_snapshot and not isinstance(selector, str):
+            fail("a selector or a ref is needed")
         elif kind == "fill" and not isinstance(m.get("text"), str):
             fail("fill needs a text")
+        elif is_snapshot and not (whole_number(m.get("offset", 0)) and whole_number(m.get("limit", 1), 1)):
+            fail("request_snapshot needs whole numbers for offset and limit, and a limit of at least 1")
+        elif "ref" in m:
+            if view.refs is not None and int(ref[1:]) in view.refs:
+                found()
+            else:
+                fail(f"e{int(ref[1:])} names no element of the page as it is now: "
+                     "take a new snapshot for the refs of the page")
+        elif selector is None:
+            found()
         elif not selector or selector.startswith("["):
             fail(f"{selector} is not a selector")
         elif kind == "fill" and selector == "mock.checkbox":
@@ -1780,7 +1882,7 @@ class Server:
         else:
             found()
 
-    on_click = on_fill = on_wait_for = on_element
+    on_click = on_fill = on_wait_for = on_request_snapshot = on_element
 
     # Hints
 
@@ -2542,7 +2644,7 @@ def selftest_hints(serve, hello):
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
-                                   "console_messages", "console_load_errors"]
+                                   "console_messages", "console_load_errors", "snapshot"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3022,6 +3124,71 @@ def selftest_elements(serve, hello):
     assert answer("error")["message"] == "[ is not a selector"
     ask("screenshot", 11, kind="element", selector="b")
     assert os.path.exists(answer("screenshot_saved")["path"])
+
+    # The outline of a page, the refs of which name its elements until the next load.
+    stale = "{} names no element of the page as it is now: take a new snapshot for the refs of the page"
+    ask("click", 20, ref="e2")
+    assert answer("error")["message"] == stale.format("e2")
+    ask("request_snapshot", 21)
+    assert answer("snapshot") == {"type": "snapshot", "view": view, "request": 21, "text": OUTLINE,
+                                  "total": len(OUTLINE)}
+    ask("request_snapshot", 22, ref="e09", offset=0.0, limit=1e3)
+    assert answer("snapshot")["text"] == ('combobox "Colour" ref=e9\n  option "Red" ref=e10\n'
+                                          '  option "Green" ref=e11 selected')
+    ask("request_snapshot", 23, selector="form", limit=42)
+    assert answer("snapshot") == {"type": "snapshot", "view": view, "request": 23, "total": len(OUTLINE),
+                                  "text": 'banner ref=e1\n  link "Home" ref=e2 url="/"', "next": 43}
+    ask("request_snapshot", 24, offset=43, limit=5)
+    assert answer("snapshot") == {"type": "snapshot", "view": view, "request": 24, "total": len(OUTLINE),
+                                  "text": "main ", "next": 48}
+    ask("request_snapshot", 25, offset=len(OUTLINE) + 9)
+    assert answer("snapshot") == {"type": "snapshot", "view": view, "request": 25, "total": len(OUTLINE), "text": ""}
+    for number, kind, fields in ((26, "click", {"ref": "e2"}), (27, "fill", {"ref": "e6", "text": "x"}),
+                                 (28, "wait_for", {"ref": "e14"})):
+        ask(kind, number, **fields)
+        assert answer("done")["request"] == number
+    ask("screenshot", 29, kind="element", ref="e12")
+    assert os.path.exists(answer("screenshot_saved")["path"])
+    for number, fields, message in (
+            (30, {"ref": "e015"}, stale.format("e15")),
+            (43, {"ref": "e\u0661"}, "a ref is e and a number, as a snapshot gives it"),
+            (44, {"offset": 2 ** 64}, "request_snapshot needs whole numbers for offset and limit, and a limit of at least 1"),
+            (31, {"ref": "e2", "selector": "a"}, "a selector or a ref is needed, not both"),
+            (32, {"ref": "2"}, "a ref is e and a number, as a snapshot gives it"),
+            (33, {"selector": 7}, "the selector is not a string"),
+            (34, {"selector": "["}, "[ is not a selector"),
+            (35, {"limit": 0}, "request_snapshot needs whole numbers for offset and limit, and a limit of at least 1"),
+            (36, {"offset": 1.5}, "request_snapshot needs whole numbers for offset and limit, and a limit of at least 1"),
+            (37, {"selector": "mock.missing", "timeout": 100}, "nothing matches mock.missing, after 100 ms")):
+        ask("request_snapshot", number, **fields)
+        assert answer("error") == {"type": "error", "view": view, "request": number, "message": message}
+    ask("click", 38)
+    assert answer("error")["message"] == "a selector or a ref is needed"
+    client.send({"type": "load", "view": view, "url": "mock://one"})
+    assert client.control("state")["loading"] is True
+    assert client.control("state")["loading"] is False
+    client.control("load_finished")
+    ask("fill", 39, ref="e6", text="x")
+    assert answer("error")["message"] == stale.format("e6")
+    ask("request_snapshot", 40, ref="e19")
+    assert answer("error")["message"] == stale.format("e19")
+    ask("request_snapshot", 41, limit=13)
+    assert answer("snapshot")["text"] == "banner ref=e15"[:13]
+    ask("request_snapshot", 42, ref="e19")
+    assert answer("snapshot")["text"].startswith('form ref=e19\n  text "Name"\n  textbox "Name" ref=e20 editable')
+
+    # A part of an outline ends with a whole line, or between two characters of a line that is longer.
+    lines = "é one\nzwei 😀\ndrei".encode()
+    assert outline_part(lines, 0, 100) == (lines, lines, None)
+    assert outline_part(lines, 0, len(lines) - 1) == (lines, "é one\nzwei 😀".encode(), 17)
+    assert outline_part(lines, 0, 6) == (lines, "é one".encode(), 7)
+    assert outline_part(lines, 0, 5) == (lines, "é on".encode(), 5)
+    assert outline_part(lines, 0, 1) == (lines, "é".encode(), 2)
+    assert outline_part(lines, 1, 3) == (lines, " on".encode(), 5)
+    assert outline_part(lines, 12, 3) == (lines, "😀".encode(), 16)
+    assert outline_part(lines, 13, 4) == (lines, b"", 17)
+    assert outline_part(lines, 17, 100) == (lines, b"drei", None)
+    assert outline_part(lines, 99, 1) == (lines, b"", None)
 
     # A wait goes on in the next document, and ends with the view.
     ask("wait_for", 12, selector="mock.missing")
