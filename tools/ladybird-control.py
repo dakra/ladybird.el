@@ -95,6 +95,8 @@ Messages ("view" may be left out for the view of the answer before):
                                               bytes than 16000, and "offset":N,
                                               the "next" of an answer, for
                                               what follows it
+                                              "covered_by" in the answer names
+                                              what lies over the whole page
   {"type":"wait_for","selector":CSS}          wait until an element shows
   {"type":"click","selector":CSS}             answered when the page that the
                                               click leads to has loaded, or

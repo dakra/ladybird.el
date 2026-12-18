@@ -1136,6 +1136,11 @@ With a =selector= or a =ref= the outline is that of one element: its line, also 
 outline of the page has none for it, as for a =div= without a role, which is =generic=, and
 below it what is in it.  This needs a server that lists the =snapshot= feature.
 
+When something lies over the whole page, such as a dialog or a consent message, the answer
+names it in =covered_by=, as ="dialog \"Cookies\" ref=e31"=, since nothing in the outline tells
+of it.  This needs a server that lists the =covered_by= feature.  The error for a click on
+an element that is covered names what lies over it in the same way.
+
 A =click= is answered when the page has had it and, when it leads to another page, when
 that page has loaded: the next message meets the new page, without a =wait_for_load= in
 between.  That holds for a link, for a button that submits a form and for one whose script

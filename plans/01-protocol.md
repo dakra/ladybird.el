@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -602,6 +602,28 @@ Rules:
   script that waits held the page up, or a frame gave no answer and no other document
   had the element. It goes on in the next document when the page goes to one. A control
   connection is told of a dialog of the view sooner (§6.7).
+- With `"covered_by"` (§2) the `error` of a `click` and a `hover` on a covered element names
+  what lies over it, as `e7 is covered by dialog "Cookies" ref=e31, after 5000 ms`: with
+  the role, the name and the `ref` of that element, written as in an outline (§6.9). The
+  name is the accessible one, or else the text of an element without another in it, or a
+  placeholder; one of more than 100 characters is cut and ends with `…`. What is named
+  shows (above) and does not have the covered element in it. It is, the first that there is:
+  - the modal `dialog` that is open in the document, or in one around its frame;
+  - the innermost dialog around what a click would hit in the middle of the element;
+  - when what a click would hit is a backdrop, which fills three quarters of the width and
+    of the height of the viewport and cannot be reached with the Tab key, what lies on
+    it, in its middle, at its edges or at one of 25 points spread over it: a dialog, in
+    the same outermost element or, on a backdrop without an element in it, anywhere; or
+    else, when that outermost element has no element in it, the outermost element there
+    that has one or is a frame;
+  - the outermost element around what a click would hit.
+
+  In place of an outermost element it is the frame in it that fills three quarters of its
+  width and of its height, when what is hit is in that frame.
+
+  Nothing is named where nothing lies over the element, as when the pointer goes through
+  it to what it is in, and where what lies over the frame that the element is in is in a
+  document that another process hosts.
 - A `selector` that is none, an element `fill` cannot fill, a `select` without the option,
   a `text` that is no value of an `input` whose value a user picks, and a field that
   does not keep the focus `fill` gives it are an `error` at once. So are a crash of
@@ -851,7 +873,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -1158,7 +1180,7 @@ what it acts on; the client can ask too.
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `snapshot` | `view`, `request`, `text`, `total`, `next` (optional) | The outline, or a part of it |
+| `snapshot` | `view`, `request`, `text`, `total`, `next` (optional), `covered_by` (optional) | The outline, or a part of it |
 
 ```json
 {"type":"request_snapshot","view":1,"request":4}
@@ -1270,6 +1292,14 @@ Rules:
   many bytes the outline has. `next` is there when the outline goes on after `text`: the `offset` of the rest.
   The outline is made anew for each message, so after a change of the page the rest
   may not join what came before.
+- With `"covered_by"` (§2) the answer with the outline of a page, in each part of it, has
+  `covered_by` when something lies over the page, as a consent message does: it names
+  that as the `error` for a covered element does (§6.3), as `dialog "Cookies" ref=e31`,
+  since nothing in the outline tells of it. That is when a modal `dialog` is open in the
+  top-level document; or when each of nine points, spread over the viewport, is in an
+  element of that document that is in the top layer or has the `position` `fixed` of
+  CSS, and one of these lies over an element that can have the focus, is in none of them
+  and could be seen without them. What lies over a part of the viewport is not told.
 - `offset` and `limit` are whole numbers, `limit` at least 1; anything else is an
   `error`, as are a `selector` that is no string, and what is an `error` in §6.3.
 - The outline is not made while a script waits (§6.3) in the process of the top-level

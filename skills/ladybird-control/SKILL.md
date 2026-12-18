@@ -67,6 +67,13 @@ and for no other.
   outline is that of one element, and its first line is the element that was found,
   with its ref.  A `canvas` and a `video` are one line each: a `screenshot` shows what
   is in them.
+- When the answer to `request_snapshot` has `covered_by`, something lies over the page, as
+  a cookie or consent message: it has the role, the name and the `ref` of that element,
+  and what is behind it cannot be clicked.  Take a snapshot of that `ref` and click the
+  button in it that declines or closes it.  A click that fails with `eN is covered by`
+  and an element, or `what SELECTOR finds is covered by`, tells the same of one element:
+  deal with the element that it names, or, when that is a control that the page has put
+  over the one you meant, click that.
 - The first word of a line of the outline is the role of the element, not its tag: the
   element of `main ref=e67` need not match the selector `main`.
 - A click on what does not show, as on a link in a menu that is closed, is the error

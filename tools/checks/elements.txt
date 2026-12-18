@@ -39,9 +39,17 @@ expect done request=14
 {"type":"eval","request":15,"source":"[scrollY > 1000, log.at(-1)].join('|')"}
 expect eval_result request=15 "value=true|bottom clicked"
 
+# The client gets an outline as a control connection does, and names an element by its ref (protocol section 6.9).
+{"type":"request_snapshot","request":48,"selector":"#go"}
+expect snapshot request=48 "text=button \"go\" ref=e1" total=18
+{"type":"wait_for","request":49,"ref":"e1"}
+expect done request=49
+{"type":"wait_for","request":50,"ref":"e2"}
+expect error request=50 "message=e2 names no element of the page as it is now: take a new snapshot for the refs of the page"
+
 # What is in the way is waited out, and named when the time is over.
 {"type":"click","request":16,"selector":"#covered","timeout":300}
-expect error request=16 "message=what #covered finds is covered, after 300 ms"
+expect error request=16 "message=what #covered finds is covered by generic ref=e2, after 300 ms"
 {"type":"click","request":17,"selector":"#off","timeout":300}
 expect error request=17 "message=what #off finds is disabled, after 300 ms"
 {"type":"wait_for","request":18,"selector":"#gone, #invisible","timeout":300}
@@ -82,14 +90,6 @@ expect error request=28 "message=a selector or a ref is needed"
 expect error "message=click needs a request"
 {"type":"fill","request":38,"selector":"#steal","text":"x"}
 expect error request=38 "message=what #steal finds does not keep the focus"
-
-# The client gets an outline as a control connection does, and names an element by its ref (protocol section 6.9).
-{"type":"request_snapshot","request":48,"selector":"#off"}
-expect snapshot request=48 "text=button \"off\" ref=e1" total=19
-{"type":"wait_for","request":49,"ref":"e1"}
-expect done request=49
-{"type":"wait_for","request":50,"ref":"e2"}
-expect error request=50 "message=e2 names no element of the page as it is now: take a new snapshot for the refs of the page"
 
 # The client presses a key and moves the pointer as a control connection does (protocol section 6.3).
 {"type":"fill","request":51,"selector":"#q","text":"o"}
