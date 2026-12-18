@@ -36,6 +36,12 @@ removes the directory of its socket:
 python3 -I DIR/ladybird-control.py --stop-server PATH
 ```
 
+The tool lists and reaches the pages that it opened, and those that they opened.  On a
+server that another agent uses too, give every run `--name` with a name of your own, so
+that its pages and yours stay apart.  In the user's browser the pages of the user are
+out of reach that way: `--all-views` is for the page that the user asks you to work on,
+and for no other.
+
 ## Working on a page
 
 - Send the messages of one step in one run, on standard input through a heredoc, where

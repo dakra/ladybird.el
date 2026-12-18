@@ -63,9 +63,13 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       ignore request_browsing_history
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
+  --no-own-views      leave "control_own_views" out of the welcome's features
+                      and the owner out of the views, and give every control
+                      connection all views
   --no-control        leave "control", "load_result", "answer_state",
                       "console_messages", "console_load_errors",
-                      "control_popups" and "control_input" out of the
+                      "control_popups", "control_input" and
+                      "control_own_views" out of the
                       welcome's features, reject control connections and
                       ignore request_console, press, hover and the request
                       of a history
@@ -325,6 +329,8 @@ class View:
         self.dpr = dpr
         self.visible = True
         self.opener = None  # the view whose page opened this one
+        # The name of the control connection that made the view or its opener, None for the client.
+        self.owner = None
         self.seq = 0
         self.in_flight = None
         self.seed = 0
@@ -453,6 +459,10 @@ class Client:
         self.viewport = (800, 600, 1.0)
         self.popups = False
         self.writing = False
+        # What the first control_hello of a control connection said: its name, and whether it has the views of that
+        # name only.
+        self.name = ""
+        self.own_views = False
 
 
 class ControlRequest:
@@ -762,7 +772,8 @@ class Server:
                                              ("console_load_errors", self.args.no_control),
                                              ("snapshot", self.args.no_elements),
                                              ("control_popups", self.args.no_control),
-                                             ("control_input", self.args.no_control or self.args.no_elements))
+                                             ("control_input", self.args.no_control or self.args.no_elements),
+                                             ("control_own_views", self.args.no_control or self.args.no_own_views))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -811,8 +822,9 @@ class Server:
             return
         self.tell({"type": "views", "request": m["request"],
                    "views": [{**view.describe(), "visible": bool(self.client and view.visible),
-                              "opener": view.opener, **self.state_for_control(view)}
-                             for view in self.views.values()]})
+                              "opener": view.opener, **({} if self.args.no_own_views else {"owner": view.owner}),
+                              **self.state_for_control(view)}
+                             for view in self.views.values() if self.reaches(m["request"], view)]})
 
     LOAD_ERROR = "Load failed: the mock cannot reach it"
 
@@ -912,6 +924,8 @@ class Server:
                         return
                     self.pending.remove(client)
                     self.controls.append(client)
+                    client.name = message.get("client") if isinstance(message.get("client"), str) else ""
+                    client.own_views = message.get("views") == "own" and not self.args.no_own_views
                     self.on_control_message(client, message)
                     continue
                 self.attach(client)
@@ -983,7 +997,7 @@ class Server:
                 self.command = None
             if request.client in self.controls:
                 view = self.views.get(obj.get("view"))
-                state = self.state_for_control(view) if view else {}
+                state = self.state_for_control(view) if view and self.reaches(request, view) else {}
                 self.send(request.client, {**obj, "request": request.request, **state})
         elif self.client and self.client.ready:
             self.send(self.client, obj)
@@ -996,8 +1010,15 @@ class Server:
         self.views[view.id] = view
         return view
 
+    def reaches(self, request, view):
+        """Return whether VIEW is one for who sent REQUEST: a control connection can have its own only."""
+        client = getattr(request, "client", None)
+        return not (client and client.own_views) or view.owner == client.name
+
     def view_of(self, message):
         view = self.views.get(message.get("view"))
+        if view and not self.reaches(message.get("request"), view):
+            view = None
         if not view:
             self.tell({"type": "error", "view": message.get("view"),
                        **self.request_of(message), "message": "unknown view"})
@@ -1165,6 +1186,9 @@ class Server:
         limit = m.get("limit")
         if not request:
             self.tell({"type": "error", "message": "request_browsing_history needs a request"})
+        elif getattr(m["request"], "client", None) and m["request"].client.own_views:
+            self.tell({"type": "error", **request,
+                       "message": "the browsing history is not for a connection that has its own views only"})
         elif not (type(limit) is int and 1 <= limit <= 2000):
             self.tell({"type": "error", **request,
                        "message": "request_browsing_history needs a limit from 1 to 2000"})
@@ -1435,6 +1459,7 @@ class Server:
         view = self.add_view("about:blank", opener.width, opener.height, opener.dpr)
         view.title = ""
         view.opener = opener.id
+        view.owner = opener.owner
         view.visible = shown
         self.tell({"type": "view_created" if shown else "view_added", "view": view.id, "opener": opener.id,
                    "url": view.url, "title": view.title, "width": view.width,
@@ -1510,6 +1535,7 @@ class Server:
         view.title = self.title_for(url)
         if isinstance(m.get("request"), ControlRequest):
             view.visible = False
+            view.owner = m["request"].client.name
             self.tell({"type": "view_added", **view.describe()})
         self.tell({"type": "view_created", "view": view.id, **request,
                    "url": view.url, "title": view.title, "width": view.width,
@@ -2713,7 +2739,7 @@ def selftest_hints(serve, hello):
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
-                                   "control_input"]
+                                   "control_input", "control_own_views"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3166,6 +3192,30 @@ def selftest_control(hello):
         "dpr must be a number from 0.25 to 8")
     both = control.ask({"type": "press", "view": added, "key": "a", "selector": "input", "ref": "e1"})
     assert both["message"] == "a selector or a ref is needed, not both", both
+    # A view has the name of the connection that made it, and a connection that asks for its own has those only.
+    assert "control_own_views" in control.welcome["features"]
+    own, other = lp.ControlConnection(server.path, "selftest", True), lp.ControlConnection(server.path, "other", True)
+    views = {v["view"]: v["owner"] for v in control.ask({"type": "request_views"})["views"]}
+    assert views == {view: None, added: "selftest"}, views
+    assert [v["view"] for v in own.ask({"type": "request_views"})["views"]] == [added]
+    assert other.ask({"type": "request_views"})["views"] == []
+    for kind in ("eval", "close_view", "wait_for_load"):
+        for connection, unknown in ((own, view), (other, added)):
+            assert connection.ask({"type": kind, "view": unknown, "source": "1"}) == {
+                "type": "error", "view": unknown, "request": connection.next_request - 1, "message": "unknown view"}
+    assert own.ask({"type": "eval", "view": added, "source": "document.title"})["type"] == "eval_result"
+    assert "own views only" in own.ask({"type": "request_browsing_history", "limit": 1})["message"]
+    assert control.ask({"type": "request_browsing_history", "limit": 1})["type"] == "browsing_history"
+    opened = own.ask({"type": "click", "view": added, "selector": "mock.window"})["opened"]
+    views = {v["view"]: v["owner"] for v in own.ask({"type": "request_views"})["views"]}
+    assert views == {added: "selftest", opened[0]: "selftest"}, views
+    assert own.ask({"type": "close_view", "view": opened[0]})["type"] == "done"
+    # A connection is what its first control_hello said.
+    other.send({"type": "control_hello", "protocol": lp.PROTOCOL_VERSION, "client": "selftest"})
+    assert other.receive()["type"] == "welcome"
+    assert other.ask({"type": "request_views"})["views"] == []
+    own.close()
+    other.close()
     # It outlives the client, and what it waits for does too.
     control.send({"type": "wait_for", "view": added, "request": 50, "selector": "mock.later"})
     client.sock.close()
@@ -3340,6 +3390,7 @@ def parse_arguments(argv):
     parser.add_argument("--no-history", action="store_true")
     parser.add_argument("--no-source", action="store_true")
     parser.add_argument("--no-control", action="store_true")
+    parser.add_argument("--no-own-views", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

@@ -136,15 +136,18 @@ def default_socket():
 
 
 class ControlConnection:
-    """A control connection (section 6.7) to the server on a Unix socket."""
+    """A control connection (section 6.7) to the server on a Unix socket.
 
-    def __init__(self, path, name):
+    NAME is its client name, or None for none.  With OWN_VIEWS it asks for the views of that name only."""
+
+    def __init__(self, path, name, own_views=False):
         self.reader = RecordReader()
         self.messages = []
         self.next_request = 1
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.connect(path)
-        self.send({"type": "control_hello", "protocol": PROTOCOL_VERSION, "client": name})
+        self.send({"type": "control_hello", "protocol": PROTOCOL_VERSION,
+                   **({} if name is None else {"client": name}), **({"views": "own"} if own_views else {})})
         self.welcome = self.receive()
         if self.welcome.get("type") != "welcome":
             self.close()

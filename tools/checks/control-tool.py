@@ -137,11 +137,58 @@ try:
     for page in (opened, view):
         assert tool(json.dumps({"type": "close_view", "view": page}))[0] == 0
 
-    # A server of one's own, with the mock for the program: it runs on after the command that started it.
+    # The tool has the pages of its name, and with --all-views those of every name and the history of the server.
+    mine = tool('{"type":"create_view","url":"mock://mine"}')[1][0]["view"]
+    status, answers, errors = tool("--name", "other", '{"type":"create_view","url":"mock://other"}',
+                                   '{"type":"request_views"}')
+    other = answers[0]["view"]
+    assert [page["view"] for page in answers[1]["views"]] == [other] and "owner" not in answers[1]["views"][0], answers
+    assert [page["view"] for page in tool('{"type":"request_views"}')[1][0]["views"]] == [mine]
+    before = len(sent())
+    status, answers, errors = tool(json.dumps({"type": "eval", "view": other, "source": "document.title"}),
+                                   '{"type":"request_views"}')
+    assert status == 1 and answers == [{"type": "error", "view": other, "message": "unknown view"}], answers
+    assert "the name ladybird-control.py" in errors and "--all-views" in errors and len(sent()) == before + 1, errors
+    status, answers, errors = tool("--name", "other", '{"type":"request_browsing_history","limit":1}')
+    assert status == 1 and "own views only" in answers[0]["message"] and "--all-views" in errors, (answers, errors)
+    status, answers, errors = tool("--name", "third", '{"type":"request_views"}')
+    assert (status, answers, errors) == (0, [{"type": "views", "views": []}], ""), (answers, errors)
+    assert tool("--name", "")[0] == 2
+    status, answers, errors = tool(json.dumps({"view": mine, "source": "document.title"}))
+    assert status == 1 and answers[0]["type"] == "error" and "Traceback" not in errors, (answers, errors)
+    status, answers, errors = tool("--all-views", '{"type":"request_views"}',
+                                   json.dumps({"type": "eval", "view": other, "source": "document.title"}),
+                                   '{"type":"request_browsing_history","limit":1}')
+    assert status == 0 and [(page["view"], page["owner"]) for page in answers[0]["views"]] == [
+        (mine, "ladybird-control.py"), (other, "other")], (answers, errors)
+    assert answers[1]["value"] == "Mock: mock://other" and answers[2]["type"] == "browsing_history", answers
+    assert "these are the open pages" in tool("--all-views")[2]
+    assert "under the name other" in tool("--name", "other")[2]
+    for page, name in ((mine, "ladybird-control.py"), (other, "other")):
+        assert tool("--name", name, json.dumps({"type": "close_view", "view": page}))[0] == 0
+
     mock = os.path.join(work.name, "ladybird")
     with open(mock, "w") as script:
         script.write(f'#!/bin/sh\nexec "{sys.executable}" -I "{os.path.join(TOOLS, "mock-server.py")}" --fps 0 "$@"\n')
     os.chmod(mock, 0o755)
+
+    # A server that keeps no connection to the pages of its name gets no message, unless all pages are asked for.
+    old_path, old_log = os.path.join(work.name, "old.sock"), os.path.join(work.name, "old.log")
+    old = subprocess.Popen([mock, "--socket", old_path, "--no-own-views", "--log", old_log])
+    try:
+        wait_for(old, old_path)
+        status, said, errors = serving(mock, "--socket", old_path, '{"type":"create_view","url":"mock://old"}')
+        assert status == 1 and not said and "--all-views" in errors, (status, said, errors)
+        with open(old_log) as log:
+            assert "create_view" not in log.read()
+        status, said, errors = serving(mock, "--socket", old_path, "--all-views",
+                                       '{"type":"create_view","url":"mock://old"}')
+        assert status == 0 and json.loads(said)["url"] == "mock://old", (status, said, errors)
+    finally:
+        old.terminate()
+        old.wait()
+
+    # A server of one's own, with the mock for the program: it runs on after the command that started it.
     for program in (mock, work.name):
         status, path, errors = serving(program, "--start-server")
         assert status == 0 and os.path.basename(path) == "server.sock" and os.path.exists(path), (path, errors)
@@ -222,6 +269,7 @@ try:
 
     # The two options go alone, and an empty path is not the default socket.
     for arguments in (("--start-server", '{"type":"request_views"}'), ("--start-server", "--socket", path),
+                      ("--start-server", "--name", "one"), ("--start-server", "--all-views"),
                       ("--start-server", "--stop-server", path), ("--stop-server", ""),
                       ("--socket", "", '{"type":"request_views"}')):
         status, said, errors = serving(mock, *arguments)

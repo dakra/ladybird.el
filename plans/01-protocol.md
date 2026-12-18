@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -766,19 +766,22 @@ answers to its own, and there can be several. A server on a socket takes them an
 `"control"` in `welcome.features` (§2).
 
 The first message is `control_hello`; a server that does not know it rejects it and
-keeps its client (§8).
+keeps its client (§8). Its `client` (optional) names the program for the log of the
+server, and with `"control_own_views"` (§2) for the views that it makes; `views`
+(optional) is `"own"` for a connection that is to have those views only (below). A
+later `control_hello` on the connection is answered with `welcome` and changes neither.
 
 ```json
 {"type":"control_hello","protocol":1,"client":"my-agent"}
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
            "can_go_forward":false,"zoom":1.0,"width":1600,"height":1000,"dpr":2.0,
-           "visible":true,"dialog":null}]}
+           "visible":true,"opener":null,"owner":null,"dialog":null}]}
 ```
 
 Every message after that has a `request` and is answered once, on the connection it came
@@ -786,7 +789,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Message | Answer |
 | --- | --- |
-| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, `dialog`, the open `dialog` message of its page (§7) or null, how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, with `"control_own_views"` (§2) `owner` (below), `dialog`, the open `dialog` message of its page (§7) or null, how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
@@ -802,9 +805,22 @@ Rules:
 
 - A view that a control connection makes is hidden, and `view_added` tells the client of
   it, which shows it with `set_visibility` if it wants to. All views are there for the
-  client and for every control connection, whoever made them: `load` in a view the client
-  shows changes what its user sees, and `close_view` closes it, with `view_closed` for the
-  client.
+  client and for a control connection, whoever made them, unless the connection asked
+  for its own (below): `load` in a view the client shows changes what its user sees, and
+  `close_view` closes it, with `view_closed` for the client.
+- With `"control_own_views"` (§2) a view that the `create_view` of a control connection
+  made has an **owner**: the `client` of the `control_hello` of that connection, the
+  empty string when that named none. A view that a page opened (§3.1) has the owner of
+  the view whose page opened it. `request_views` gives the owner as `owner`, which is
+  null for every other view.
+- A `control_hello` with `"views":"own"` keeps its connection to the views whose owner
+  is its `client`, the empty string for one without. `request_views` lists those. A
+  message for another view is the
+  `error` `unknown view` that one for a view that is not there gets, without the state
+  of the view, and `request_browsing_history` is an `error`. A connection that comes
+  later under the same name has the same views. This keeps a program from pages that it
+  did not open; it is no boundary, as whatever can connect can do so as the client or
+  under any name.
 - The client hears of what a control connection does only through the messages it gets
   anyway, such as `state`.
 - With `"control_popups"` (§2) the `done` of a `click`, a `press`, a `history` and a

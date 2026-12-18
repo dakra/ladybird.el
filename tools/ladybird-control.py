@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Drive the pages of a Ladybird Emacs server from a shell or an agent.
 
-  ladybird-control.py [--socket PATH] [--full] [MESSAGE...]
+  ladybird-control.py [--socket PATH] [--name NAME] [--all-views] [--full]
+                      [MESSAGE...]
   ladybird-control.py --start-server
   ladybird-control.py --stop-server PATH
 
@@ -10,7 +11,7 @@ without any, they are read from standard input, one in a line.  Each is sent
 once the one before is answered, and its answer is printed as a line of JSON.
 The "text" of a "snapshot" is printed as it is, before the line with the rest
 of that answer.  An "error" ends the program with status 1.  When standard
-input ends without a message, the open pages are printed.
+input ends without a message, the pages are printed.
 
 In an answer, a string that is longer than 2000 characters is cut to them and
 a list that is longer than 100 items to those, and "cut" in the answer names
@@ -23,6 +24,14 @@ an "eval" changes the page, let its script return less instead.
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
 --emacs-default-socket listens.
+
+The tool lists and reaches the pages that were opened under its name, by it or
+by a page of those, and no others: a page that the server's user opened is an
+"unknown view", and so is one of another name.  The name is
+ladybird-control.py, or NAME, with which two programs on one server keep their
+pages apart.  --all-views is for the others: every page of the server is
+listed, with its "owner" when a name opened it, and reached, and
+"request_browsing_history" is answered.
 
 --start-server starts a server of its own, with no pages, logins or history,
 and prints the path of its socket, which --socket takes.  The server runs on
@@ -39,7 +48,7 @@ screenshots are an error; "dialog_closed" answers the dialog.
 
 Messages ("view" may be left out for the view of the answer before):
 
-  {"type":"request_views"}                    the open pages, each with the
+  {"type":"request_views"}                    the pages, each with the
                                               "opener" whose page opened it
   {"type":"create_view","url":URL}            open a page, hidden from the user;
                                               "width", "height" and "dpr" too
@@ -174,11 +183,12 @@ def cut(value, path, cuts):
     return value
 
 
-def shortened(answer):
-    """Return ANSWER as it is printed without --full."""
+def shortened(answer, all_views):
+    """Return ANSWER as it is printed without --full.  With ALL_VIEWS a view has its owner."""
     if answer["type"] == "views":
+        if_set = VIEW_FIELDS_IF_SET | ({"owner"} if all_views else set())
         answer["views"] = [{key: value for key, value in view.items()
-                            if key in VIEW_FIELDS or key in VIEW_FIELDS_IF_SET and value is not None}
+                            if key in VIEW_FIELDS or key in if_set and value is not None}
                            for view in answer["views"]]
     cuts = []
     answer = cut(answer, "", cuts)
@@ -188,8 +198,8 @@ def shortened(answer):
     return answer
 
 
-def ask(connection, message, full):
-    """Send MESSAGE, print its answer and return it.  An error ends the program."""
+def ask(connection, message, args):
+    """Send MESSAGE, print its answer as ARGS has it and return it.  An error ends the program."""
     try:
         answer = connection.ask(message)
     except (OSError, proto.Desync) as error:
@@ -197,8 +207,13 @@ def ask(connection, message, full):
     del answer["request"]
     if answer["type"] == "snapshot" and (outline := answer.pop("text")):
         print(outline)
-    print(json.dumps(answer if full else shortened(answer), ensure_ascii=False), flush=True)
+    print(json.dumps(answer if args.full else shortened(answer, args.all_views), ensure_ascii=False), flush=True)
     if answer["type"] == "error":
+        if answer.get("message") == "unknown view" and not args.all_views:
+            sys.exit(f"ladybird-control.py: the page is closed, or it was not opened under the name {args.name}: "
+                     "--name has the pages of another name, --all-views every page of the server")
+        if message.get("type") == "request_browsing_history" and not args.all_views:
+            sys.exit("ladybird-control.py: --all-views has the history of the server")
         sys.exit(1)
     return answer
 
@@ -344,6 +359,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      usage=argparse.SUPPRESS)
     parser.add_argument("--socket", help=argparse.SUPPRESS)
+    parser.add_argument("--name", help=argparse.SUPPRESS)
+    parser.add_argument("--all-views", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--full", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--start-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stop-server", metavar="PATH", help=argparse.SUPPRESS)
@@ -353,16 +370,24 @@ def main():
     if args.socket == "" or args.stop_server == "":
         parser.error("the path of the socket is empty")
     if args.start_server or args.stop_server:
-        if args.messages or args.socket or args.full or args.start_server and args.stop_server:
+        if (args.messages or args.socket or args.name is not None or args.all_views or args.full
+                or args.start_server and args.stop_server):
             parser.error("--start-server and --stop-server go alone")
         # NB: `listener' knows how these two systems tell which process listens on a socket.
         if sys.platform not in ("darwin", "linux"):
             parser.error("--start-server and --stop-server are for macOS and Linux")
         return start_server() if args.start_server else stop_server(args.stop_server)
+    if args.name == "":
+        parser.error("--name needs a name")
+    if args.name is None:
+        args.name = "ladybird-control.py"
     try:
-        connection = proto.ControlConnection(args.socket or proto.default_socket(), "ladybird-control.py")
+        connection = proto.ControlConnection(args.socket or proto.default_socket(), args.name, not args.all_views)
     except OSError as error:
         sys.exit(f"ladybird-control.py: cannot connect to the server: {error}")
+    if not args.all_views and "control_own_views" not in connection.welcome.get("features", ()):
+        sys.exit("ladybird-control.py: the server cannot keep the tool to the pages of its name; "
+                 "--all-views works on every page of the server")
     view = None
     asked = False
     for text in args.messages or sys.stdin:
@@ -380,14 +405,15 @@ def main():
                 message.setdefault("view", view)
             if "view" not in message:
                 sys.exit(f'ladybird-control.py: no "view" in {text.strip()}, and no answer before it had one; '
-                         '{"type":"request_views"} lists the open pages')
+                         '{"type":"request_views"} lists the pages')
         if kind in WAIT_FOR_AN_ELEMENT and ("selector" in message or "ref" in message):
             message.setdefault("timeout", ELEMENT_TIMEOUT)
-        view = ask(connection, message, args.full).get("view", view)
+        view = ask(connection, message, args).get("view", view)
         asked = True
     if not asked:
-        ask(connection, {"type": "request_views"}, args.full)
-        print("ladybird-control.py: no message, so these are the open pages; --help lists the messages",
+        ask(connection, {"type": "request_views"}, args)
+        which = "open pages" if args.all_views else f"pages that were opened under the name {args.name}"
+        print(f"ladybird-control.py: no message, so these are the {which}; --help lists the messages",
               file=sys.stderr)
 
 

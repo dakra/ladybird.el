@@ -943,7 +943,7 @@ EOF
 page, run JavaScript, click, fill, press keys, move the pointer over an element, wait for
 an element, go back, read the source, the selection and the console, take screenshots,
 answer dialogs.  An error ends the program with status 1.  When standard input ends
-without a message, the tool prints the open pages.
+without a message, the tool prints the pages that it has.
 
 The tool keeps what it prints short.  In an answer, a string that is longer than 2000
 characters, such as the source of a page or the value of an =eval=, is cut to them, and a
@@ -959,7 +959,15 @@ nothing is an error soon.  A click on a link to a page that takes longer to load
 =timeout=.  After an error that says that the click was made or the key was pressed,
 =wait_for_load= waits for the page: the same message again would click or press twice.
 
-It sees all pages of the server, also those open in Emacs, and what it does there shows.
+The tool has the pages that were opened under its name, by the tool or by a page of
+those, and no others: it lists them alone, and a page that you opened in Emacs is an
+=unknown view= for it, as is one of another name.  The name is =ladybird-control.py=, or
+that of =--name=, with which two programs on one server keep their pages apart.  With
+=--all-views= it has every page of the server, also those that you opened, where what it
+does shows; =request_views= then gives the =owner= of a page that a name opened, and
+=request_browsing_history= is answered.  This needs a server that lists the
+=control_own_views= feature: with an older one the tool works with =--all-views= only.
+
 A page it opens is hidden, and while Emacs is connected it gets no buffer:
 =M-x ladybird-attach= and =M-x ladybird-switch-to-page= offer it.  An Emacs that connects
 later gives it one, as it does every page it finds.  Pages stay open until something
@@ -1138,7 +1146,9 @@ then goes on waiting.  After another dialog that you answer in Emacs, nothing ha
 for the page to go on.  A page asks whether it may be left only while Emacs shows it.
 
 Whoever can connect to the socket can do all this in the pages you are logged in to, as
-with Emacs itself.
+with Emacs itself.  That the tool keeps to the pages of its name guards against a
+mistake: a program can ask for every page, and a page that the tool opens has your logins
+as every page of the server has.
 
 The server has to list the =control= feature; an older one refuses the connection.  The
 messages are described in [[file:plans/01-protocol.md][plans/01-protocol.md]], section 6.7, for programs that speak the
