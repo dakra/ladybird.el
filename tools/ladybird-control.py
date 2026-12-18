@@ -26,8 +26,8 @@ An answer about a page that is open has its "url" and "title", whether it is
 "loading", the "dialog" that is open in it or null, the "status" or
 "load_error" of its load, and how many "errors" its console has had, which
 "request_console" shows.  Once a dialog has been open for 300 ms, "eval",
-"click", "fill", "wait_for", "request_snapshot" and most screenshots are an
-error; "dialog_closed" answers the dialog.
+"click", "fill", "press", "hover", "wait_for", "request_snapshot" and most
+screenshots are an error; "dialog_closed" answers the dialog.
 
 Messages ("view" may be left out for the view of the answer before):
 
@@ -60,7 +60,10 @@ Messages ("view" may be left out for the view of the answer before):
                                               "opened" has the views of the
                                               pages that it opened in new tabs,
                                               "popup_blocked" why it could not
-  {"type":"fill","selector":CSS,"text":TEXT}
+  {"type":"fill","selector":CSS,"text":TEXT}  put TEXT in a field in place of
+                                              what it holds, or choose the
+                                              option of a select that TEXT
+                                              names; a checkbox takes a "click"
   {"type":"press","key":KEY}                  press a key: one character, or a
                                               name such as "Return", "Tab",
                                               "Escape", "Backspace", "Left" or
@@ -128,7 +131,7 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
 
 WITHOUT_VIEW = {"request_views", "create_view", "request_browsing_history"}

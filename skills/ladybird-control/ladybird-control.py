@@ -1,0 +1,1 @@
+../../tools/ladybird-control.py

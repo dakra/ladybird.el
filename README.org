@@ -1128,6 +1128,15 @@ The server has to list the =control= feature; an older one refuses the connectio
 messages are described in [[file:plans/01-protocol.md][plans/01-protocol.md]], section 6.7, for programs that speak the
 protocol themselves.
 
+=skills/ladybird-control= is a skill for coding agents.  Its =SKILL.md= tells an agent when
+the tool fits a task and how to work with it, on a server of its own, and the directory
+has the tool as =ladybird-control.py=.  Link it to where the agent looks for skills, as for
+Claude Code:
+
+#+begin_src sh
+ln -s "$PWD/skills/ladybird-control" ~/.claude/skills/
+#+end_src
+
 * Display resolution
 
 =ladybird-device-pixel-ratio= is the number of device pixels the server renders per Emacs
