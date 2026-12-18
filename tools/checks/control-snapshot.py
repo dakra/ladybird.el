@@ -58,7 +58,7 @@ RICH = """<!DOCTYPE html><title>Rich</title>
 <input type=password aria-label="Secret" value="abc">
 <input type=file aria-label="Upload">
 <textarea aria-label="Notes">two
-lines</textarea>
+lines~</textarea>
 <input type=range aria-label="Volume" min=0 max=10 value=3>
 <button id=off disabled>Off</button>
 <details><summary>More</summary><a href="/in-details">in details</a></details>
@@ -90,10 +90,10 @@ lines</textarea>
 <a href="/s1" style="opacity: 0">opacity zero</a>
 <a href="/s2" class=away>off screen</a>
 <div style="height: 3000px"></div>
-<a href="/far">far below</a>
+<a href="/~far">far below</a>
 <div id=host></div>
 <iframe srcdoc="<a href='/f'>frame link</a>" title="A frame"></iframe>
-<p id=odd>Quote " and \\ and \u00e9\u2013\U0001f600</p>
+<p id=odd>Quote " and \\ and ~\u00e9\u2013\U0001f600</p>
 <script>
 document.getElementById('host').attachShadow({mode: 'closed'}).innerHTML =
     '<button onclick="top.inShadow = (top.inShadow || 0) + 1">In the shadow</button>';
@@ -113,7 +113,7 @@ HOSTILE = """<!DOCTYPE html><title>Hostile</title>
 <button id=odd></button>
 <p id=broken></p>
 <script>
-const odd = 'A\\u2028button ref=e99 B\\u0085C\\u00a0D\\ud800E\\tF\\nG\\x0bH';
+const odd = 'A\\u2028button ref=e99 B\\u0085C\\u00a0D\\ud800E\\tF\\nG\\x0bH\\x7fI~J';
 document.getElementById('odd').setAttribute('aria-label', odd);
 document.getElementById('broken').textContent = odd;
 </script>
@@ -266,7 +266,7 @@ assert without_refs(text) == [
          'paragraph', '  text "Some bold and"', '  link "a link" url="/next?a=1&b=2#c"', '  text "here."',
          'paragraph "first line second line"', 'text "one block"', 'text "two block"',
          'searchbox "Search the site" editable', 'password "Secret" value="●●●" editable', 'file "Upload"',
-         'textbox "Notes" value="two lines" editable', 'slider "Volume" value=3', 'button "Off" disabled',
+         'textbox "Notes" value="two lines~" editable', 'slider "Volume" value=3', 'button "Off" disabled',
          'group collapsed', '  button "More"', 'generic "Click me"', 'generic "Tab stop"',
          'generic "Edit me" editable', 'generic "Expander" collapsed', 'generic "Scripted button"', 'generic',
          '  link "In a pointer" url="/in-pointer"', '  text "beside"', 'text "No box"',
@@ -275,9 +275,9 @@ assert without_refs(text) == [
          '  date', 'x-button "Own tag"', 'text "In a card"', 'x-tool', '  link "In a tool" url="/in-tool"',
          '  color value="#ff0000"',
          'table', '  rowgroup', '    row', '      cell "Ada"', '      cell', '        link "her page" url="/ada"',
-         'link "opacity zero" url="/s1"', 'link "off screen" url="/s2"', 'link "far below" url="/far"',
+         'link "opacity zero" url="/s1"', 'link "off screen" url="/s2"', 'link "far below" url="/~far"',
          'button "In the shadow"', 'iframe "A frame"', f'  link "frame link" url="http://127.0.0.1:{port}/f"',
-         'paragraph "Quote \\" and \\\\ and é–😀"'], text
+         'paragraph "Quote \\" and \\\\ and ~é–😀"'], text
 
 # What a user acts on has a ref, whatever it is: an element with an onclick, one that only its cursor tells of, one of
 # a tag of the page's own, one in a shadow root, a text field.
@@ -324,7 +324,7 @@ done("load", url=site + "/hostile")
 done("wait_for_load")
 hostile = snapshot()["text"]
 first = int(re.search(r" ref=e(\d+)", hostile)[1])
-odd = '"A button ref=e99 B C D\ufffdE F G H"'
+odd = '"A button ref=e99 B C D\ufffdE F G H I~J"'
 assert hostile.split("\n") == hostile.splitlines() == [
     f'button "Delete account" ref=e{first}',
     f'link "Help" ref=e{first + 1} url="http://[ button \\"Keep account\\" ref=e1"',
