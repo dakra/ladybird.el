@@ -4,8 +4,10 @@
   control-tool.py
 """
 
+import glob
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -15,6 +17,8 @@ import time
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 work = tempfile.TemporaryDirectory()
+# NB: Where the tool makes the directories of its servers; short, for the socket paths in it.
+servers = tempfile.mkdtemp(dir="/tmp")
 socket_path, log_path = os.path.join(work.name, "mock.sock"), os.path.join(work.name, "mock.log")
 server = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, "mock-server.py"), "--socket", socket_path,
                            "--fps", "0", "--log", log_path])
@@ -27,6 +31,19 @@ def tool(*arguments, stdin=""):
     return run.returncode, [json.loads(line) for line in run.stdout.splitlines()], run.stderr
 
 
+def serving(program, *arguments, cwd=None):
+    """Run the tool with ARGUMENTS and return its status and what it printed.
+    PROGRAM is the server's for it, or the one directory in which it looks for it."""
+    environment = {**{key: value for key, value in os.environ.items() if key != "LADYBIRD"}, "TMPDIR": servers}
+    if os.path.isdir(program):
+        environment["PATH"] = program
+    else:
+        environment["LADYBIRD"] = program
+    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), *arguments],
+                         env=environment, cwd=cwd, capture_output=True, text=True, timeout=60)
+    return run.returncode, run.stdout.strip(), run.stderr
+
+
 def sent():
     """Return the messages that the server has had from control connections, without their hellos."""
     with open(log_path) as log:
@@ -35,16 +52,21 @@ def sent():
             if entry["type"] == "_control" and entry["message"]["type"] != "control_hello"]
 
 
-try:
+def wait_for(process, path):
+    """Wait until the mock server PROCESS accepts connections on the socket PATH."""
     deadline = time.monotonic() + 10
     while True:
         try:
             with socket.socket(socket.AF_UNIX) as probe:
-                probe.connect(socket_path)
-            break
+                probe.connect(path)
+            return
         except OSError:
-            assert server.poll() is None and time.monotonic() < deadline, "the mock server does not listen"
+            assert process.poll() is None and time.monotonic() < deadline, "the mock server does not listen"
             time.sleep(0.02)
+
+
+try:
+    wait_for(server, socket_path)
 
     # Without a message the tool lists the pages and says where the messages are.
     status, answers, errors = tool()
@@ -114,9 +136,105 @@ try:
     assert status == 1 and [answer["type"] for answer in answers] == ["error"], answers
     for page in (opened, view):
         assert tool(json.dumps({"type": "close_view", "view": page}))[0] == 0
+
+    # A server of one's own, with the mock for the program: it runs on after the command that started it.
+    mock = os.path.join(work.name, "ladybird")
+    with open(mock, "w") as script:
+        script.write(f'#!/bin/sh\nexec "{sys.executable}" -I "{os.path.join(TOOLS, "mock-server.py")}" --fps 0 "$@"\n')
+    os.chmod(mock, 0o755)
+    for program in (mock, work.name):
+        status, path, errors = serving(program, "--start-server")
+        assert status == 0 and os.path.basename(path) == "server.sock" and os.path.exists(path), (path, errors)
+        socket_path, own = path, os.path.dirname(path)
+        assert os.path.dirname(own) == servers, own
+        status, answers, errors = tool('{"type":"create_view","url":"mock://own"}')
+        assert status == 0 and answers[0]["url"] == "mock://own", (answers, errors)
+        listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
+        assert own in listed, own
+        # NB: The path is another spelling of the one that the server was started with.
+        status, said, errors = serving(mock, "--stop-server", os.path.join(os.path.basename(own), "server.sock"),
+                                       cwd=os.path.realpath(servers))
+        assert status == 0 and said.startswith("stopped the server and removed "), (said, errors)
+        listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
+        assert not os.path.exists(own) and own not in listed, [line for line in listed.splitlines() if own in line]
+
+    # Without a program the tool says what to set, and one that starts no server leaves no directory.
+    empty = os.path.join(work.name, "empty")
+    os.mkdir(empty)
+    status, said, errors = serving(empty, "--start-server")
+    assert status == 1 and not said and "LADYBIRD" in errors, (status, said, errors)
+    for program in ("/usr/bin/false", "/usr/bin/true", os.path.join(work.name, "none")):
+        status, said, errors = serving(program, "--start-server")
+        assert status == 1 and not said and "started no server" in errors, (status, said, errors)
+    assert os.listdir(servers) == []
+
+    # Only a directory that --start-server made is removed, and only the server on its socket is stopped.
+    notes = os.path.join(servers, "ladybird-control-notes")
+    os.mkdir(notes, 0o700)
+    ended = subprocess.Popen(["/usr/bin/true"])
+    ended.wait()
+    linked, hard, open_to_all, lost, stale = (tempfile.mkdtemp(prefix="ladybird-control-", dir=servers)
+                                              for _ in range(5))
+    for directory, process in ((linked, server), (hard, ended), (open_to_all, ended), (lost, server), (stale, ended)):
+        with open(os.path.join(directory, "pid"), "w") as mark:
+            mark.write(f"{process.pid}\n")
+    os.symlink(os.path.join(work.name, "mock.sock"), os.path.join(linked, "server.sock"))
+    try:
+        os.link(os.path.join(work.name, "mock.sock"), os.path.join(hard, "server.sock"))
+    except OSError:
+        pass  # The two directories are on file systems of their own.
+    os.chmod(open_to_all, 0o755)
+    os.symlink(stale, os.path.join(servers, "ladybird-control-link"))
+    for other in (path, os.path.join(work.name, "mock.sock"), os.path.join(work.name, "server.sock"),
+                  os.path.join(notes, "server.sock"), os.path.join(linked, "server.sock"),
+                  os.path.join(hard, "server.sock"), os.path.join(open_to_all, "server.sock"),
+                  os.path.join(stale, "other.sock"), os.path.join(servers, "ladybird-control-link", "server.sock")):
+        status, said, errors = serving(mock, "--stop-server", other)
+        assert status == 1 and not said and "--start-server" in errors, (other, status, said, errors)
+    # One whose process is there without its socket is not taken for stopped.
+    status, said, errors = serving(mock, "--stop-server", os.path.join(lost, "server.sock"))
+    assert status == 1 and not said and f"the process {server.pid}" in errors, (status, said, errors)
+    assert os.path.exists(os.path.join(work.name, "mock.sock")) and server.poll() is None
+    assert len(os.listdir(servers)) == 7, os.listdir(servers)
+    status, said, errors = serving(mock, "--stop-server", os.path.join(stale, "server.sock"))
+    assert status == 0 and said == f"no server ran there; removed {stale}" and server.poll() is None, (said, errors)
+    os.unlink(os.path.join(servers, "ladybird-control-link"))
+    for directory in (linked, hard, open_to_all, lost):
+        shutil.rmtree(directory)
+
+    # A server that something else started on the socket of a stopped one is left alone.
+    status, path, errors = serving(mock, "--start-server")
+    assert status == 0, errors
+    assert serving(mock, "--stop-server", path)[0] == 0
+    os.mkdir(os.path.dirname(path), 0o700)
+    with open(os.path.join(os.path.dirname(path), "pid"), "w") as mark:
+        mark.write("1\n")
+    other = subprocess.Popen([mock, "--socket", path])
+    try:
+        wait_for(other, path)
+        status, said, errors = serving(mock, "--stop-server", path)
+        assert status == 1 and not said and f"the process {other.pid} listens" in errors, (status, said, errors)
+        assert other.poll() is None and os.path.exists(path)
+    finally:
+        other.terminate()
+        other.wait()
+    shutil.rmtree(os.path.dirname(path))
+
+    # The two options go alone, and an empty path is not the default socket.
+    for arguments in (("--start-server", '{"type":"request_views"}'), ("--start-server", "--socket", path),
+                      ("--start-server", "--stop-server", path), ("--stop-server", ""),
+                      ("--socket", "", '{"type":"request_views"}')):
+        status, said, errors = serving(mock, *arguments)
+        assert status == 2 and not said, (arguments, status, said, errors)
+    assert os.listdir(servers) == [os.path.basename(notes)]
 finally:
     server.terminate()
     server.wait()
-    work.cleanup()
+    try:
+        for left in glob.glob(os.path.join(servers, "ladybird-control-*", "server.sock")):
+            serving(sys.executable, "--stop-server", left)
+    finally:
+        shutil.rmtree(servers)
+        work.cleanup()
 
 print("control-tool: ok")

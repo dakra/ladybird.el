@@ -10,7 +10,7 @@ font at the top left.
 Usage: python3 -I tools/mock-server.py [OPTIONS]
 
   --stdio             serve stdin/stdout (default)
-  --socket PATH       listen on a Unix socket
+  --socket PATH       listen on a Unix socket; also --emacs-socket=PATH
   --emacs-default-socket
                       listen on the default socket of plans/01-protocol.md
                       section 1, making its directory outside
@@ -20,7 +20,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       listens, printing "Ladybird logs to FILE" with --log; or
                       exit 1 with the reason on stderr, also when a server
                       accepts connections on the socket already
-  --headless MODE     ignored, so that the mock takes Ladybird's command line
+  --headless MODE     ignored, so that the mock takes Ladybird's command
+                      line; so are --emacs-log FILE and --profile-path PATH
   --tcp HOST:PORT     listen on a TCP port
   --views N           views that exist before the first client (default 0)
   --fps F             animation ticks per second (default 10; 0 = none)
@@ -3315,7 +3316,7 @@ def selftest_elements(serve, hello):
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(description="Mock ladybird server")
     parser.add_argument("--stdio", action="store_true")
-    parser.add_argument("--socket", metavar="PATH")
+    parser.add_argument("--socket", "--emacs-socket", metavar="PATH")
     parser.add_argument("--tcp", metavar="HOST:PORT")
     parser.add_argument("--views", type=int, default=0)
     parser.add_argument("--fps", type=float, default=10)
@@ -3346,6 +3347,7 @@ def parse_arguments(argv):
     parser.add_argument("--emacs-default-socket", action="store_true")
     parser.add_argument("--emacs-background", action="store_true")
     parser.add_argument("--headless", metavar="MODE")
+    parser.add_argument("--emacs-log", "--profile-path", metavar="PATH")
     return parser.parse_args(argv)
 
 

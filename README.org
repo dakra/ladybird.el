@@ -965,6 +965,22 @@ A page it opens is hidden, and while Emacs is connected it gets no buffer:
 later gives it one, as it does every page it finds.  Pages stay open until something
 closes them.
 
+=--start-server= starts a server for the tool alone, which has none of your pages, logins
+and history, and prints the path of its socket:
+
+#+begin_src sh
+S=$(python3 -I tools/ladybird-control.py --start-server)
+python3 -I tools/ladybird-control.py --socket "$S" '{"type":"create_view","url":"https://example.org"}'
+python3 -I tools/ladybird-control.py --stop-server "$S"
+#+end_src
+
+The server is the program that the environment variable =LADYBIRD= names, or =ladybird= in
+=PATH=, started with =--emacs-background=.  Its socket, its profile and its log are in a
+directory of its own, =ladybird-control-= with a random ending, under the one for
+temporary files.  It runs on after the command and after its last page is closed, until
+=--stop-server= with the path ends it and removes the directory; one that was never
+stopped is found by that directory, where the file =pid= has the id of its process.
+
 Every answer about a page that is open says how that page is: its =url= and =title=,
 whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
 =load_error= of its load.  So an answer tells where a click led, without a =request_views=

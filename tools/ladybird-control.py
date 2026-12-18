@@ -2,6 +2,8 @@
 """Drive the pages of a Ladybird Emacs server from a shell or an agent.
 
   ladybird-control.py [--socket PATH] [--full] [MESSAGE...]
+  ladybird-control.py --start-server
+  ladybird-control.py --stop-server PATH
 
 MESSAGE is a JSON object, a request of plans/01-protocol.md section 6.7;
 without any, they are read from standard input, one in a line.  Each is sent
@@ -21,6 +23,12 @@ an "eval" changes the page, let its script return less instead.
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
 --emacs-default-socket listens.
+
+--start-server starts a server of its own, with no pages, logins or history,
+and prints the path of its socket, which --socket takes.  The server runs on
+after the command, in a directory that it alone uses, until --stop-server with
+that path ends it and removes the directory.  The program is that of the
+environment variable LADYBIRD, or ladybird in PATH.
 
 An answer about a page that is open has its "url" and "title", whether it is
 "loading", the "dialog" that is open in it or null, the "status" or
@@ -129,7 +137,15 @@ On standard input a message needs no quoting for the shell:
 import argparse
 import json
 import os
+import shutil
+import signal
+import socket
+import stat
+import struct
+import subprocess
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
@@ -187,13 +203,162 @@ def ask(connection, message, full):
     return answer
 
 
+SERVER_DIRECTORY = "ladybird-control-"
+SERVER_SOCKET = "server.sock"
+# The file that --start-server leaves in the directory of a server, with the id of its process.
+SERVER_MARK = "pid"
+
+
+def listener(path):
+    """Return the id of the process that listens on the socket PATH, or None when none does."""
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(5)
+        try:
+            connection.connect(path)
+        except (FileNotFoundError, ConnectionRefusedError):
+            return None
+        if sys.platform == "darwin":
+            process = struct.unpack("i", connection.getsockopt(0, 2, 4))[0]  # SOL_LOCAL, LOCAL_PEERPID
+        else:
+            process = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+    if process <= 0:
+        raise OSError("the system does not say which process listens there")
+    return process
+
+
+def alive(process):
+    """Return whether the process with the id PROCESS is there."""
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def left_after(seconds, processes):
+    """Wait for PROCESSES to end, for SECONDS at most, and return those that have not."""
+    deadline = time.monotonic() + seconds
+    while (processes := [process for process in processes if alive(process)]) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return processes
+
+
+def signal_all(processes, signal_number):
+    """Send the signal to those of PROCESSES that are there."""
+    for process in processes:
+        try:
+            os.kill(process, signal_number)
+        except OSError:
+            pass
+
+
+def end(server):
+    """End the process SERVER and those that it started, and return the ones that are left."""
+    try:
+        started = subprocess.run(["pgrep", "-P", str(server)], capture_output=True, text=True).stdout.split()
+    except OSError:
+        started = []
+    # A server that is told to end ends the processes that it started.
+    signal_all([server], signal.SIGTERM)
+    if left := left_after(10, [server, *map(int, started)]):
+        signal_all(left, signal.SIGKILL)
+        left = left_after(5, left)
+    return left
+
+
+def start_server():
+    """Start a server in a directory of its own and print the path of its socket."""
+    program = os.environ.get("LADYBIRD") or shutil.which("ladybird")
+    if not program:
+        sys.exit("ladybird-control.py: no Ladybird to start: set LADYBIRD to the program, or have ladybird in PATH")
+    directory = tempfile.mkdtemp(prefix=SERVER_DIRECTORY)
+    path = os.path.join(directory, SERVER_SOCKET)
+    server = None
+    try:
+        # The program returns once its server, in a session of its own, accepts connections.
+        started = subprocess.run(
+            [program, "--headless=emacs", f"--emacs-socket={path}", "--emacs-background",
+             f"--emacs-log={directory}/server.log", "--profile-path", f"{directory}/profile"],
+            env={**os.environ, "XDG_DATA_HOME": f"{directory}/data"}, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=90)
+        failure = (started.stderr.strip() or f"status {started.returncode}") if started.returncode else None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        failure = str(error)
+    try:
+        server = listener(path)
+        if not failure and not server:
+            failure = "it ended without one"
+        if not failure:
+            with open(os.path.join(directory, SERVER_MARK), "w") as mark:
+                mark.write(f"{server}\n")
+    except OSError as error:
+        failure = failure or str(error)
+    if failure:
+        if server:
+            end(server)
+        shutil.rmtree(directory, ignore_errors=True)
+        sys.exit(f"ladybird-control.py: {program} started no server: {failure}")
+    print(path)
+
+
+def stop_server(path):
+    """End the server that --start-server started on the socket PATH and remove its directory."""
+    path = os.path.abspath(path)
+    directory = os.path.dirname(path)
+    mark = os.path.join(directory, SERVER_MARK)
+    try:
+        made, marked = os.lstat(directory), os.lstat(mark)
+        socket_there = os.lstat(path) if os.path.lexists(path) else None
+        # NB: What is ended and removed is what --start-server made: no link, and nothing of another name or user.
+        taken = (os.path.basename(path) == SERVER_SOCKET and os.path.basename(directory).startswith(SERVER_DIRECTORY)
+                 and stat.S_ISDIR(made.st_mode) and made.st_uid == os.getuid() and not made.st_mode & 0o077
+                 and stat.S_ISREG(marked.st_mode)
+                 and (not socket_there or stat.S_ISSOCK(socket_there.st_mode) and socket_there.st_nlink == 1))
+    except OSError:
+        taken = False
+    if not taken:
+        sys.exit(f"ladybird-control.py: {path} is not the socket of a server that --start-server started "
+                 "and that is not stopped yet")
+    try:
+        server = listener(path)
+        with open(mark) as file:
+            started = file.read().strip()
+    except OSError as error:
+        sys.exit(f"ladybird-control.py: cannot tell which process listens on {path}: {error}")
+    if server and str(server) != started:
+        sys.exit(f"ladybird-control.py: the process {server} listens on {path}, "
+                 f"and not {started}, which --start-server started")
+    # NB: A server whose socket was removed, or that takes no connection, is not found through the socket.
+    if not server and started.isdecimal() and alive(int(started)):
+        sys.exit(f"ladybird-control.py: nothing listens on {path}, but the process {started}, which did, is there; "
+                 f"once it has ended, this removes {directory}")
+    if server and (left := end(server)):
+        sys.exit(f"ladybird-control.py: these processes of the server did not end: {left}")
+    shutil.rmtree(directory)
+    print(f"stopped the server and removed {directory}" if server else f"no server ran there; removed {directory}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      usage=argparse.SUPPRESS)
     parser.add_argument("--socket", help=argparse.SUPPRESS)
     parser.add_argument("--full", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--start-server", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--stop-server", metavar="PATH", help=argparse.SUPPRESS)
     parser.add_argument("messages", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_intermixed_args()
+    # NB: An empty path, as of a variable that was to have one, is not the default socket.
+    if args.socket == "" or args.stop_server == "":
+        parser.error("the path of the socket is empty")
+    if args.start_server or args.stop_server:
+        if args.messages or args.socket or args.full or args.start_server and args.stop_server:
+            parser.error("--start-server and --stop-server go alone")
+        # NB: `listener' knows how these two systems tell which process listens on a socket.
+        if sys.platform not in ("darwin", "linux"):
+            parser.error("--start-server and --stop-server are for macOS and Linux")
+        return start_server() if args.start_server else stop_server(args.stop_server)
     try:
         connection = proto.ControlConnection(args.socket or proto.default_socket(), "ladybird-control.py")
     except OSError as error:

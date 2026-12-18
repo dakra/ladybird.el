@@ -26,6 +26,22 @@ printf '%s\n' "{\"type\":\"create_view\",\"url\":\"$(page text.html)\",\"width\"
 [ "$(cat "$WORK/tool.out")" = '{"type": "error", "view": 99, "message": "unknown view"}' ] \
     || fail "the tool: $(cat "$WORK/tool.out")"
 
+# A server that the tool starts and stops: nothing of it is left.
+OWN=$(LADYBIRD="$LADYBIRD" python3 -I "$TOOLS_DIR/ladybird-control.py" --start-server) || fail "--start-server"
+stop_own() {
+    python3 -I "$TOOLS_DIR/ladybird-control.py" --stop-server "$OWN" >/dev/null
+}
+python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$OWN" "{\"type\":\"create_view\",\"url\":\"$(page text.html)\"}" \
+    '{"type":"wait_for_load"}' >"$WORK/tool.out" || { stop_own; fail "the tool's own server: $(cat "$WORK/tool.out")"; }
+OWN_SERVER=$(pgrep -f -- "--emacs-socket=$OWN")
+OWN_PROCESSES="$OWN_SERVER $(pgrep -P "$OWN_SERVER" | tr '\n' ' ')"
+[ "$(echo $OWN_PROCESSES | wc -w)" -ge 3 ] || { stop_own; fail "the processes of the tool's own server: $OWN_PROCESSES"; }
+stop_own || fail "--stop-server"
+[ ! -e "$(dirname "$OWN")" ] || fail "--stop-server left $(dirname "$OWN")"
+for process in $OWN_PROCESSES; do
+    kill -0 "$process" 2>/dev/null && fail "--stop-server left the process $process"
+done
+
 # Standard streams have no room for one.
 python3 -I - "$TOOLS_DIR" "$LADYBIRD" "$WORK/stdio.log" <<'PY' || fail "control_hello on stdio"
 import json, subprocess, sys

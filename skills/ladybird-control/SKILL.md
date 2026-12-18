@@ -19,26 +19,21 @@ Do not use the default socket unless the user tells you to: the server there is 
 user's browser, with their logins, pages and history.  Start a server for the task:
 
 ```sh
-W=$(mktemp -d)
-XDG_DATA_HOME=$W/data nohup "${LADYBIRD:-ladybird}" --headless=emacs --emacs-socket=$W/c.sock \
-    --emacs-log=$W/server.log --profile-path $W/profile >$W/out.log 2>&1 &
-echo $! >$W/pid
-for i in $(seq 100); do [ -S $W/c.sock ] || ! kill -0 $(cat $W/pid) 2>/dev/null || sleep 0.1; done
-[ -S $W/c.sock ] && echo $W || { cat $W/out.log; kill $(cat $W/pid) 2>/dev/null; rm -rf $W; }
+python3 -I DIR/ladybird-control.py --start-server
 ```
 
-It prints the directory of the server, or why none started.  Every command of yours is
-a process of its own, so write the directory down and give each run of the tool
-`--socket DIRECTORY/c.sock`.  When `LADYBIRD` is not set and no `ladybird` is in `PATH`,
-ask the user where the program is; on macOS it is
-`Ladybird.app/Contents/MacOS/ladybird`.  "cannot connect to the server" with "No such
-file or directory" or "Connection refused" means that no server listens on the socket.
+It prints the path of the server's socket.  Every command of yours is a process of its
+own, so write the path down and give it to each run of the tool as `--socket PATH`.  The
+program is that of `LADYBIRD`, or `ladybird` in `PATH`.  When the tool finds none, ask
+the user where it is; on macOS it is `Ladybird.app/Contents/MacOS/ladybird`.  "cannot
+connect to the server" with "No such file or directory" or "Connection refused" means
+that no server listens on the socket.
 
-When the task is done, copy out what the user is to keep, stop the server and remove
-what it wrote:
+When the task is done, copy out what the user is to keep and stop the server, which
+removes the directory of its socket:
 
 ```sh
-kill $(cat DIRECTORY/pid); rm -rf DIRECTORY
+python3 -I DIR/ladybird-control.py --stop-server PATH
 ```
 
 ## Working on a page
@@ -49,7 +44,7 @@ kill $(cat DIRECTORY/pid); rm -rf DIRECTORY
   unless it opens a page.
 
   ```sh
-  python3 -I DIR/ladybird-control.py --socket DIRECTORY/c.sock <<'EOF'
+  python3 -I DIR/ladybird-control.py --socket PATH <<'EOF'
   {"type":"create_view","url":"http://localhost:8000/"}
   {"type":"wait_for_load"}
   {"type":"request_snapshot"}
@@ -75,8 +70,8 @@ kill $(cat DIRECTORY/pid); rm -rf DIRECTORY
 - Long strings and lists are cut, and the answer says so in `cut`.  `--full` prints all,
   in a run that only reads: send that to a file when it is long.
 - A screenshot is a file on the machine of the server, which the answer names.  Give
-  it an absolute `path` in the directory of your server, and read the file to see the
-  page.
+  it an absolute `path` in the directory of your server's socket, and read the file to
+  see the page.
 - `eval` reaches what no message does: the page in a frame of the same origin, through
   `contentDocument`, and the files of a file input, which take those of a `DataTransfer`.
 - Close the pages that you opened, with `close_view`.
