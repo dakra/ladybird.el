@@ -598,10 +598,10 @@ Rules:
   tell that, and looks on.
 - The server looks until there is an element it can act on, or `timeout` is over; the
   `error` then says what was in the way: nothing matched, no match showed, the element was
-  disabled, covered or read-only, a dialog (§7) or a script that waits held the page
-  up, or a frame gave no answer and no other document had the element. It goes on in
-  the next document when the page goes
-  to one. A control connection is told of a dialog of the view sooner (§6.7).
+  disabled, covered or read-only, it moved from under each click, a dialog (§7) or a
+  script that waits held the page up, or a frame gave no answer and no other document
+  had the element. It goes on in the next document when the page goes to one. A control
+  connection is told of a dialog of the view sooner (§6.7).
 - A `selector` that is none, an element `fill` cannot fill, a `select` without the option,
   a `text` that is no value of an `input` whose value a user picks, and a field that
   does not keep the focus `fill` gives it are an `error` at once. So are a crash of
@@ -613,8 +613,13 @@ Rules:
   its boxes in the frame.
 - `click` is a press and a release of the left button at a point of the element, as those
   of a chosen hint (§6.1): the page takes them for the user's, and they are delivered only
-  while the hit test lands on the element. They are sent once; an element that moves away
-  from under them is an `error`.
+  while the hit test lands on the element. When it lands elsewhere, because the element
+  moved or got covered since the server found it, as in a page that puts in what it
+  fetched, the rest of the click is dropped and a press that the page has had is
+  cancelled, so that nothing is clicked. The server then looks for the element again
+  and clicks where it is then. So for one `click` the page can have the pointer come
+  over the element, and a press that is cancelled, more than once. When `timeout` is
+  over while such a click is on its way, the `error` says that the click was not over.
 - The `done` of a `click` comes when the page has had the release and the tasks that it
   queued have run, and then when what the click began in the view has ended: a
   navigation, a reload or a step through the history, with the load of the page it leads

@@ -28,9 +28,15 @@ lines</textarea>
 <button id="invisible">invisible</button>
 <button id="pop" onclick="const w = window.open('', 'pop'); setTimeout(() => { w.alert('in popup'); log.push('popup closed'); }, 0)">pop</button>
 <a id="next" href="text.html">next</a>
+<p><button id="shifts" onclick="log.push('shifts clicked')">shifts</button>
+<p><button id="flees" onclick="log.push('flees clicked')">flees</button>
 <p id="far"><button id="bottom" onclick="log.push('bottom clicked')">bottom</button>
 <script>
 var log = [];
+// One button moves away when the pointer first comes over it, and one each time.
+var flights = 0;
+shifts.onmouseover = () => { shifts.onmouseover = null; shifts.style.marginLeft = "300px"; };
+flees.onmouseover = () => { flees.style.marginLeft = ++flights % 2 ? "300px" : "0"; };
 setTimeout(() => {
     const late = document.createElement("p");
     late.id = "late";

@@ -59,6 +59,16 @@ expect done request=23
 {"type":"eval","request":24,"source":"log.slice(-2).join('|')"}
 expect eval_result request=24 "value=covered clicked|off clicked"
 
+# A click that the element moved away from clicks nothing, and is made again where the element is then.
+{"type":"click","request":57,"selector":"#shifts"}
+expect done request=57
+# One that moves away each time is an error when the time is over: that it moved before each click, or, when a click
+# is on its way then, that the click was not over.
+{"type":"click","request":58,"selector":"#flees","timeout":600}
+expect error request=58 "message~=click" "message~=600 ms"
+{"type":"eval","request":59,"source":"[log.at(-1), log.filter(entry => entry == 'shifts clicked').length, shifts.style.marginLeft, flights > 1].join('|')"}
+expect eval_result request=59 "value=shifts clicked|1|300px|true"
+
 # What cannot become right is an error at once.
 {"type":"click","request":25,"selector":"[[["}
 expect error request=25 "message=[[[ is not a selector"
