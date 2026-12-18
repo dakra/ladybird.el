@@ -3364,8 +3364,9 @@ for example.  While nothing that matches shows, or the element is
 disabled or covered, it is waited for, also in the next document the
 page goes to.  When the click leads to another page, as one on a link
 does, it is done when that page has loaded, if the server lists the
-\"click_load\" feature.  A dialog that stays open after the click ends
-the wait.
+\"click_load\" feature.  A page that asks the network for the next one
+and shows it itself is waited for too, for up to three seconds.  A
+dialog that stays open after the click ends the wait.
 
 Without CALLBACK wait until it is done and return t, or signal an error
 that says what went wrong: TIMEOUT seconds passed, by default 30, before

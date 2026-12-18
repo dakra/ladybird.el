@@ -878,14 +878,15 @@ TIMEOUT seconds, 30 by default.  A click is a press and a release in the middle 
 element, which is scrolled into view first, and the page takes it for one of the user.
 When it leads to another page, as a click on a link or on a button that submits a form
 does, it is done when that page has loaded, so what comes next meets that page; a dialog
-that stays open after the click ends the wait.  When the page still loads after TIMEOUT,
-or could not be loaded, the error says that the click was made.  This needs a server that
-lists the =click_load= feature: an older one says done before the page has had the click.
-=ladybird-fill= replaces what a text field, a text area or an editable element holds,
-with the events of typed text but without key events; a select chooses the option with
-the label TEXT, or else with the value TEXT.  =M-x ladybird-click= reads a selector and
-=M-x ladybird-fill= a selector and a text; they do not wait.  These need a server whose
-welcome lists the =elements= feature.
+that stays open after the click ends the wait.  A page that asks the network for the next
+one and shows it itself is waited for too, for up to three seconds.  When the page still
+loads after TIMEOUT, or could not be loaded, the error says that the click was made.  This
+needs a server that lists the =click_load= feature: an older one says done before the page
+has had the click.  =ladybird-fill= replaces what a text field, a text area or an editable
+element holds, with the events of typed text but without key events; a select chooses the
+option with the label TEXT, or else with the value TEXT.  =M-x ladybird-click= reads a
+selector and =M-x ladybird-fill= a selector and a text; they do not wait.  These need a
+server whose welcome lists the =elements= feature.
 
 A page in no window renders nothing, except for a screenshot: its scripts see it become
 visible until that is taken.  A page that a program opened, or that such a page opened,
@@ -1129,8 +1130,19 @@ between.  That holds for a link, for a button that submits a form and for one wh
 sets =location=, reloads the page or goes back.  When the new page still loads after the
 =timeout=, as one with a request that never ends does, or could not be loaded, the answer
 is an error that says that the click was made.  Not waited for are a page that the click
-opens in a new view, a frame, and a page that goes on later by itself, from a timer or
-after a request; =wait_for= an element of the next page does that.
+opens in a new view, a frame, and a page that goes on later by itself, as from a timer;
+=wait_for= an element of the next page does that.
+
+A page that shows the next one itself, as a single-page app does, asks the network for
+it and then changes what it shows and its URL, without a load.  The answer to a click
+waits for that too: for the requests that the page has made since the click, and a
+moment more for what the page does with their answers.  It waits for at most three
+seconds, and no longer than the =timeout=: an answer with ="settled":false= says that
+the page was not done then, as one with a request that never ends is not.  A request
+from before the click is not waited for, and neither is what the page does later, as
+from a timer: =wait_for= or another look tells when it has changed.  The answers to
+=press= and =history= wait so too, and so does that to a =dialog_closed= for a dialog
+that held one of them up.
 
 A click on a link that opens a new tab, and one whose script opens a window, makes a new
 page.  The answer to the click names it: =opened= has its =view=, and =request_views= gives

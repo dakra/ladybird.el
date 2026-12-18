@@ -97,6 +97,10 @@ Messages ("view" may be left out for the view of the answer before):
                                               click leads to has loaded, or
                                               a dialog holds it up; an error
                                               when that page cannot be loaded.
+                                              Also waits for what the page
+                                              asks the network for since the
+                                              click, up to 3 s: "settled":false
+                                              when it was not done by then.
                                               "opened" has the views of the
                                               pages that it opened in new tabs,
                                               "popup_blocked" why it could not

@@ -556,7 +556,7 @@ of a snapshot names (§6.9). A server that implements them lists `"elements"` in
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `done` | `view`, `request` | The `wait_for`, `click`, `fill`, `press` or `hover` with this `request` is done |
+| `done` | `view`, `request`, `settled` (only when false) | The `wait_for`, `click`, `fill`, `press` or `hover` with this `request` is done. `"settled":false`: the page was not done with what the input began (below) |
 
 ```json
 {"type":"fill","view":1,"request":9,"selector":"input[name=q]","text":"ladybird"}
@@ -619,11 +619,26 @@ Rules:
   to. So the message after a `click` on a link, on a button that submits a form and on
   one whose script sets `location`, reloads or goes back meets the next page. Not waited
   for are the load of the page that the click is in, a load in a frame or in a view that
-  the click opens, and one that a script begins later, from a timer or after a fetch. When `timeout` is over while the view loads, the `error` says that the click was
-  made. A server that answers so lists `"click_load"` in `welcome.features` (§2); one
+  the click opens, and one that a script begins later, as from a timer. When `timeout`
+  is over while the view loads, the `error` says that the click was made. A server that answers so lists `"click_load"` in `welcome.features` (§2); one
   that does not answers when the release reached the element, before the page has had it.
   A server that lists `"load_result"` answers a `click` that led to a page that could not
   be loaded with an `error` too, which says that the click was made (§6.7).
+- A page can show the next one without a load: its script asks the network for it and
+  then changes the document and the URL. So while the view shows the document that was
+  clicked in, the `done` of a `click` waits for more. The page runs its tasks once more
+  after the click, since a script can ask a task later. Then the requests of the view
+  (§6.10) that began after the click was sent are waited for. When none of them is
+  under way and no request of the view has ended in the last 100 ms, the page runs its
+  tasks again, and what it has begun by then is waited for as well: another request,
+  or a load, which is waited for as any other. The requests are waited for until 3 s
+  after the page had the click at most, and until `timeout` is over: the `done` then
+  has `"settled":false` and is no `error`, since a request need not end. Not waited
+  for are a request that began before the click, and what the page does after that
+  run of its tasks, as at a later frame or from a timer. Once the view shows another
+  document, its load is waited for in place of all this. A `press`, a `history` with a
+  `request`, an answer to what else a page asks (§6.7) and a `dialog_closed` that goes
+  on with a wait that its dialog ended (§6.7) wait so too.
 - A dialog (§7) that is open for 300 ms holds the page up, and with it what is left of
   the click: `done` comes then, and the `dialog_closed` of a control connection waits for
   the rest (§6.7). A dialog that is answered sooner, as an alert that the client shows

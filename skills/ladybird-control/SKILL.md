@@ -70,9 +70,14 @@ and for no other.
 - Every answer says how the page is: `url`, `title`, `loading`, `dialog`, `status` and
   `errors`.  A click is answered when the page that it leads to has loaded, so no
   `wait_for_load` follows it.
-- What a script does later, after a timer or a request, is in no answer yet.  `wait_for`
-  an element that it adds, as `{"type":"wait_for","selector":"#result"}`, or look again
-  with another snapshot.
+- A site that changes the page without a load, as a single-page app does, is waited for
+  too: the answer to a click comes when what the page asked the network for since the
+  click has arrived and the page has had a moment for it, so `url` in the answer says
+  where the click led.  An answer with `"settled":false` says that the page was not
+  done after three seconds, or after the `timeout`, as one that is still asking: then,
+  and for what a script does later, as after a timer, `wait_for` an element that it
+  adds, as `{"type":"wait_for","selector":"#result"}`, or look again with another
+  snapshot.
 - `errors` counts the errors in the console of the view so far, with those of the pages
   that it showed before and the requests that failed.  When it is more than in the
   answer before, there is a new one, and `request_console` shows them.
