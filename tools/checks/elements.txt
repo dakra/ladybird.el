@@ -81,6 +81,20 @@ expect done request=49
 {"type":"wait_for","request":50,"ref":"e2"}
 expect error request=50 "message=e2 names no element of the page as it is now: take a new snapshot for the refs of the page"
 
+# The client presses a key and moves the pointer as a control connection does (protocol section 6.3).
+{"type":"fill","request":51,"selector":"#q","text":"o"}
+expect done request=51
+{"type":"press","request":52,"selector":"#q","key":"k"}
+expect done request=52
+{"type":"hover","request":53,"selector":"#go"}
+expect done request=53
+{"type":"eval","request":54,"source":"q.value + '|' + (document.querySelector('#go:hover') !== null)"}
+expect eval_result request=54 "value=ok|true"
+{"type":"press","request":55,"key":"NoSuchKey"}
+expect error request=55 "message=the key of a press is the name of a key, such as Return, or one character"
+{"type":"fill","request":56,"selector":"#q","text":""}
+expect done request=56
+
 # Nothing is done while a dialog holds the page up.
 {"type":"eval","request":39,"source":"setTimeout(() => { alert('wait'); log.push('closed ' + q.value); }, 0); 0"}
 expect eval_result request=39

@@ -53,7 +53,9 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       does
   --no-elements       leave "elements" and "click_load" out of the welcome's
                       features and ignore click, fill and wait_for; also
-                      leave out "snapshot" and ignore request_snapshot
+                      leave out "snapshot" and "control_input" and ignore
+                      request_snapshot, press, hover and the request of a
+                      history
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
@@ -61,9 +63,11 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
   --no-control        leave "control", "load_result", "answer_state",
-                      "console_messages", "console_load_errors" and
-                      "control_popups" out of the welcome's features, reject
-                      control connections and ignore request_console
+                      "console_messages", "console_load_errors",
+                      "control_popups" and "control_input" out of the
+                      welcome's features, reject control connections and
+                      ignore request_console, press, hover and the request
+                      of a history
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -148,7 +152,11 @@ Elements (protocol section 6.3): a selector that is empty or begins with
 loads mock://next, and its done comes when that has loaded, whatever its
 timeout.  A click on "mock.window" opens a window as mock://popup does,
 and its done has "opened" or "popup_blocked" (protocol section 6.7).  Any
-other selector finds an element at once.
+other selector finds an element at once.  A press needs a "key": one
+character, or one of the names Return, Tab, Backspace, Escape, Delete,
+Space, Left, Right, Up, Down, Home, End, PageUp, PageDown and F1 to F12;
+it and a hover change nothing.  A history with a "request" is answered:
+with an error when the view cannot go that way.
 
 Snapshots (protocol section 6.9): every page has the outline that the
 protocol shows, whose refs go on from those that the view gave before.  A
@@ -509,9 +517,13 @@ def outline_part(text, offset, limit):
 
 # What a control connection may send: what has an answer of its own, and what
 # is answered with done.
-CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "wait_for",
-                    "wait_for_load", "screenshot", "request_source", "request_selection",
-                    "request_console", "request_snapshot", "request_browsing_history"}
+CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "press", "hover",
+                    "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
+                    "request_source", "request_selection", "request_console", "request_snapshot",
+                    "request_browsing_history"}
+# The keys that a press can name, beside any one character.
+KEY_NAMES = {"Return", "Tab", "Backspace", "Escape", "Delete", "Space", "Left", "Right", "Up", "Down",
+             "Home", "End", "PageUp", "PageDown", *(f"F{n}" for n in range(1, 13))}
 CONTROL_COMMANDS = {"close_view", "dialog_closed", "load", "load_html", "reload", "stop"}
 
 
@@ -748,7 +760,8 @@ class Server:
                                              ("console_messages", self.args.no_control),
                                              ("console_load_errors", self.args.no_control),
                                              ("snapshot", self.args.no_elements),
-                                             ("control_popups", self.args.no_control))
+                                             ("control_popups", self.args.no_control),
+                                             ("control_input", self.args.no_control or self.args.no_elements))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1524,18 +1537,31 @@ class Server:
 
     def on_set_viewport(self, _client, m):
         view = self.view_of(m)
+        from_control = isinstance(m.get("request"), ControlRequest)
+        if view and from_control and self.client and view.visible:
+            self.tell({"type": "error", "view": view.id, "request": m["request"],
+                       "message": "the client shows the view and gives it its size"})
+            return
         if view and self.args.max_area:
             area = (int(m.get("width", view.width)) * int(m.get("height", view.height))
                     + sum(v.width * v.height for v in self.views.values() if v is not view))
             if area > self.args.max_area:
-                self.tell({"type": "error", "view": view.id,
+                self.tell({"type": "error", "view": view.id, **self.request_of(m),
                            "message": f"the views would cover {area} pixels, "
                                       f"more than {self.args.max_area}"})
                 return
+        dpr = m.get("dpr", 1)
+        if view and not (isinstance(dpr, (int, float)) and not isinstance(dpr, bool) and 0.25 <= dpr <= 8):
+            self.tell({"type": "error", "view": view.id, **self.request_of(m),
+                       "message": "dpr must be a number from 0.25 to 8"})
+            return
         if view:
             view.resize(m.get("width", view.width), m.get("height", view.height),
                         m.get("dpr", view.dpr))
             self.pump(view)
+            if from_control:
+                self.tell({"type": "done", "view": view.id, "request": m["request"],
+                           "width": view.width, "height": view.height, "dpr": view.dpr})
 
     def on_set_visibility(self, _client, m):
         view = self.view_of(m)
@@ -1637,11 +1663,25 @@ class Server:
 
     def on_history(self, _client, m):
         view = self.view_of(m)
-        if view:
-            back = m.get("delta", 0) < 0
-            view.can_go_back = not back
-            view.can_go_forward = back
-            self.send_state(view)
+        if not view:
+            return
+        delta, request = m.get("delta"), m.get("request")
+        if not isinstance(delta, int) or isinstance(delta, bool):
+            delta = 0
+        back = delta < 0
+        answers = request is not None and not (self.args.no_control or self.args.no_elements)
+        if answers and (delta == 0 or abs(delta) > 10000
+                        or not (view.can_go_back if back else view.can_go_forward)):
+            self.tell({"type": "error", "view": view.id, "request": request, "message":
+                       "history needs a delta that is not 0" if delta == 0 else
+                       "history delta is out of range" if abs(delta) > 10000 else
+                       f"the history has no page {abs(delta)} {'back' if back else 'forward'}"})
+            return
+        view.can_go_back = not back
+        view.can_go_forward = back
+        self.send_state(view)
+        if answers:
+            self.tell({"type": "done", "view": view.id, "request": request})
 
     def on_zoom(self, _client, m):
         view = self.view_of(m)
@@ -1826,10 +1866,12 @@ class Server:
     def on_element(self, client, m):
         kind = m.get("type")
         view = None if self.args.no_elements and kind != "screenshot" else self.view_of(m)
-        if not view:
+        if not view or (kind in ("press", "hover") and self.args.no_control):
             return
         request, selector, ref = m.get("request"), m.get("selector"), m.get("ref")
         is_snapshot = kind == "request_snapshot"
+        needs_no_element = is_snapshot or kind == "press"
+        key = m.get("key")
 
         def fail(message):
             self.tell({"type": "error", "view": view.id, **self.request_of(m),
@@ -1865,12 +1907,16 @@ class Server:
             fail("a selector or a ref is needed, not both")
         elif "ref" in m and not (isinstance(ref, str) and re.fullmatch("e[0-9]+", ref) and int(ref[1:]) < 2 ** 64):
             fail("a ref is e and a number, as a snapshot gives it")
-        elif is_snapshot and "selector" in m and not isinstance(selector, str):
+        elif needs_no_element and "selector" in m and not isinstance(selector, str):
             fail("the selector is not a string")
-        elif "ref" not in m and not is_snapshot and not isinstance(selector, str):
+        elif "ref" not in m and not needs_no_element and not isinstance(selector, str):
             fail("a selector or a ref is needed")
         elif kind == "fill" and not isinstance(m.get("text"), str):
             fail("fill needs a text")
+        elif kind == "press" and not (isinstance(key, str) and key):
+            fail("press needs a key")
+        elif kind == "press" and len(key) != 1 and key not in KEY_NAMES:
+            fail("the key of a press is the name of a key, such as Return, or one character")
         elif is_snapshot and not (whole_number(m.get("offset", 0)) and whole_number(m.get("limit", 1), 1)):
             fail("request_snapshot needs whole numbers for offset and limit, and a limit of at least 1")
         elif "ref" in m:
@@ -1903,7 +1949,7 @@ class Server:
         else:
             found()
 
-    on_click = on_fill = on_wait_for = on_request_snapshot = on_element
+    on_click = on_fill = on_press = on_hover = on_wait_for = on_request_snapshot = on_element
 
     # Hints
 
@@ -2665,7 +2711,8 @@ def selftest_hints(serve, hello):
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
-                                   "console_messages", "console_load_errors", "snapshot", "control_popups"]
+                                   "console_messages", "console_load_errors", "snapshot", "control_popups",
+                                   "control_input"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3094,6 +3141,30 @@ def selftest_control(hello):
     assert refused["popup_blocked"] == "the client takes no windows that pages open" and "opened" not in refused
     assert next_of(client, "popup_blocked")["view"] == view
     assert control.ask({"type": "close_view", "view": window})["type"] == "done"
+    # Keys and the pointer go to any view. The history is stepped through where it has a step, and a view takes a
+    # size unless the client shows it.
+    assert "control_input" in control.welcome["features"]
+    for message in ({"type": "press", "key": "Return", "selector": "input"}, {"type": "press", "key": "a"},
+                    {"type": "hover", "selector": "a"}):
+        assert control.ask({**message, "view": added})["type"] == "done", message
+    assert control.ask({"type": "press", "view": added})["message"] == "press needs a key"
+    assert "name of a key" in control.ask({"type": "press", "view": added, "key": "NoSuchKey"})["message"]
+    assert control.ask({"type": "hover", "view": added})["message"] == "a selector or a ref is needed"
+    assert control.ask({"type": "history", "view": added, "delta": -1})["type"] == "done"
+    assert control.ask({"type": "history", "view": added, "delta": -1})["message"] == "the history has no page 1 back"
+    assert control.ask({"type": "history", "view": added})["message"] == "history needs a delta that is not 0"
+    assert control.ask({"type": "history", "view": added, "delta": 10001})["message"] == "history delta is out of range"
+    assert control.ask({"type": "history", "view": added, "delta": 1})["type"] == "done"
+    sized = control.ask({"type": "set_viewport", "view": added, "width": 80, "height": 60})
+    assert (sized["type"], sized["width"], sized["height"], sized["dpr"]) == ("done", 80, 60, 1.0), sized
+    views = {v["view"]: v for v in control.ask({"type": "request_views"})["views"]}
+    assert (views[added]["width"], views[added]["height"]) == (80, 60), views
+    refused = control.ask({"type": "set_viewport", "view": view, "width": 80, "height": 60})
+    assert refused["message"] == "the client shows the view and gives it its size", refused
+    assert control.ask({"type": "set_viewport", "view": added, "dpr": 9})["message"] == (
+        "dpr must be a number from 0.25 to 8")
+    both = control.ask({"type": "press", "view": added, "key": "a", "selector": "input", "ref": "e1"})
+    assert both["message"] == "a selector or a ref is needed, not both", both
     # It outlives the client, and what it waits for does too.
     control.send({"type": "wait_for", "view": added, "request": 50, "selector": "mock.later"})
     client.sock.close()

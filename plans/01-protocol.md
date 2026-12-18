@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -376,7 +376,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `load_html` | `view`, `html` | `load_html()` |
 | `reload` | `view`, `bypass_cache` | `reload()` |
 | `stop` | `view` | `stop_loading()` |
-| `history` | `view`, `delta` | `traverse_the_history_by_delta()`; −1 back, +1 forward |
+| `history` | `view`, `delta`, and with `"control_input"` (§2) `request` and `timeout` (optional, as in §6.2) | `traverse_the_history_by_delta()`; −1 back, +1 forward. With a `request` it is answered: `done` when the step is made and the page that it leads to has loaded, as after a `click` (§6.3), and an `error` at once for a `delta` of 0 and for a step that the history does not have when the message comes |
 | `zoom` | `view`, `op`: `"in"`, `"out"`, `"reset"` | |
 | `find` | `view`, `query`, `case_sensitive` | `find_in_page()`, which shows every match; `query` empty ends the search |
 | `find_step` | `view`, `direction`: `"next"`, `"previous"` | |
@@ -549,11 +549,13 @@ of a snapshot names (§6.9). A server that implements them lists `"elements"` in
 | `wait_for` | `view`, `request`, `selector` or `ref`, `timeout` (optional, as in §6.2) | Wait until an element shows |
 | `click` | as `wait_for` | Click it |
 | `fill` | as `wait_for`, and `text` | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected |
+| `press` | `view`, `request`, `key`, `modifiers` (optional, as in §5), `selector` or `ref` (optional), `timeout` (optional) | With `"control_input"` (§2): press a key, in the element when the message names one and else where the focus is |
+| `hover` | as `wait_for` | With `"control_input"`: move the pointer over it |
 | `screenshot` | `view`, `request`, `kind` `"element"`, `selector` or `ref`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `done` | `view`, `request` | The `wait_for`, `click` or `fill` with this `request` is done |
+| `done` | `view`, `request` | The `wait_for`, `click`, `fill`, `press` or `hover` with this `request` is done |
 
 ```json
 {"type":"fill","view":1,"request":9,"selector":"input[name=q]","text":"ladybird"}
@@ -581,7 +583,7 @@ Rules:
   to one. A control connection is told of a dialog of the view sooner (§6.7).
 - A `selector` that is none, an element `fill` cannot fill, a `select` without the option
   and a field that does not keep the focus `fill` gives it are an `error` at once. So are a crash of WebContent and the view closing.
-- `click` and `fill` scroll the element into view when it is out of it.
+- `click`, `fill`, `press` and `hover` scroll the element into view when it is out of it.
 - `click` is a press and a release of the left button at a point of the element, as those
   of a chosen hint (§6.1): the page takes them for the user's, and they are delivered only
   while the hit test lands on the element. They are sent once; an element that moves away
@@ -608,6 +610,28 @@ Rules:
   label or else by its value, and a disabled one is not chosen; a choice that changes what
   is selected fires `input` and `change`. A field keeps what the page makes of the text,
   which can be something else. Both give the page user activation, as a click does.
+- `press` is a key that goes down and up. `key` is the name of a key as a `key` message
+  has it (§5), such as `"Return"`, `"Tab"`, `"Escape"`, `"Left"` or `"F5"`, or one
+  character, for the key that types it: `"a"`, `"A"`, `"/"`. Return, Tab, Backspace,
+  Escape, Delete and Space get the code points that the client sends with them (§5);
+  any other key with a name types nothing, and neither does a key with ctrl or super in
+  `modifiers`. A `key` that is neither, the name `Invalid` and a control character that
+  no key types are an `error` at once. With `selector` or `ref`
+  the element gets the focus first, as for `fill`, and one that is disabled or does not
+  keep the focus is an `error`. The page takes the events for the user's, as those of a
+  `key` message: Return in a field sends its form, Tab moves the focus, and a handler
+  of the page sees a trusted event.
+- The `done` of a `press` comes as that of a `click`: when the page has handled both
+  events and the tasks that they queued have run, and then when what they began in the
+  view has ended, as the load of the page that a form leads to. A dialog ends the wait
+  as it ends that of a `click`. When `timeout` is over after the key went down, the
+  `error` says that the key was pressed. A key that goes to a frame of another process
+  is waited for only until that process has handled it.
+- `hover` moves the pointer to the point of the element that a `click` would press, also
+  of a disabled one, and leaves it there: the page gets the events of a pointer that
+  moves there, and `:hover` matches the element until the pointer moves again, with a
+  `hover`, a `click` or a `mouse` message. Its `done` comes when the handlers of the page
+  have run, and waits for nothing that they begin.
 - Nothing is done to the page while one of its scripts waits: in a dialog (§7), of this
   page or of another in the same process, or for a synchronous `XMLHttpRequest`.
 - A page in a hidden view is acted on too. It renders only while its `screenshot` is
@@ -749,7 +773,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -766,7 +790,8 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
-| `eval` (§6.2), `click`, `fill`, `wait_for` (§6.3), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
+| `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
+| `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 
 | Server → client | Fields | Meaning |
@@ -782,9 +807,10 @@ Rules:
   client.
 - The client hears of what a control connection does only through the messages it gets
   anyway, such as `state`.
-- With `"control_popups"` (§2) the `done` of a `click` and of a `dialog_closed` tells
-  of the windows that the page asked for (§3.1) between the click, or the answer to
-  the dialog, and the `done`: `opened` has the views that it opened, in their order,
+- With `"control_popups"` (§2) the `done` of a `click`, a `press`, a `history` and a
+  `dialog_closed` tells of the windows that the page asked for (§3.1) between the
+  click, the key, the step or the answer to the dialog, and the `done`: `opened` has
+  the views that it opened, in their order,
   and `popup_blocked` says why the last window that got no view got none: the client
   takes no windows, the server has `max_views` views, or the viewports leave no room.
   Neither is there when the page asked for none, and an `error` has neither. A window
@@ -820,8 +846,8 @@ Rules:
   not be fetched, as with no connection, an unknown host, a missing file or a
   certificate that is not trusted, or its server answered an error status without a
   body. A `wait_for_load` is then an `error` whose `message` ends with the reason, also
-  later, for as long as the view shows that page, and so is a `click` or a
-  `dialog_closed` that waited for the load. `request_views` has the reason as
+  later, for as long as the view shows that page, and so is a `click`, a `press`, a
+  `history` or a `dialog_closed` that waited for the load. `request_views` has the reason as
   `load_error`. Any other page was made from a response, and its `status` is the HTTP
   status of that, 200 where the scheme has none, as for a file and for the page of a
   `load_html`: a page with the status 404 that the server gave a body is a page that
@@ -856,14 +882,16 @@ Rules:
   ```
 - A dialog of the view that holds its page up (§6.3) is in the way of what needs a
   script of the page or a new picture of it: an `eval`, a `click`, a `fill`, a
-  `wait_for`, a `request_snapshot`, and a `screenshot` other than a `visible` one of a
+  `press`, a `hover`, a `wait_for`, a `request_snapshot`, and a `screenshot` other than a `visible` one of a
   view that the client shows. With `"answer_state"` they are an `error` whose `message` names
   `dialog_closed`, in place of the wait: at once for one that comes while the dialog
   holds the page up, and for one that still waits when the dialog comes to hold the
   page up, 300 ms after it opened, then. So it is for the `eval` whose script opened
   the dialog: the script goes on when the dialog is answered, and its value is dropped.
-  A `click` that the page has had is answered `done` instead (§6.3), and a dialog that
-  is answered within the 300 ms is in the way of nothing. `request_source`,
+  A `fill` or a `hover` whose handlers opened it goes on then too, and a `press` that
+  opened it when its element got the focus sends no key.
+  A `click` that the page has had and a `press` whose key went down are answered `done`
+  instead (§6.3), and a dialog that is answered within the 300 ms is in the way of nothing. `request_source`,
   `request_selection`, `request_console` and the messages of the first rows of the
   table are answered as ever. What the client sends waits for the dialog as §6.2 and
   §6.3 say, since its user answers it. A dialog of another view whose page is in the same process holds the page

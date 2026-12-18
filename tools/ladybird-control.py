@@ -52,6 +52,20 @@ Messages ("view" may be left out for the view of the answer before):
                                               pages that it opened in new tabs,
                                               "popup_blocked" why it could not
   {"type":"fill","selector":CSS,"text":TEXT}
+  {"type":"press","key":KEY}                  press a key: one character, or a
+                                              name such as "Return", "Tab",
+                                              "Escape", "Backspace", "Left" or
+                                              "F5".  With "selector" in that
+                                              element, else where the focus is;
+                                              "modifiers":N for 1 shift, 2
+                                              control, 4 alt, 8 super, added
+                                              up.  Answered as a click is
+  {"type":"hover","selector":CSS}             move the pointer over an element
+  {"type":"history","delta":N}                -1 goes back, 1 forward; answered
+                                              when that page has loaded
+  {"type":"set_viewport","width":W,"height":H}
+                                              resize a page that Emacs does not
+                                              show; also "dpr"
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed to
   {"type":"request_source"}                   the page's HTML as it was received

@@ -927,9 +927,10 @@ python3 -I tools/ladybird-control.py '{"type":"create_view","url":"https://examp
     '{"type":"screenshot","kind":"full"}' '{"type":"close_view"}'
 #+end_src
 
-=--help= lists the messages: open, load and close pages, read the outline of a page, run
-JavaScript, click, fill, wait for an element, read the source, the selection and the
-console, take screenshots, answer dialogs.  An error ends the program with status 1.
+=--help= lists the messages: open, load, resize and close pages, read the outline of a
+page, run JavaScript, click, fill, press keys, move the pointer over an element, wait for
+an element, go back, read the source, the selection and the console, take screenshots,
+answer dialogs.  An error ends the program with status 1.
 
 It sees all pages of the server, also those open in Emacs, and what it does there shows.
 A page it opens is hidden, and while Emacs is connected it gets no buffer:
@@ -1006,8 +1007,8 @@ main ref=e3
 {"type": "snapshot", "view": 3, "total": 290, "url": "https://example.org/", ...}
 #+end_example
 
-=click=, =fill=, =wait_for= and a =screenshot= of an element take such a =ref= in place of a
-=selector=, as ={"type":"click","ref":"e9"}=.  A ref names its element in every snapshot
+=click=, =fill=, =press=, =hover=, =wait_for= and a =screenshot= of an element take such a =ref= in
+place of a =selector=, as ={"type":"click","ref":"e9"}=.  A ref names its element in every snapshot
 for as long as the element is in the page, and it reaches what a selector does not, such
 as a button in a shadow root.  Once the page has gone to another, its refs are an error
 that says to take a new snapshot.
@@ -1046,6 +1047,33 @@ or their sizes add up to too much, the answer says so in =popup_blocked=.  A pag
 has a buffer in Emacs opens its pages as buffers.  This needs a server that lists the
 =control_popups= feature: an older one opens no page without Emacs, and does not say so.
 
+=press= sends a key, which goes down and up as one that the user presses: the page sees a
+trusted event, and the browser does what it does with the key, so Return in a field sends
+its form and Tab moves the focus.  =key= is one character, for the key that types it, or
+the name of a key: =Return=, =Tab=, =Backspace=, =Escape=, =Delete=, =Space=, =Left=, =Right=, =Up=,
+=Down=, =Home=, =End=, =PageUp=, =PageDown=, =F5= and the other names of the protocol.  With a
+=selector= or a =ref= the element gets the focus first; without, the key goes where the focus
+is.  =modifiers= is a sum of 1 for shift, 2 for control, 4 for alt and 8 for super.  The
+answer waits as that of a =click=: for the page that the key leads to.
+
+#+begin_src sh
+  ladybird-control.py '{"type":"fill","selector":"input[name=q]","text":"ladybird"}' \
+                      '{"type":"press","selector":"input[name=q]","key":"Return"}'
+#+end_src
+
+=hover= moves the pointer over an element and leaves it there, which opens a menu that
+shows while the pointer is over it; a =click= on an entry of the menu then finds it.
+
+=history= with a =delta= of -1 goes back and with 1 forward, and is answered when the page
+that this leads to is there; a step that the history does not have is an error.
+
+=set_viewport= gives a page another =width=, =height= and =dpr=, as for a look at a layout at
+the width of a phone.  The answer has the size that the page took.  That goes for a page
+that Emacs does not show: the size of one in a window is that of the window, and the
+message is an error.
+
+These four need a server that lists the =control_input= feature.
+
 A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
 about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one
 is answered while it is open, and the answer to the =dialog_closed= then waits as that of
@@ -1053,8 +1081,8 @@ the click would have: for the script behind the dialog and the page it leads to.
 
 Once the dialog has been open for 300 ms, a message that needs the page to run a script
 or to draw is an error, which says that a dialog holds the page up: =eval=, =click=, =fill=,
-=wait_for=, =request_snapshot=, and a =screenshot= of a hidden page, of a =full= page or of an
-element.  A script
+=press=, =hover=, =wait_for=, =request_snapshot=, and a =screenshot= of a hidden page, of a =full=
+page or of an element.  A script
 of an =eval= that opens a dialog itself is such an error too; it goes on when the dialog is
 answered, and its value is lost.  =request_source= and =request_selection= are answered.
 With a server that does not list the =answer_state= feature, =eval=, =click=, =fill= and
