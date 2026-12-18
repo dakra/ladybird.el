@@ -265,7 +265,8 @@ assert without_refs(text) == [
          'image "A picture"',
          'table', '  rowgroup', '    row', '      cell "Ada"', '      cell', '        link "her page" url="/ada"',
          'link "opacity zero" url="/s1"', 'link "off screen" url="/s2"', 'link "far below" url="/far"',
-         'button "In the shadow"', 'iframe "A frame"', 'paragraph "Quote \\" and \\\\ and é–😀"'], text
+         'button "In the shadow"', 'iframe "A frame"', f'  link "frame link" url="http://127.0.0.1:{port}/f"',
+         'paragraph "Quote \\" and \\\\ and é–😀"'], text
 
 # What a user acts on has a ref, whatever it is: an element with an onclick, one that only its cursor tells of, one in
 # a shadow root, a text field.

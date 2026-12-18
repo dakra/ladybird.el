@@ -54,9 +54,9 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       does
   --no-elements       leave "elements" and "click_load" out of the welcome's
                       features and ignore click, fill and wait_for; also
-                      leave out "snapshot" and "control_input" and ignore
-                      request_snapshot, press, hover and the request of a
-                      history
+                      leave out "snapshot", "control_input" and
+                      "elements_in_frames" and ignore request_snapshot,
+                      press, hover and the request of a history
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
@@ -785,7 +785,8 @@ class Server:
                                              ("control_own_views", self.args.no_control or self.args.no_own_views),
                                              ("shut_down", self.args.no_control or self.args.no_shut_down),
                                              ("control_pickers", self.args.no_control),
-                                             ("control_downloads", self.args.no_control or self.args.no_downloads))
+                                             ("control_downloads", self.args.no_control or self.args.no_downloads),
+                                             ("elements_in_frames", self.args.no_elements))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -2828,7 +2829,7 @@ def selftest_hints(serve, hello):
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
-                                   "control_downloads"]
+                                   "control_downloads", "elements_in_frames"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,

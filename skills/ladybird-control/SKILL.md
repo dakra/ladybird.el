@@ -61,6 +61,12 @@ and for no other.
   fill and press with those refs, and take a new snapshot when the page has changed.
   The outline of a long page ends before the page does: the answer then has `next`, the
   `offset` of a `request_snapshot` for the rest.
+- The page in a frame is listed under the line of its `iframe`, and its refs work as the
+  others do.  An `iframe` line with nothing under it is an empty frame or one that
+  gave no answer in time: take the snapshot again.  A selector finds an element in a frame or
+  in a shadow tree by the element's own selector, as `#card`: it does not match from
+  the page into them, so `iframe #card` finds nothing.  `eval` runs in the page, not in
+  its frames.
 - Every answer says how the page is: `url`, `title`, `loading`, `dialog`, `status` and
   `errors`.  A click is answered when the page that it leads to has loaded, so no
   `wait_for_load` follows it.

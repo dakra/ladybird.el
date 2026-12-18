@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -569,21 +569,45 @@ Rules:
 - `selector` is looked up in the active top-level document, not in its frames or shadow
   roots. The element is the first match, in document order, that shows: it has a box that
   is not empty and is not hidden by `visibility`.
+- With `"elements_in_frames"` (§2) `selector` is looked up in the shadow trees of that
+  document too, open and closed, and in the documents of its frames, whatever their
+  origin, with their shadow trees and frames. It is matched in each document and in
+  each shadow tree by itself: it matches nothing from a document into the document of
+  a frame, nor from outside a shadow tree into it, so `iframe button` finds no button
+  in a frame. The element is the first match that shows, where a document comes first,
+  then its shadow trees, then the documents of its frames, each in the same way. A
+  frame whose document another process hosts, as one of another site, comes after all
+  the documents of the process of the top-level document, wherever it is in the page:
+  a document of the top-level document's site in a frame of another site comes before
+  the document of that frame. What is in a frame that does not show does not show. A
+  process that hosts only documents of frames has half a second to answer each time
+  the server looks: after that the server looks on without its documents, and, when
+  it has not told which of its frames show, takes what is in them as not showing.
+  One that has said that it has the element is waited for as the process of the
+  top-level document is.
 - With `"snapshot"` (§2) a message has `ref` in place of `selector`: the element is the
-  one that the ref names, also one in a shadow root, and the rules are those of an
+  one that the ref names, also one in a shadow root and, with `"elements_in_frames"`,
+  one in the document of a frame, and the rules are those of an
   element that a selector found, so the server waits for one that does not show. A
   message with both or with neither, and a `ref` that is not one, is an `error` at
-  once, and so is a ref whose element is not in the active top-level document, as
-  after the page went to another: the `error` says to take a new snapshot. Such an
-  element is not looked for in the next document.
+  once, and so is a ref whose element is not in a document that the view shows, as
+  after the page or the frame of the element went to another: the `error` says to take
+  a new snapshot. Such an element is not looked for in the next document. While a
+  frame gives no answer (above), or a script of its process waits, the server cannot
+  tell that, and looks on.
 - The server looks until there is an element it can act on, or `timeout` is over; the
   `error` then says what was in the way: nothing matched, no match showed, the element was
-  disabled, covered or read-only, or a dialog (§7) or a script that waits held the page
-  up. It goes on in the next document when the page goes
+  disabled, covered or read-only, a dialog (§7) or a script that waits held the page
+  up, or a frame gave no answer and no other document had the element. It goes on in
+  the next document when the page goes
   to one. A control connection is told of a dialog of the view sooner (§6.7).
 - A `selector` that is none, an element `fill` cannot fill, a `select` without the option
   and a field that does not keep the focus `fill` gives it are an `error` at once. So are a crash of WebContent and the view closing.
-- `click`, `fill`, `press` and `hover` scroll the element into view when it is out of it.
+- `click`, `fill`, `press` and `hover` scroll the element into view in its document
+  when it is out of it. `click` and `hover` scroll each frame that it is in into view
+  too. The `screenshot` of an element scrolls no document but those of the frames
+  around the element, where a frame does not show it: the picture is of the place of
+  its boxes in the frame.
 - `click` is a press and a release of the left button at a point of the element, as those
   of a chosen hint (§6.1): the page takes them for the user's, and they are delivered only
   while the hit test lands on the element. They are sent once; an element that moves away
@@ -625,8 +649,7 @@ Rules:
   events and the tasks that they queued have run, and then when what they began in the
   view has ended, as the load of the page that a form leads to. A dialog ends the wait
   as it ends that of a `click`. When `timeout` is over after the key went down, the
-  `error` says that the key was pressed. A key that goes to a frame of another process
-  is waited for only until that process has handled it.
+  `error` says that the key was pressed.
 - `hover` moves the pointer to the point of the element that a `click` would press, also
   of a disabled one, and leaves it there: the page gets the events of a pointer that
   moves there, and `:hover` matches the element until the pointer moves again, with a
@@ -776,7 +799,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -1148,6 +1171,21 @@ Rules:
   them is listed.
 - What is in a shadow root is in the outline, in the place of its host's content. A
   frame is one line, without its document.
+- With `"elements_in_frames"` (§2) the outline of the document of a frame follows the
+  line of the frame, two spaces further in, as what is in an element does, whatever
+  the origin of the document:
+
+  ```
+  iframe "Payment" ref=e20
+    textbox "Card number" ref=e21 editable
+  ```
+
+  A link in it has its whole URL. A frame stays one line when its document has
+  nothing to list, and when another process hosts the document and gives no outline,
+  as while a script of it waits (§6.3), or none within half a second of being asked,
+  as while a script keeps it busy, or `timeout` is over before it was asked. The
+  outline is then what there is. Those processes are asked one after another. The refs
+  of the elements in frames are of the view as the others are.
 - Every line of an element has a ref. An element keeps its ref from one snapshot to the
   next while the view shows its document, and a view gives no ref a second time: the
   ref of an element that has left the document, and one from a document that the view
@@ -1162,8 +1200,8 @@ Rules:
   may not join what came before.
 - `offset` and `limit` are whole numbers, `limit` at least 1; anything else is an
   `error`, as are a `selector` that is no string, and what is an `error` in §6.3.
-- The outline is not made while a script of the page waits (§6.3): the message waits
-  for a dialog (§7) as a `wait_for` does (§6.3, §6.7).
+- The outline is not made while a script waits (§6.3) in the process of the top-level
+  document: the message waits for a dialog (§7) as a `wait_for` does (§6.3, §6.7).
 
 ## 7. Dialogs and pickers
 

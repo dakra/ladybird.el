@@ -154,10 +154,13 @@ Messages ("view" may be left out for the view of the answer before):
                                               the machine of the server
   {"type":"request_browsing_history","limit":N}
 
-In place of "selector" a message takes "ref" with the ref of a snapshot, as
-"e12": it names that element for as long as it is in the page, also where no
-selector reaches, as in a shadow root.  After the page has gone to another,
-a ref is an error and a new snapshot gives those of the new page.
+A "selector" finds the first match that shows: in the document of the page,
+then in its shadow trees, then in the documents of its frames, those of other
+sites last.  It matches within one of them, so "iframe button" finds no button
+of a frame.  In place of "selector" a message takes "ref" with the ref of a
+snapshot, as "e12": it names that one element for as long as it is in the
+page, whichever frame it is in.  After the page has gone to another, a ref is
+an error and a new snapshot gives those of the new page.
 
 The messages that wait take a "timeout" in milliseconds.  Without one,
 "click", "fill", "hover", "wait_for" and a "press" in an element wait for

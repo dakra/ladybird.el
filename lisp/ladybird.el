@@ -3355,7 +3355,9 @@ CALLBACK and TIMEOUT are those of `ladybird-click'."
   "Click the element that the CSS SELECTOR finds.
 The page is that of the current page or REPL buffer, else of the one
 used last.
-The element is the first match in its top-level document that shows.
+The element is the first match that shows in the document of the page.
+If the server lists the \"elements_in_frames\" feature, its shadow trees
+and then the documents of its frames are looked in after that.
 It is scrolled into view and pressed and released in its middle, and
 the page takes that for a click of the user: it may open a window then,
 for example.  While nothing that matches shows, or the element is

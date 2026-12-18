@@ -863,24 +863,27 @@ gets no user activation from it, so it may not open windows, for example.  Frame
 other sites are out of a script's reach.  The page can make the value anything, so it is
 not to be trusted.
 
-=ladybird-click=, =ladybird-fill= and =ladybird-wait-for= act on the first element in
-the page's top-level document that the selector finds and that shows.  While there is
-none, or it is disabled, read-only or covered, they wait for it, also in the document the
-page goes to next.  They also wait for the element while a script of the page waits, in
-a dialog for instance.  Without CALLBACK they wait, return t and signal what went wrong as an error;
-with it they return at once.  Either way they give up after TIMEOUT seconds, 30 by
-default.  A click is a press and a release in the middle of the element, which is
-scrolled into view first, and the page takes it for one of the user.  When it leads to
-another page, as a click on a link or on a button that submits a form does, it is done
-when that page has loaded, so what comes next meets that page; a dialog that stays open
-after the click ends the wait.  When the page still loads after TIMEOUT, or could not be
-loaded, the error says that the click was made.  This needs a server that lists the
-=click_load= feature: an older one says done before the page has had the click.  =ladybird-fill=
-replaces what a text field, a text area or an editable element holds, with the events of
-typed text but without key events; a select chooses the option with the label TEXT, or
-else with the value TEXT.  =M-x ladybird-click= reads a selector and =M-x ladybird-fill=
-a selector and a text; they do not wait.  These need a server whose welcome lists the
-=elements= feature.
+=ladybird-click=, =ladybird-fill= and =ladybird-wait-for= act on the first element that
+the selector finds and that shows: in the document of the page, then in its shadow trees,
+then in the documents of its frames, those of other sites last.  A selector matches
+within one of them, so =iframe button= finds no button of a frame.  A server that does
+not list the =elements_in_frames= feature looks in the document of the page alone.  While
+there is none, or it is disabled, read-only or covered, they wait for it, also in the
+document the page goes to next.  They also wait for the element while a script of the
+page waits, in a dialog for instance.  Without CALLBACK they wait, return t and signal
+what went wrong as an error; with it they return at once.  Either way they give up after
+TIMEOUT seconds, 30 by default.  A click is a press and a release in the middle of the
+element, which is scrolled into view first, and the page takes it for one of the user.
+When it leads to another page, as a click on a link or on a button that submits a form
+does, it is done when that page has loaded, so what comes next meets that page; a dialog
+that stays open after the click ends the wait.  When the page still loads after TIMEOUT,
+or could not be loaded, the error says that the click was made.  This needs a server that
+lists the =click_load= feature: an older one says done before the page has had the click.
+=ladybird-fill= replaces what a text field, a text area or an editable element holds,
+with the events of typed text but without key events; a select chooses the option with
+the label TEXT, or else with the value TEXT.  =M-x ladybird-click= reads a selector and
+=M-x ladybird-fill= a selector and a text; they do not wait.  These need a server whose
+welcome lists the =elements= feature.
 
 A page in no window renders nothing, except for a screenshot: its scripts see it become
 visible until that is taken.
@@ -1074,9 +1077,9 @@ main ref=e3
 
 =click=, =fill=, =press=, =hover=, =wait_for= and a =screenshot= of an element take such a =ref= in
 place of a =selector=, as ={"type":"click","ref":"e9"}=.  A ref names its element in every snapshot
-for as long as the element is in the page, and it reaches what a selector does not, such
-as a button in a shadow root.  Once the page has gone to another, its refs are an error
-that says to take a new snapshot.
+for as long as the element is in the page, whichever frame or shadow tree it is in, where
+a selector finds the first of its matches.  Once the page has gone to another, its refs
+are an error that says to take a new snapshot.
 
 The outline is what the page tells a screen reader.  What is hidden from that has no
 line, such as an element with =display: none= or =aria-hidden= and what a closed =details=
@@ -1086,8 +1089,10 @@ attribute, can have the focus, or has the cursor of a link (=cursor: pointer=) w
 element around it has another: most pages give that cursor to what a script makes a
 button, with a listener.  One without it looks like text, and a =selector= clicks it; so
 does an element of a tag of the page's own, such as =<my-button>=, that has no
-=role=.  A frame is one line, without the
-page in it.  A ref is of its page: the same ref in another page is another element.
+=role=.  What is in a shadow tree is listed in the place of its host, and the page in a
+frame under the line of the frame, also that of another site; a server that does not list
+the =elements_in_frames= feature lists a frame as one line.  A ref is of its page: the
+same ref in another page is another element.
 
 The answer has the first 16000 bytes of the outline, or as many as =limit= says, and ends
 with a whole line, unless one line alone is longer.  =total= says how long the outline is, and when it goes on, =next= is the
