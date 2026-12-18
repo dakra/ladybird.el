@@ -549,7 +549,7 @@ of a snapshot names (§6.9). A server that implements them lists `"elements"` in
 | --- | --- | --- |
 | `wait_for` | `view`, `request`, `selector` or `ref`, `timeout` (optional, as in §6.2) | Wait until an element shows |
 | `click` | as `wait_for` | Click it |
-| `fill` | as `wait_for`, and `text` | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected |
+| `fill` | as `wait_for`, and `text` | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected, or an `input` whose value a user picks, of which `text` is then the value |
 | `press` | `view`, `request`, `key`, `modifiers` (optional, as in §5), `selector` or `ref` (optional), `timeout` (optional) | With `"control_input"` (§2): press a key, in the element when the message names one and else where the focus is |
 | `hover` | as `wait_for` | With `"control_input"`: move the pointer over it |
 | `screenshot` | `view`, `request`, `kind` `"element"`, `selector` or `ref`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
@@ -602,8 +602,10 @@ Rules:
   up, or a frame gave no answer and no other document had the element. It goes on in
   the next document when the page goes
   to one. A control connection is told of a dialog of the view sooner (§6.7).
-- A `selector` that is none, an element `fill` cannot fill, a `select` without the option
-  and a field that does not keep the focus `fill` gives it are an `error` at once. So are a crash of WebContent and the view closing.
+- A `selector` that is none, an element `fill` cannot fill, a `select` without the option,
+  a `text` that is no value of an `input` whose value a user picks, and a field that
+  does not keep the focus `fill` gives it are an `error` at once. So are a crash of
+  WebContent and the view closing.
 - `click`, `fill`, `press` and `hover` scroll the element into view in its document
   when it is out of it. `click` and `hover` scroll each frame that it is in into view
   too. The `screenshot` of an element scrolls no document but those of the frames
@@ -650,6 +652,19 @@ Rules:
   label or else by its value, and a disabled one is not chosen; a choice that changes what
   is selected fires `input` and `change`. A field keeps what the page makes of the text,
   which can be something else. Both give the page user activation, as a click does.
+- An `input` for a date, a month, a week, a time, a local date and time, a colour or a
+  range has a value that a user picks. `fill` gives it the focus and the value that
+  `text` is, written as a script reads the value: `2026-12-18`, `2026-12`, `2026-W51`,
+  `09:30`, `2026-12-18T09:30`, `#ff0000`, `7`. The page gets an `input` and a `change`,
+  and no key events; a date, a time or a number that the input has already fires
+  none, and a colour fires them again. A colour can also be a name of CSS, as `red`;
+  one with an alpha, as `transparent`, is no value. A range takes the value nearest
+  to the number that its `min`, `max` and `step` allow. An empty `text` leaves an
+  input for a date or a time without a value. A `text` that is no value of the input
+  is an `error`; an input for a date or a time is then without a value, as if the
+  user had emptied it. An input for a date or a time that is `readonly` is waited
+  for, as a text field is. A text field that becomes such an input when it gets the
+  focus is filled as one.
 - `press` is a key that goes down and up. `key` is the name of a key as a `key` message
   has it (§5), such as `"Return"`, `"Tab"`, `"Escape"`, `"Left"` or `"F5"`, or one
   character, for the key that types it: `"a"`, `"A"`, `"/"`. Return, Tab, Backspace,

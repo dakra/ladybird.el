@@ -831,7 +831,7 @@ server also while its connection is down.
 | =(ladybird-page-source &optional CALLBACK TIMEOUT)= | the source of the page, returned or given to CALLBACK |
 | =(ladybird-screenshot PATH KIND &optional CALLBACK SELECTOR)= | save a PNG of the page: KIND ="visible"=, ="full"= or ="element"= for what SELECTOR finds, PATH nil for a file the server chooses |
 | =(ladybird-click SELECTOR &optional CALLBACK TIMEOUT)= | click the element that a CSS selector finds |
-| =(ladybird-fill SELECTOR TEXT &optional CALLBACK TIMEOUT)= | put TEXT in the field it finds, as typing does, or choose an option of a select |
+| =(ladybird-fill SELECTOR TEXT &optional CALLBACK TIMEOUT)= | put TEXT in the field it finds, as typing does, choose an option of a select, or give an input for a date, a time, a colour or a range its value |
 | =(ladybird-wait-for SELECTOR &optional CALLBACK TIMEOUT)= | wait until an element it finds shows |
 
 The value of a script is that of its last expression, as in a browser's console, and a
@@ -884,9 +884,12 @@ loads after TIMEOUT, or could not be loaded, the error says that the click was m
 needs a server that lists the =click_load= feature: an older one says done before the page
 has had the click.  =ladybird-fill= replaces what a text field, a text area or an editable
 element holds, with the events of typed text but without key events; a select chooses the
-option with the label TEXT, or else with the value TEXT.  =M-x ladybird-click= reads a
-selector and =M-x ladybird-fill= a selector and a text; they do not wait.  These need a
-server whose welcome lists the =elements= feature.
+option with the label TEXT, or else with the value TEXT.  An input for a date, a month, a
+week, a time, a local date and time, a colour or a range takes TEXT as its value, written
+as a script reads it, such as =2026-12-18=, =09:30=, =#ff0000= or =7=, with the =input= and
+=change= events of a choice of the user; a TEXT that is no value of the input is an error.
+=M-x ladybird-click= reads a selector and =M-x ladybird-fill= a selector and a text; they do
+not wait.  These need a server whose welcome lists the =elements= feature.
 
 A page in no window renders nothing, except for a screenshot: its scripts see it become
 visible until that is taken.  A page that a program opened, or that such a page opened,
@@ -1226,7 +1229,8 @@ and none choose nothing; =select_closed= the =item= with the =id= of one, or nul
 the files are in the input by then, and when the page that this led to has loaded.  A
 page has one file chooser, list, colour or date open at a time: a click that would open
 another opens nothing until the first is answered or the page goes to another.  =fill=
-chooses the option of a =select= without opening its list.
+chooses the option of a =select= without opening its list, and gives an input for a date,
+a time or a colour its value without a picker.
 
 Emacs is not asked about these for a page that a program opened until a window shows
 the page; from then the first answer counts, as for a dialog.  This needs a server that

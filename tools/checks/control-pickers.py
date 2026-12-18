@@ -25,7 +25,17 @@ PAGE = b"""<!DOCTYPE html><title>Pickers</title>
 <input type=file id=sends name=file onchange="this.form.submit()"></form>
 <select id=colour><option>Red<option selected>Green<option>Blue</select>
 <input type=color id=tint value="#ff0000">
+<input type=date id=day value="2026-01-02"> <input type=time id=hour> <input type=month id=month>
+<input type=week id=week> <input type=datetime-local id=moment>
+<input type=range id=level min=0 max=10 step=2 readonly>
+<input type=month id=fixed readonly value="2026-01">
+<input id=later placeholder="Day" onfocus="this.type = 'date'" onblur="if (!this.value) this.type = 'text'">
 <button id=asks onclick="Notification.requestPermission().then(answer => permission = answer)">Ask</button>
+<script>
+heard = [];
+for (const type of ["input", "change", "keydown"])
+    document.addEventListener(type, event => heard.push([type, event.target.id, event.target.value, event.isTrusted]));
+</script>
 """
 sent = []
 
@@ -159,6 +169,40 @@ colour = opened("#tint", "color_picker")
 assert colour["current"] == "#ff0000", colour
 done("color_picker_closed", id=colour["id"], color="#00ff80")
 assert value("document.getElementById('tint').value") == "#00ff80"
+
+# fill gives an input whose value a user picks that value, with the events of the choice and without a picker.
+value("heard.splice(0)")
+for selector, text, taken in (("#day", "2026-12-18", "2026-12-18"), ("#hour", "09:30", "09:30"),
+                              ("#month", "2026-12", "2026-12"), ("#week", "2026-W51", "2026-W51"),
+                              ("#moment", "2026-12-18T09:30:00", "2026-12-18T09:30"),
+                              ("#later", "2026-12-19", "2026-12-19"), ("#tint", "red", "#ff0000"),
+                              ("#level", "7", "8"), ("#level", "500", "10")):
+    assert "pickers" not in done("fill", selector=selector, text=text)
+    assert value("heard.splice(0)") == [["input", selector[1:], taken, True], ["change", selector[1:], taken, True]]
+level = ask("request_snapshot", selector="#level")["text"].split("ref=")[1].split()[0]
+done("fill", ref=level, text="4")
+assert value("heard.splice(0)") == [["input", "level", "4", True], ["change", "level", "4", True]]
+assert ask("request_snapshot", ref=level)["text"] == f"slider ref={level} value=4 focused"
+assert ask("request_snapshot", selector="#day")["text"].split(" ", 2)[2] == 'value="2026-12-18"'
+# The value that it has changes nothing, but for a colour, and no text leaves a date without one.
+done("fill", selector="#day", text="2026-12-18")
+done("fill", ref=level, text="4.4")
+done("fill", selector="#tint", text="#ff0000")
+done("fill", selector="#hour", text="")
+assert value("heard.splice(0)") == [["input", "tint", "#ff0000", True], ["change", "tint", "#ff0000", True],
+                                    ["input", "hour", "", True], ["change", "hour", "", True]]
+# A text that is no value of the input is an error at once, and so is none for what a user clicks.
+assert error("fill", selector="#day", text="18.12.2026")["message"] \
+    == "what #day finds does not take the value 18.12.2026"
+assert error("fill", ref=level, text="much")["message"] == f"{level} does not take the value much"
+assert error("fill", selector="#tint", text="no colour")["message"] \
+    == "what #tint finds does not take the value no colour"
+assert error("fill", selector="#tint", text="transparent")["message"] \
+    == "what #tint finds does not take the value transparent"
+assert value("['day', 'tint', 'level'].map(id => document.getElementById(id).value)") == ["", "#ff0000", "4"]
+assert error("fill", selector="#one", text="x")["message"] == "what #one finds is neither a text field nor a select"
+assert error("fill", selector="#fixed", text="2026-12", timeout=300)["message"] \
+    == "what #fixed finds is read-only, after 300 ms"
 
 # A page asks for a permission, and the answer decides it.
 permission = opened("#asks", "permission")

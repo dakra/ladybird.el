@@ -109,7 +109,12 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"fill","selector":CSS,"text":TEXT}  put TEXT in a field in place of
                                               what it holds, or choose the
                                               option of a select that TEXT
-                                              names; a checkbox takes a "click"
+                                              names.  An input for a date, a
+                                              time, a colour or a range takes
+                                              TEXT as its value, written as
+                                              "2026-12-18", "09:30",
+                                              "2026-12-18T09:30", "#ff0000" or
+                                              "7".  A checkbox takes a "click"
   {"type":"press","key":KEY}                  press a key: one character, or a
                                               name such as "Return", "Tab",
                                               "Escape", "Backspace", "Left" or

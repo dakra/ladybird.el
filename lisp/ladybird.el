@@ -3389,9 +3389,11 @@ The field is found and waited for as `ladybird-click' finds and waits
 for an element, also while it is read-only, and it gets the focus.  What
 a text field, a text area or an editable element holds is replaced with
 TEXT; an empty TEXT clears it.  A select chooses the option whose label
-is TEXT, else the one whose value is.  Another element, or a select
-without that option, is an error at once.  CALLBACK and TIMEOUT are
-those of `ladybird-click'.
+is TEXT, else the one whose value is.  An input for a date, a time, a
+colour or a range takes TEXT as its value, written as a script reads
+it: \"2026-12-18\", \"09:30\", \"#ff0000\", \"7\".  Another element, a select
+without that option, or a TEXT that is no value of such an input is an
+error at once.  CALLBACK and TIMEOUT are those of `ladybird-click'.
 
 Interactively, read SELECTOR and TEXT and do not wait."
   (interactive (list (read-string "Fill: " nil 'ladybird-selector-history)

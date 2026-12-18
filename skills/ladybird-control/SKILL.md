@@ -105,8 +105,10 @@ and for no other.
   `{"type":"file_picker_closed","view":3,"id":12,"paths":["/tmp/logo.png"]}`.  A
   permission that the page asks for and the list of a select that was clicked are in
   `pickers` too; `--help` has their answers.  `fill` chooses the option of a select
-  without opening its list.  Answer a permission with `deny`, and whether a link may
-  open another program with `"open":false`, unless the user asked for the other.
+  without opening its list, and gives an input for a date, a time, a colour or a range
+  its value, written as the outline shows it: `2026-12-18`, `09:30`, `#ff0000`.  Answer
+  a permission with `deny`, and whether a link may open another program with
+  `"open":false`, unless the user asked for the other.
 - A click that downloads a file is answered with the download in `downloads`: when its
   `status` is `completed`, the file is at its `path`, in `downloads` beside the socket
   of your server.  Copy the file before you stop the server.  A file that takes longer
