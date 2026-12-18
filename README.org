@@ -1111,12 +1111,15 @@ holds; what is off screen or transparent has one.  A =div= or a =span= without a
 none either, and what is in it is listed in its place, unless it has an =onclick=
 attribute, can have the focus, or has the cursor of a link (=cursor: pointer=) where the
 element around it has another: most pages give that cursor to what a script makes a
-button, with a listener.  One without it looks like text, and a =selector= clicks it; so
-does an element of a tag of the page's own, such as =<my-button>=, that has no
-=role=.  What is in a shadow tree is listed in the place of its host, and the page in a
-frame under the line of the frame, also that of another site; a server that does not list
-the =elements_in_frames= feature lists a frame as one line.  A ref is of its page: the
-same ref in another page is another element.
+button, with a listener.  One without it looks like text, and a =selector= clicks it.  An
+element of a tag of the page's own, such as =<my-button>=, is listed by the same rule, and
+its line begins with the name of the tag.  A =canvas=, a =video=, an =audio= with controls
+and an =input= have a line also where a screen reader is told nothing of them, as of an
+=input= for a time, a date or files: the line begins with the name of the tag, or the type
+of the input, and has the value of the input.  What is in a shadow tree is listed in the
+place of its host, and the page in a frame under the line of the frame, also that of
+another site; a server that does not list the =elements_in_frames= feature lists a frame
+as one line.  A ref is of its page: the same ref in another page is another element.
 
 The answer has the first 16000 bytes of the outline, or as many as =limit= says, and ends
 with a whole line, unless one line alone is longer.  =total= says how long the outline is, and when it goes on, =next= is the

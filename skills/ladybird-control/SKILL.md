@@ -60,7 +60,8 @@ and for no other.
 - `request_snapshot` shows what is in the page, with a `ref` for each element.  Click,
   fill and press with those refs, and take a new snapshot when the page has changed.
   The outline of a long page ends before the page does: the answer then has `next`, the
-  `offset` of a `request_snapshot` for the rest.
+  `offset` of a `request_snapshot` for the rest.  A `canvas` and a `video` are one line
+  each: a `screenshot` shows what is in them.
 - The page in a frame is listed under the line of its `iframe`, and its refs work as the
   others do.  An `iframe` line with nothing under it is an empty frame or one that
   gave no answer in time: take the snapshot again.  A selector finds an element in a frame or

@@ -72,6 +72,14 @@ lines</textarea>
 <a href="/span"><span>A span in a link</span></a>
 <img alt="A picture" src="PIXEL">
 <img alt="" src="PIXEL">
+<canvas width=30 height=10></canvas>
+<video width=30 height=10></video>
+<p><label>Start <input type=time value="09:30"></label> <input type=date></p>
+<x-button id=own style="cursor: pointer">Own <b>tag</b></x-button>
+<x-card><span>In a card</span> <canvas width=30 height=10 aria-hidden=true></canvas></x-card>
+<x-tool onclick="1"><a href="/in-tool">In a tool</a> <input type=color value="#ff0000"></x-tool>
+<div style="visibility: hidden"><canvas width=30 height=10></canvas></div>
+<div style="display: none"><canvas></canvas><x-button style="display: contents" onclick="1">not shown</x-button></div>
 <table><tr><td>Ada</td><td><a href="/ada">her page</a></td></tr><tr><td></td></tr></table>
 <a href="/h1" style="display: none">display none</a>
 <a href="/h2" style="visibility: hidden">visibility hidden</a>
@@ -90,6 +98,7 @@ lines</textarea>
 document.getElementById('host').attachShadow({mode: 'closed'}).innerHTML =
     '<button onclick="top.inShadow = (top.inShadow || 0) + 1">In the shadow</button>';
 document.getElementById('scripted').addEventListener('click', () => window.heard = (window.heard || 0) + 1);
+document.getElementById('own').addEventListener('click', () => window.ownTag = (window.ownTag || 0) + 1);
 </script>
 """.replace("PIXEL", PIXEL)
 # A page that writes what would be lines of an outline where a page has a say: in a URL that is none, in the names of
@@ -262,21 +271,24 @@ assert without_refs(text) == [
          'generic "Edit me" editable', 'generic "Expander" collapsed', 'generic "Scripted button"', 'generic',
          '  link "In a pointer" url="/in-pointer"', '  text "beside"', 'text "No box"',
          'link "A span in a link" url="/span"',
-         'image "A picture"',
+         'image "A picture"', 'canvas', 'video', 'paragraph', '  text "Start"', '  time "Start" value="09:30"',
+         '  date', 'x-button "Own tag"', 'text "In a card"', 'x-tool', '  link "In a tool" url="/in-tool"',
+         '  color value="#ff0000"',
          'table', '  rowgroup', '    row', '      cell "Ada"', '      cell', '        link "her page" url="/ada"',
          'link "opacity zero" url="/s1"', 'link "off screen" url="/s2"', 'link "far below" url="/far"',
          'button "In the shadow"', 'iframe "A frame"', f'  link "frame link" url="http://127.0.0.1:{port}/f"',
          'paragraph "Quote \\" and \\\\ and é–😀"'], text
 
-# What a user acts on has a ref, whatever it is: an element with an onclick, one that only its cursor tells of, one in
-# a shadow root, a text field.
+# What a user acts on has a ref, whatever it is: an element with an onclick, one that only its cursor tells of, one of
+# a tag of the page's own, one in a shadow root, a text field.
 done("click", ref=ref_of(text, 'generic "Click me"'))
 done("click", ref=ref_of(text, 'generic "Scripted button"'))
+done("click", ref=ref_of(text, 'x-button "Own tag"'))
 done("click", ref=ref_of(text, 'button "In the shadow"'))
 done("fill", ref=ref_of(text, 'generic "Edit me"'), text="Edited")
 done("fill", ref=ref_of(text, 'searchbox "Search the site"'), text="found")
-assert value("[window.clicked, window.heard, window.inShadow, document.getElementById('edit').textContent,"
-             " document.querySelector('[type=search]').value]") == [1, 1, 1, "Edited", "found"]
+assert value("[window.clicked, window.heard, window.ownTag, window.inShadow, document.getElementById('edit').textContent,"
+             " document.querySelector('[type=search]').value]") == [1, 1, 1, 1, "Edited", "found"]
 off = ref_of(text, 'button "Off"')
 assert error("click", ref=off, timeout=200) == f"{off} is disabled, after 200 ms"
 changed = snapshot(limit=100000)["text"]
@@ -284,8 +296,16 @@ assert ref_of(changed, 'generic "Edited"') == ref_of(text, 'generic "Edit me"')
 search = ref_of(text, 'searchbox "Search the site"')
 assert f'\nsearchbox "Search the site" ref={search} value="found" focused editable\n' in changed, changed
 
+# An element without a role that a user looks at or fills in has a line of its own, with the same ref whether the
+# accessibility tree has the element, as it has one with the focus, or not.
+assert snapshot(selector="canvas")["text"] == "canvas ref=" + ref_of(text, "canvas")
+start = ref_of(text, 'time "Start"')
+assert value("document.querySelector('[type=time]').focus(); document.querySelector('[type=time]').value = '10:45'; 1") == 1
+assert snapshot(ref=start)["text"] == f'time "Start" ref={start} value="10:45" focused'
+
 # The outline of an element that has no line is that of what is in it.
 assert without_refs(snapshot(selector="div")["text"]) == ['text "one block"', 'text "two block"']
+assert without_refs(snapshot(selector="x-card")["text"]) == ['text "In a card"']
 assert snapshot(selector="#stop")["text"] == 'generic "Tab stop" ref=' + ref_of(text, 'generic "Tab stop"')
 
 # What a page writes makes no line of the outline and no first word of one.
@@ -300,9 +320,9 @@ assert hostile.split("\n") == hostile.splitlines() == [
     f'element "Keep account" ref=e{first + 2}',
     f'element "\\"Pay\\" ref=e1" ref=e{first + 3}',
     f'x-chart "A chart" ref=e{first + 4}',
-    'text "plain"',
-    f'button {odd} ref=e{first + 5}',
-    f'paragraph {odd} ref=e{first + 6}'], hostile
+    f'x-plain "plain" ref=e{first + 5}',
+    f'button {odd} ref=e{first + 6}',
+    f'paragraph {odd} ref=e{first + 7}'], hostile
 assert len(hostile.encode()) == snapshot()["total"]
 
 # A long outline comes in parts, each of whole lines.

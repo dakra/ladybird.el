@@ -1162,7 +1162,7 @@ in. The line of an element has, with a space between them:
 | `ref=` | The ref of the element: `e` and a number |
 | `level=` | The level of a heading, or the `aria-level` of an item of a tree, a row or an item of a list |
 | `url=` | In quotes, where a link leads: the whole URL, or without its origin when that is the page's, as `"/about"`, or only its fragment when it leads into the document of the page, as `"#top"` |
-| `value=` | What a field holds, in quotes, which for a password is a `●` for each character; for a slider, a spin button, a progress bar and a meter their number, without quotes |
+| `value=` | What a field holds, in quotes, which for a password is a `●` for each character; for another `input` without a role its `value` as a script reads it, as `"09:30"` for a time and `C:\fakepath\` with the name of the first file for files; for a slider, a spin button, a progress bar and a meter their number, without quotes |
 | states | Of `checked`, `mixed`, `pressed`, `expanded`, `collapsed`, `selected`, `focused`, `disabled`, `editable`, `readonly`, `required` and `invalid` those that hold, in this order |
 
 The line of text is `text` and the text in quotes. In quotes a `"` and a `\` have a `\`
@@ -1180,10 +1180,15 @@ Rules:
 - Not in the outline is what the accessibility tree leaves out: what is not rendered,
   as with `display: none`, `visibility: hidden`, the `hidden` attribute, in a `details`
   that is closed and in a `dialog` that is not open; what has `aria-hidden`; an image
-  with an empty `alt`; an `input` of the type `hidden`. So is an element without a
-  role and without an ARIA attribute, as one of a tag that HTML does not have: what is
-  in it is listed in its place. What is rendered where no one sees it is in the
-  outline: out of the viewport, clipped, or with an opacity of 0.
+  with an empty `alt`; an `input` of the type `hidden`. What is rendered where no one
+  sees it is in the outline: out of the viewport, clipped, or with an opacity of 0.
+- The tree has no element without a role and without an ARIA attribute either, unless
+  it has the focus: what is in it is listed in its place. Of these the outline lists,
+  unless the rule above leaves them out: a `canvas`, a `video`, an `audio` and an
+  `input`, as one for a time, a date or files; and an element of a tag that HTML does
+  not have, or of one with a `-` in its name, that can have the focus, has an `onclick`
+  attribute or has the cursor of the next rule. An `audio` without `controls` is not
+  rendered.
 - An element of the role `generic` without a name is not listed, as most `div` and
   `span`: what is in it is listed in its place. One that a user acts on is listed: it
   has a state, can have the focus, has an `onclick` attribute, or has the `cursor`
