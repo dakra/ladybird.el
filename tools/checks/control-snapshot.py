@@ -66,6 +66,10 @@ lines</textarea>
 <div id=stop tabindex=0>Tab stop</div>
 <div id=edit contenteditable>Edit me</div>
 <div id=expander aria-expanded=false>Expander</div>
+<div id=scripted style="cursor: pointer"><span>Scripted</span> <b>button</b></div>
+<div style="cursor: pointer"><a href="/in-pointer">In a pointer</a> <span>beside</span></div>
+<div style="cursor: pointer; display: contents"><span>No box</span></div>
+<a href="/span"><span>A span in a link</span></a>
 <img alt="A picture" src="PIXEL">
 <img alt="" src="PIXEL">
 <table><tr><td>Ada</td><td><a href="/ada">her page</a></td></tr><tr><td></td></tr></table>
@@ -85,6 +89,7 @@ lines</textarea>
 <script>
 document.getElementById('host').attachShadow({mode: 'closed'}).innerHTML =
     '<button onclick="top.inShadow = (top.inShadow || 0) + 1">In the shadow</button>';
+document.getElementById('scripted').addEventListener('click', () => window.heard = (window.heard || 0) + 1);
 </script>
 """.replace("PIXEL", PIXEL)
 # A page that writes what would be lines of an outline where a page has a say: in a URL that is none, in the names of
@@ -254,18 +259,23 @@ assert without_refs(text) == [
          'searchbox "Search the site" editable', 'password "Secret" value="●●●" editable', 'file "Upload"',
          'textbox "Notes" value="two lines" editable', 'slider "Volume" value=3', 'button "Off" disabled',
          'group collapsed', '  button "More"', 'generic "Click me"', 'generic "Tab stop"',
-         'generic "Edit me" editable', 'generic "Expander" collapsed', 'image "A picture"',
+         'generic "Edit me" editable', 'generic "Expander" collapsed', 'generic "Scripted button"', 'generic',
+         '  link "In a pointer" url="/in-pointer"', '  text "beside"', 'text "No box"',
+         'link "A span in a link" url="/span"',
+         'image "A picture"',
          'table', '  rowgroup', '    row', '      cell "Ada"', '      cell', '        link "her page" url="/ada"',
          'link "opacity zero" url="/s1"', 'link "off screen" url="/s2"', 'link "far below" url="/far"',
          'button "In the shadow"', 'iframe "A frame"', 'paragraph "Quote \\" and \\\\ and é–😀"'], text
 
-# What a user acts on has a ref, whatever it is: an element with an onclick, one in a shadow root, a text field.
+# What a user acts on has a ref, whatever it is: an element with an onclick, one that only its cursor tells of, one in
+# a shadow root, a text field.
 done("click", ref=ref_of(text, 'generic "Click me"'))
+done("click", ref=ref_of(text, 'generic "Scripted button"'))
 done("click", ref=ref_of(text, 'button "In the shadow"'))
 done("fill", ref=ref_of(text, 'generic "Edit me"'), text="Edited")
 done("fill", ref=ref_of(text, 'searchbox "Search the site"'), text="found")
-assert value("[window.clicked, window.inShadow, document.getElementById('edit').textContent,"
-             " document.querySelector('[type=search]').value]") == [1, 1, "Edited", "found"]
+assert value("[window.clicked, window.heard, window.inShadow, document.getElementById('edit').textContent,"
+             " document.querySelector('[type=search]').value]") == [1, 1, 1, "Edited", "found"]
 off = ref_of(text, 'button "Off"')
 assert error("click", ref=off, timeout=200) == f"{off} is disabled, after 200 ms"
 changed = snapshot(limit=100000)["text"]

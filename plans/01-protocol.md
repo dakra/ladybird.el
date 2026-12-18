@@ -1072,9 +1072,11 @@ Rules:
   outline: out of the viewport, clipped, or with an opacity of 0.
 - An element of the role `generic` without a name is not listed, as most `div` and
   `span`: what is in it is listed in its place. One that a user acts on is listed: it
-  has a state, can have the focus, or has an `onclick` attribute. An element that only
-  holds others, as a `paragraph`, a `row` or a `listitem`, is not listed when it has no
-  name and nothing in it is listed.
+  has a state, can have the focus, has an `onclick` attribute, or has the `cursor`
+  keyword `pointer` of CSS and a box, where the element that it is in has another
+  keyword: so a page tells of an element that only a script makes one to click. An
+  element that only holds others, as a `paragraph`, a `row` or a `listitem`, is not
+  listed when it has no name and nothing in it is listed.
 - Text is listed where the line of the element it is in does not have it, as the name
   or the value. Pieces of text side by side in a line of the page are one line of the
   outline. A `row`, a cell and a header of a table have no name when an element in

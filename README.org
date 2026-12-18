@@ -1081,9 +1081,11 @@ The outline is what the page tells a screen reader.  What is hidden from that ha
 line, such as an element with =display: none= or =aria-hidden= and what a closed =details=
 holds; what is off screen or transparent has one.  A =div= or a =span= without a name has
 none either, and what is in it is listed in its place, unless it has an =onclick=
-attribute or can have the focus.  One that only a script makes a button, with a listener,
-therefore looks like text, and a =selector= clicks it; so does an element of a tag of the
-page's own, such as =<my-button>=, that has no =role=.  A frame is one line, without the
+attribute, can have the focus, or has the cursor of a link (=cursor: pointer=) where the
+element around it has another: most pages give that cursor to what a script makes a
+button, with a listener.  One without it looks like text, and a =selector= clicks it; so
+does an element of a tag of the page's own, such as =<my-button>=, that has no
+=role=.  A frame is one line, without the
 page in it.  A ref is of its page: the same ref in another page is another element.
 
 The answer has the first 16000 bytes of the outline, or as many as =limit= says, and ends
