@@ -2255,6 +2255,76 @@ it is closed")
          (_ (format "; new pages open there, the %d pages open over stdio stay \
 until they are closed" pages)))))))
 
+;;;###autoload
+(defun ladybird-stop-server (&optional ask)
+  "Stop this machine's server on the default socket.
+The server ends with all its pages, also for another client and for
+programs that drive pages on it, such as agents.  With ASK, as
+interactively, this asks first and says how many pages close.  The
+connection of this Emacs to the server closes as with `ladybird-detach':
+it is not dialled again, and its page buffers are killed.  The echo
+area tells how it ended, and that no server is on the socket when
+none is.
+
+Signal an error when the server does not stop: one without
+\"shut_down\" in its features cannot be stopped this way, and one
+that does not answer within `ladybird-connect-timeout' seconds is
+taken for stuck.  The connection and the page buffers stay then.
+
+A server over standard input and output is not on the socket; it
+ends with its connection."
+  (interactive (list t))
+  (let ((socket (ladybird-default-socket)))
+    (if (not (ladybird--socket-live-p socket))
+        (message "ladybird: no server on %s" socket)
+      (let ((control (ladybird--control-open socket)))
+        (unwind-protect
+            (let ((welcome (ladybird--control-read control)))
+              (unless (equal (alist-get 'type welcome) "welcome")
+                (error "The server on %s takes no control connection%s" socket
+                       (if-let* ((reason (alist-get 'reason welcome)))
+                           (concat ": " reason)
+                         "")))
+              (unless (seq-contains-p (alist-get 'features welcome) "shut_down")
+                (user-error "The server on %s cannot be stopped from Emacs; \
+end its process" socket))
+              (ladybird--control-send control '((type . "request_views")
+                                                (request . 1)))
+              (let* ((views (ladybird--control-read control))
+                     (pages (length (alist-get 'views views))))
+                (unless (equal (alist-get 'type views) "views")
+                  (error "The server on %s does not answer" socket))
+                (when (or (not ask)
+                          (y-or-n-p (format "Stop the server on %s and close \
+its %d page%s? " socket pages (if (= pages 1) "" "s"))))
+                  (ladybird--control-send control '((type . "shut_down")
+                                                    (request . 2)))
+                  (let ((answer (ladybird--control-read control)))
+                    (when (equal (alist-get 'type answer) "error")
+                      (error "The server on %s did not stop: %s" socket
+                             (alist-get 'message answer)))
+                    ;; The stream ends once the server has shut down.
+                    (when answer
+                      (ladybird--control-read control)))
+                  (when (process-live-p control)
+                    (error "The server on %s did not stop" socket))
+                  ;; A closed connection sends nothing: the buffers go
+                  ;; without a `close_view'.
+                  (dolist (conn (ladybird--socket-conns socket))
+                    (let ((buffers (ladybird--buffers conn)))
+                      (ladybird--disconnect conn)
+                      (mapc #'kill-buffer buffers)))
+                  (message "ladybird: stopped the server on %s" socket))))
+          (delete-process control))))))
+
+(defun ladybird--socket-conns (path)
+  "Return the connections that dialled the Unix socket PATH."
+  (seq-filter (lambda (conn)
+                (let ((dialed (ladybird--conn-dialed conn)))
+                  (and (eq (plist-get dialed :kind) 'unix)
+                       (equal (plist-get dialed :path) path))))
+              ladybird--conns))
+
 (defun ladybird--new-stdio-host-p (host)
   "Return non-nil if HOST is the local server over stdio and none is connected.
 HOST is a (LABEL ENDPOINT...) list; it is when its label is nil, its

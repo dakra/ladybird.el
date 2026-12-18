@@ -31,7 +31,8 @@ by a page of those, and no others: a page that the server's user opened is an
 ladybird-control.py, or NAME, with which two programs on one server keep their
 pages apart.  --all-views is for the others: every page of the server is
 listed, with its "owner" when a name opened it, and reached, and
-"request_browsing_history" is answered.
+"request_browsing_history" and "shut_down", which ends the server, are
+answered.
 
 --start-server starts a server of its own, with no pages, logins or history,
 and prints the path of its socket, which --socket takes.  The server runs on
@@ -159,7 +160,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
 
-WITHOUT_VIEW = {"request_views", "create_view", "request_browsing_history"}
+WITHOUT_VIEW = {"request_views", "create_view", "request_browsing_history", "shut_down"}
 # With a selector or a ref these wait for an element, which a wrong one never finds.
 WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for"}
 ELEMENT_TIMEOUT = 5000

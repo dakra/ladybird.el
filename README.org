@@ -119,7 +119,8 @@ With the Ladybird of the fork:
 
 The first =M-x ladybird= asks "No Ladybird server is running.  Start one?".  =y= starts
 this machine's server in the background, on the default socket, and opens the page there;
-=M-x ladybird-start-server= starts it without opening a page.  That server outlives
+=M-x ladybird-start-server= starts it without opening a page, and
+=M-x ladybird-stop-server= stops it with all its pages.  That server outlives
 Emacs: quit Emacs, start it again, and =M-x ladybird-connect= gives every page it kept a
 buffer again, =M-x ladybird-attach= only the page picked.  In a page buffer =C-c C-d=
 detaches, killing the page buffers of the server and leaving their pages there, and
@@ -180,9 +181,21 @@ A server on the default socket is found without configuration, with shared memor
 dialled again like any socket when its connection is lost.  Quit Emacs and it keeps
 running with its pages; in the next Emacs =M-x ladybird-connect= or =M-x ladybird= gives
 them buffers again, and =M-x ladybird-attach= gives one to the page picked.  It also keeps
-running once its last page is closed, which the echo area says; it stops when it is
-stopped where it runs, for example by ending its process, or with =C-c= in the terminal of
-a server started there without =--emacs-background=.
+running once its last page is closed, which the echo area says.
+
+=M-x ladybird-stop-server= stops the server on the default socket, whether this Emacs is
+connected to it or not.  It asks first and says how many pages close: they close for
+everybody, also for another Emacs and for the programs that drive pages on the server
+(see [[*Pages for agents and shell scripts]]).  The connection of this Emacs closes as with
+=C-c C-d=: it is not dialled again, and its page buffers are killed.  The echo area says
+how it ended, and that no server is on the socket when none is.  This needs a server that
+lists the =shut_down= feature.  Where systemd starts the server on the first connection
+(see [[*Starting the server on demand]]), the socket stays and the next connection starts a
+server again; the command itself starts one that was not running, and stops it.  Any server also stops when its process is ended where it
+runs, or with =C-c= in the terminal of a server started there without
+=--emacs-background=.  An Emacs that is connected to a server that is stopped in such a
+way, or by another program, takes that for a lost connection and dials it again (see
+[[*Lost connections]]).
 
 =--emacs-background= starts the server in a session of its own, so it outlives Emacs and
 the terminal it was started from.  The command returns once the socket accepts
@@ -965,7 +978,7 @@ those, and no others: it lists them alone, and a page that you opened in Emacs i
 that of =--name=, with which two programs on one server keep their pages apart.  With
 =--all-views= it has every page of the server, also those that you opened, where what it
 does shows; =request_views= then gives the =owner= of a page that a name opened, and
-=request_browsing_history= is answered.  This needs a server that lists the
+=request_browsing_history= and =shut_down=, which ends the server, are answered.  This needs a server that lists the
 =control_own_views= feature: with an older one the tool works with =--all-views= only.
 
 A page it opens is hidden, and while Emacs is connected it gets no buffer:

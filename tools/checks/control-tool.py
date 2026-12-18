@@ -275,6 +275,16 @@ try:
         status, said, errors = serving(mock, *arguments)
         assert status == 2 and not said, (arguments, status, said, errors)
     assert os.listdir(servers) == [os.path.basename(notes)]
+
+    # shut_down needs no view.  The server refuses it to the tool that has the pages of its name only, and ends when
+    # the tool has all pages.
+    socket_path = os.path.join(work.name, "mock.sock")
+    status, answers, errors = tool('{"type":"shut_down"}')
+    assert status == 1 and "own views only" in answers[0]["message"], (answers, errors)
+    assert server.poll() is None
+    status, answers, errors = tool("--all-views", '{"type":"shut_down"}')
+    assert (status, answers) == (0, [{"type": "done"}]), (answers, errors)
+    assert server.wait(10) == 0 and not os.path.exists(socket_path)
 finally:
     server.terminate()
     server.wait()

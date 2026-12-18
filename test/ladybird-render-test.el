@@ -7956,6 +7956,119 @@ returns once the server has seen the child go."
         (mapc #'kill-buffer (ladybird--buffers))
         (delete-file log)))))
 
+(defmacro ladybird-render-test-with-default-socket (arguments &rest body)
+  "Run BODY with a mock server on the default socket of a new runtime directory.
+The server is started with ARGUMENTS.  `socket' is the socket, `server'
+the server's process, `log' its log file and `logged' a function that
+returns the messages of a type in it."
+  (declare (indent 1) (debug t))
+  `(let* ((runtime (make-temp-file "ladybird-runtime" t))
+          (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime)
+                                     process-environment))
+          (socket (ladybird-default-socket))
+          (log (make-temp-file "ladybird-mock" nil ".log"))
+          (ladybird--conns nil)
+          (ladybird--keepalive-timer nil)
+          (ladybird--last-buffer nil)
+          (ladybird-device-pixel-ratio 1.0)
+          (ladybird-hosts nil)
+          (ladybird-default-host nil)
+          (ladybird-program "ladybird-no-such-program")
+          (ladybird-reconnect t)
+          (inhibit-message t)
+          (logged (lambda (type)
+                    (seq-filter (lambda (m) (equal (alist-get 'type m) type))
+                                (ladybird-test-log log))))
+          (server (make-process
+                   :name "ladybird-test-mock" :buffer nil :noquery t
+                   :command (list "python3" "-I" ladybird-test-mock "--fps" "0"
+                                  "--log" log "--socket" socket ,@arguments))))
+     (ignore logged)
+     (save-window-excursion
+       (unwind-protect
+           (progn
+             (with-timeout (10 (ert-fail "the mock server does not listen"))
+               (while (not (ladybird--socket-live-p socket))
+                 (sleep-for 0.05)))
+             ,@body)
+         (mapc #'kill-buffer (ladybird--buffers))
+         (mapc #'ladybird--disconnect ladybird--conns)
+         (delete-process server)
+         (delete-file log)
+         (delete-directory runtime t)))))
+
+(ert-deftest ladybird-mock-test-stop-server ()
+  ;; `ladybird-stop-server' asks with the number of pages of the server,
+  ;; ends it, kills the page buffers and leaves no connection that is
+  ;; dialled again.
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (ladybird-render-test-with-default-socket ("--views" "1")
+    (let* ((buffer (ladybird "mock://one"))
+           (conn (buffer-local-value 'ladybird--conn buffer))
+           (asked nil)
+           (answer nil))
+      (ladybird-test-wait conn (lambda ()
+                                 (buffer-local-value 'ladybird--canvas buffer)))
+      (cl-letf (((symbol-function 'y-or-n-p)
+                 (lambda (prompt) (push prompt asked) answer)))
+        ;; The server has a page that this Emacs shows no buffer of.
+        (should-not (ladybird-render-test-messages
+                      (call-interactively #'ladybird-stop-server)))
+        (should (equal asked (list (format "Stop the server on %s and close \
+its 2 pages? " socket))))
+        (should (process-live-p server))
+        (should (buffer-live-p buffer))
+        (should (ladybird--ready-p conn))
+        (setq answer t)
+        (should (equal (ladybird-render-test-messages
+                         (call-interactively #'ladybird-stop-server))
+                       (list (format "ladybird: stopped the server on %s"
+                                     socket)))))
+      (should-not (buffer-live-p buffer))
+      (should-not ladybird--conns)
+      (should (eq (ladybird--conn-state conn) 'closed))
+      (should-not (ladybird--conn-timer conn))
+      (with-timeout (10 (ert-fail "the mock server did not exit"))
+        (while (process-live-p server)
+          (accept-process-output server 0.05)))
+      (should (eql (process-exit-status server) 0))
+      (should-not (ladybird--socket-live-p socket))
+      (should (equal (mapcar (lambda (m) (alist-get 'type (alist-get 'message m)))
+                             (funcall logged "_control"))
+                     '("control_hello" "request_views" "control_hello"
+                       "request_views" "shut_down")))
+      (should-not (funcall logged "close_view"))
+      ;; With no server it says so, without asking.
+      (cl-letf (((symbol-function 'y-or-n-p)
+                 (lambda (&rest _) (ert-fail "asked"))))
+        (should (equal (ladybird-render-test-messages
+                         (call-interactively #'ladybird-stop-server))
+                       (list (format "ladybird: no server on %s" socket))))))))
+
+(ert-deftest ladybird-mock-test-stop-server-unknown ()
+  ;; A server without "shut_down" in its features stays, and so do the
+  ;; page buffers and the connection.
+  :tags '(mock)
+  (skip-unless (executable-find "python3"))
+  (ladybird-render-test-with-default-socket ("--no-shut-down")
+    (let* ((buffer (ladybird "mock://one"))
+           (conn (buffer-local-value 'ladybird--conn buffer)))
+      (ladybird-test-wait conn (lambda ()
+                                 (buffer-local-value 'ladybird--canvas buffer)))
+      (cl-letf (((symbol-function 'y-or-n-p)
+                 (lambda (&rest _) (ert-fail "asked"))))
+        (should (equal (cadr (should-error (ladybird-stop-server t)
+                                           :type 'user-error))
+                       (format "The server on %s cannot be stopped from Emacs; \
+end its process" socket))))
+      (should (process-live-p server))
+      (should (buffer-live-p buffer))
+      (should (ladybird--ready-p conn))
+      (should (equal (mapcar (lambda (m) (alist-get 'type (alist-get 'message m)))
+                             (funcall logged "_control"))
+                     '("control_hello"))))))
+
 (provide 'ladybird-render-test)
 
 ;;; ladybird-render-test.el ends here

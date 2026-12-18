@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"` and `"shut_down"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -776,7 +776,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -796,6 +796,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
 | `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
+| `shut_down` `{request}`, with `"shut_down"` (§2) | `done` `{request}`, after which the server ends (below). An `error` for a connection that has its own views only (below) |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
@@ -817,7 +818,7 @@ Rules:
   is its `client`, the empty string for one without. `request_views` lists those. A
   message for another view is the
   `error` `unknown view` that one for a view that is not there gets, without the state
-  of the view, and `request_browsing_history` is an `error`. A connection that comes
+  of the view, and `request_browsing_history` and `shut_down` are an `error`. A connection that comes
   later under the same name has the same views. This keeps a program from pages that it
   did not open; it is no boundary, as whatever can connect can do so as the client or
   under any name.
@@ -912,6 +913,15 @@ Rules:
   table are answered as ever. What the client sends waits for the dialog as §6.2 and
   §6.3 say, since its user answers it. A dialog of another view whose page is in the same process holds the page
   up as well (§6.3), and what it is in the way of waits as it does for the client.
+- A `shut_down` ends the server as a signal to its process does: its views close, the
+  stream of the client and of every control connection ends, and it listens no more. A
+  socket that systemd or launchd made for the server (§1) is still there, and the next
+  connection to it starts a server again. That is for everybody who uses the server, so
+  a connection that has its own views only cannot do it. The client reads the end of
+  its stream with no `replaced` before it. What the server has not written to a
+  connection by then is not written, which can be the `done`: the end of the stream
+  behind a `shut_down` tells the same. What a connection sends behind a `shut_down` may
+  still be done and answered.
 - A server has up to 16 control connections.
 - The client can send `request_views` and `wait_for_load` too.
 

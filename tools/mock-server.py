@@ -66,10 +66,12 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-own-views      leave "control_own_views" out of the welcome's features
                       and the owner out of the views, and give every control
                       connection all views
+  --no-shut-down      leave "shut_down" out of the welcome's features and
+                      answer a shut_down with an error
   --no-control        leave "control", "load_result", "answer_state",
                       "console_messages", "console_load_errors",
-                      "control_popups", "control_input" and
-                      "control_own_views" out of the
+                      "control_popups", "control_input",
+                      "control_own_views" and "shut_down" out of the
                       welcome's features, reject control connections and
                       ignore request_console, press, hover and the request
                       of a history
@@ -531,7 +533,7 @@ def outline_part(text, offset, limit):
 CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "press", "hover",
                     "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
                     "request_source", "request_selection", "request_console", "request_snapshot",
-                    "request_browsing_history"}
+                    "request_browsing_history", "shut_down"}
 # The keys that a press can name, beside any one character.
 KEY_NAMES = {"Return", "Tab", "Backspace", "Escape", "Delete", "Space", "Left", "Right", "Up", "Down",
              "Home", "End", "PageUp", "PageDown", *(f"F{n}" for n in range(1, 13))}
@@ -773,7 +775,8 @@ class Server:
                                              ("snapshot", self.args.no_elements),
                                              ("control_popups", self.args.no_control),
                                              ("control_input", self.args.no_control or self.args.no_elements),
-                                             ("control_own_views", self.args.no_control or self.args.no_own_views))
+                                             ("control_own_views", self.args.no_control or self.args.no_own_views),
+                                             ("shut_down", self.args.no_control or self.args.no_shut_down))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -803,11 +806,19 @@ class Server:
             getattr(self, "on_" + kind)(client, m)
             if self.command:
                 self.tell({"type": "done", "view": m.get("view"), "request": request})
-        elif kind in CONTROL_REQUESTS:
+        elif kind in CONTROL_REQUESTS and not (kind == "shut_down" and self.args.no_shut_down):
             getattr(self, "on_" + kind)(client, m)
         else:
             self.tell({"type": "error", "request": request,
                        "message": f"not a message for a control connection: {kind}"})
+
+    def on_shut_down(self, client, m):
+        if client.own_views:
+            self.tell({"type": "error", "request": m["request"],
+                       "message": "shut_down is not for a connection that has its own views only"})
+            return
+        self.tell({"type": "done", "request": m["request"]})
+        self.running = False
 
     def on_dialog_closed(self, _client, m):
         if self.command and self.view_of(m):
@@ -2739,7 +2750,7 @@ def selftest_hints(serve, hello):
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
-                                   "control_input", "control_own_views"]
+                                   "control_input", "control_own_views", "shut_down"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3205,6 +3216,7 @@ def selftest_control(hello):
                 "type": "error", "view": unknown, "request": connection.next_request - 1, "message": "unknown view"}
     assert own.ask({"type": "eval", "view": added, "source": "document.title"})["type"] == "eval_result"
     assert "own views only" in own.ask({"type": "request_browsing_history", "limit": 1})["message"]
+    assert "own views only" in own.ask({"type": "shut_down"})["message"]
     assert control.ask({"type": "request_browsing_history", "limit": 1})["type"] == "browsing_history"
     opened = own.ask({"type": "click", "view": added, "selector": "mock.window"})["opened"]
     views = {v["view"]: v["owner"] for v in own.ask({"type": "request_views"})["views"]}
@@ -3229,8 +3241,14 @@ def selftest_control(hello):
         raise AssertionError("a 17th control connection")
     except ConnectionError as error:
         assert "too many" in str(error), error
-    for connection in (control, *others):
+    for connection in others:
         connection.close()
+    # shut_down ends the server.
+    assert "shut_down" in control.welcome["features"]
+    assert control.ask({"type": "shut_down"}) == {"type": "done", "request": control.next_request - 1}
+    server.thread.join(5)
+    assert not server.thread.is_alive()
+    control.close()
     server.stop()
 
 
@@ -3391,6 +3409,7 @@ def parse_arguments(argv):
     parser.add_argument("--no-source", action="store_true")
     parser.add_argument("--no-control", action="store_true")
     parser.add_argument("--no-own-views", action="store_true")
+    parser.add_argument("--no-shut-down", action="store_true")
     parser.add_argument("--platform", default=(
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))

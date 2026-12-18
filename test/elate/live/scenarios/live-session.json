@@ -1,6 +1,6 @@
 {
   "name": "live-session",
-  "comment": "A server on the default socket outlives the Emacs that started it: another Emacs opens two pages there, starting the server in the background (socket) or using one started in the background over ssh (forward), and quits; this Emacs finds the server, M-x ladybird-attach brings both pages back with their history, C-c C-d detaches after asking, M-x ladybird-attach and C-c C-a bring them back one by one, and killing a buffer closes its page.",
+  "comment": "A server on the default socket outlives the Emacs that started it: another Emacs opens two pages there, starting the server in the background (socket) or using one started in the background over ssh (forward), and quits; this Emacs finds the server, M-x ladybird-attach brings both pages back with their history, C-c C-d detaches after asking, M-x ladybird-attach and C-c C-a bring them back one by one, killing a buffer closes its page, and ladybird-stop-server ends the server on this machine's default socket.",
   "params": {"server": "socket"},
   "variants": {"socket": {"server": "socket"}, "forward": {"server": "forward"}},
   "defaults": {"timeout": 20},
@@ -78,6 +78,12 @@
     {"group": "health", "comment": "every frame was acknowledged and none dropped"},
     {"eval": "(progn (sleep-for 0.5) t)"},
     {"assert": {"eval": "(ladybird-live-healthy-p)"}},
+
+    {"group": "stop", "comment": "ladybird-stop-server ends the server on this machine's default socket with its page and its processes; one reached through ssh is not on it and runs on"},
+    {"eval": "(progn (ladybird-stop-server) t)", "timeout": 30},
+    {"assert": {"eval": "(ladybird-live-messages-p (regexp-quote (format (if (equal ladybird-live-variant \"socket\") \"ladybird: stopped the server on %s\" \"ladybird: no server on %s\") (ladybird-default-socket))))"}},
+    {"assert": {"eval": "(if (equal ladybird-live-variant \"socket\") (and (null (ladybird--buffers)) (null ladybird--conns)) (and (= 1 (length (ladybird-live-pages))) (ladybird-live-default-server-p)))"}},
+    {"wait": "until", "pred": "(or (not (equal ladybird-live-variant \"socket\")) (and (null (ladybird-live-default-pids)) (null (process-attributes ladybird-live-saved)) (not (ladybird-live-default-server-p))))", "timeout": 30},
 
     {"group": "cleanup", "comment": "the server in the background is stopped"},
     {"eval": "(ladybird-live-cleanup)", "timeout": 60},

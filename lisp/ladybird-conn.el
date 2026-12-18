@@ -1176,6 +1176,60 @@ A connection has one probe at a time."
       (ladybird--drop conn))))
 
 
+;;; Control connections
+
+(defun ladybird--control-send (process message)
+  "Send the alist MESSAGE as a control record on the control connection PROCESS."
+  (process-send-string
+   process (ladybird--encode-record
+            1 (encode-coding-string (json-serialize message) 'utf-8 t))))
+
+(defun ladybird--control-open (path)
+  "Return a control connection to the server on the Unix socket PATH.
+It is a process that has sent its `control_hello'; the first message
+`ladybird--control-read' returns of it is the server's answer to that.
+A control connection leaves the server's client in place.  Signal an
+error if nothing accepts the connection."
+  (let ((process (make-network-process
+                  :name "ladybird control" :buffer nil :family 'local
+                  :service path :coding 'binary :noquery t
+                  :filter (lambda (process chunk)
+                            (process-put process :ladybird-input
+                                         (concat (process-get process :ladybird-input)
+                                                 chunk))))))
+    (condition-case err
+        (ladybird--control-send
+         process `((type . "control_hello") (protocol . ,ladybird--protocol)
+                   (client . ,(format "ladybird %s" ladybird-version))))
+      (error (delete-process process)
+             (signal (car err) (cdr err))))
+    process))
+
+(defun ladybird--control-take (process)
+  "Return the next message the control connection PROCESS has read, or nil.
+The message is an alist, see `ladybird--parse-json'."
+  (let* ((input (or (process-get process :ladybird-input) ""))
+         (end (and (>= (length input) 4)
+                   (+ 4 (aref input 0) (ash (aref input 1) 8)
+                      (ash (aref input 2) 16) (ash (aref input 3) 24)))))
+    (when (and end (>= (length input) end))
+      (process-put process :ladybird-input (substring input end))
+      (ladybird--parse-json
+       (decode-coding-string (substring input 5 end) 'utf-8)))))
+
+(defun ladybird--control-read (process)
+  "Return the next message of the control connection PROCESS, or nil.
+Nil is for a connection that ended, and for one that sent no message
+for `ladybird-connect-timeout' seconds."
+  (let ((deadline (+ (float-time) ladybird-connect-timeout))
+        message)
+    (while (and (not (setq message (ladybird--control-take process)))
+                (process-live-p process)
+                (< (float-time) deadline))
+      (accept-process-output process (max 0.01 (- deadline (float-time))) nil t))
+    message))
+
+
 ;;; Prompting
 
 (cl-defstruct (ladybird--open-prompt (:constructor ladybird--make-open-prompt)

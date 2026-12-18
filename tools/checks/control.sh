@@ -43,6 +43,10 @@ for process in $OWN_PROCESSES; do
     kill -0 "$process" 2>/dev/null && fail "--stop-server left the process $process"
 done
 
+# A server that a control connection ends.
+start_socket_server "$WORK/stop.sock" --emacs-log="$WORK/stop-server.log"
+python3 -I "$CHECKS_DIR/control-stop.py" "$WORK/stop.sock" || fail "control-stop"
+
 # Standard streams have no room for one.
 python3 -I - "$TOOLS_DIR" "$LADYBIRD" "$WORK/stdio.log" <<'PY' || fail "control_hello on stdio"
 import json, subprocess, sys
