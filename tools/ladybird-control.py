@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """Drive the pages of a Ladybird Emacs server from a shell or an agent.
 
-  ladybird-control.py [--socket PATH] [MESSAGE...]
+  ladybird-control.py [--socket PATH] [--full] [MESSAGE...]
 
 MESSAGE is a JSON object, a request of plans/01-protocol.md section 6.7;
 without any, they are read from standard input, one in a line.  Each is sent
 once the one before is answered, and its answer is printed as a line of JSON.
 The "text" of a "snapshot" is printed as it is, before the line with the rest
-of that answer.  An "error" ends the program with status 1.
+of that answer.  An "error" ends the program with status 1.  When standard
+input ends without a message, the open pages are printed.
+
+In an answer, a string that is longer than 2000 characters is cut to them and
+a list that is longer than 100 items to those, and "cut" in the answer names
+each and says how long it is.  "request_views" prints of each page its "view",
+"url" and "title", whether it is "loading" and "visible", its "dialog", and
+its "opener" and "load_error" when it has them.  --full prints every answer
+whole.  A message that is sent again for that does again what it does: where
+an "eval" changes the page, let its script return less instead.
 
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
@@ -92,12 +101,26 @@ In place of "selector" a message takes "ref" with the ref of a snapshot, as
 selector reaches, as in a shadow root.  After the page has gone to another,
 a ref is an error and a new snapshot gives those of the new page.
 
-The messages that wait take a "timeout" in milliseconds, 30000 by default.
+The messages that wait take a "timeout" in milliseconds.  Without one,
+"click", "fill", "hover", "wait_for" and a "press" in an element wait for
+5000, so that a selector that finds nothing costs 5 seconds at most, and the
+others for 30000.  A click on a link to a page that takes longer to load needs
+a "timeout".  After an error that says that the click was made or the key was
+pressed, "wait_for_load" waits for the page: the same message again would
+click or press twice.
 
   ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
       '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'
   ladybird-control.py '{"type":"request_snapshot","view":3}' \\
       '{"type":"click","ref":"e2"}' '{"type":"request_snapshot"}'
+
+On standard input a message needs no quoting for the shell:
+
+  ladybird-control.py <<'EOF'
+  {"type":"create_view","url":"https://example.org"}
+  {"type":"wait_for_load"}
+  {"type":"eval","source":"document.querySelector('h1').textContent"}
+  EOF
 """
 
 import argparse
@@ -109,19 +132,71 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
 
 WITHOUT_VIEW = {"request_views", "create_view", "request_browsing_history"}
+# With a selector or a ref these wait for an element, which a wrong one never finds.
+WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for"}
+ELEMENT_TIMEOUT = 5000
+STRING_LIMIT = 2000
+LIST_LIMIT = 100
+VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
+VIEW_FIELDS_IF_SET = {"opener", "load_error"}
+
+
+def cut(value, path, cuts):
+    """Return VALUE with its long strings and lists cut, and add what was cut to CUTS."""
+    if isinstance(value, str) and len(value) > STRING_LIMIT:
+        cuts.append(f"{path} to {STRING_LIMIT} of {len(value)} characters")
+        return value[:STRING_LIMIT]
+    if isinstance(value, list):
+        if len(value) > LIST_LIMIT:
+            cuts.append(f"{path} to {LIST_LIMIT} of {len(value)} items")
+        return [cut(item, f"{path}[{index}]", cuts) for index, item in enumerate(value[:LIST_LIMIT])]
+    if isinstance(value, dict):
+        return {key: cut(item, f"{path}.{key}" if path else key, cuts) for key, item in value.items()}
+    return value
+
+
+def shortened(answer):
+    """Return ANSWER as it is printed without --full."""
+    if answer["type"] == "views":
+        answer["views"] = [{key: value for key, value in view.items()
+                            if key in VIEW_FIELDS or key in VIEW_FIELDS_IF_SET and value is not None}
+                           for view in answer["views"]]
+    cuts = []
+    answer = cut(answer, "", cuts)
+    if cuts:
+        more = f" and {len(cuts) - 5} more" if len(cuts) > 5 else ""
+        answer["cut"] = f"{', '.join(cuts[:5])}{more}; --full prints all"
+    return answer
+
+
+def ask(connection, message, full):
+    """Send MESSAGE, print its answer and return it.  An error ends the program."""
+    try:
+        answer = connection.ask(message)
+    except (OSError, proto.Desync) as error:
+        sys.exit(f"ladybird-control.py: {error}")
+    del answer["request"]
+    if answer["type"] == "snapshot" and (outline := answer.pop("text")):
+        print(outline)
+    print(json.dumps(answer if full else shortened(answer), ensure_ascii=False), flush=True)
+    if answer["type"] == "error":
+        sys.exit(1)
+    return answer
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                      usage=argparse.SUPPRESS)
     parser.add_argument("--socket", help=argparse.SUPPRESS)
+    parser.add_argument("--full", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("messages", nargs="*", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     try:
         connection = proto.ControlConnection(args.socket or proto.default_socket(), "ladybird-control.py")
     except OSError as error:
         sys.exit(f"ladybird-control.py: cannot connect to the server: {error}")
     view = None
+    asked = False
     for text in args.messages or sys.stdin:
         if not text.strip():
             continue
@@ -131,19 +206,21 @@ def main():
             sys.exit(f"ladybird-control.py: not JSON: {error}: {text.strip()}")
         if not isinstance(message, dict):
             sys.exit(f"ladybird-control.py: not an object: {text.strip()}")
-        if message.get("type") not in WITHOUT_VIEW and view is not None:
-            message.setdefault("view", view)
-        try:
-            answer = connection.ask(message)
-        except (OSError, proto.Desync) as error:
-            sys.exit(f"ladybird-control.py: {error}")
-        del answer["request"]
-        if answer["type"] == "snapshot" and (outline := answer.pop("text")):
-            print(outline)
-        print(json.dumps(answer, ensure_ascii=False), flush=True)
-        if answer["type"] == "error":
-            sys.exit(1)
-        view = answer.get("view", view)
+        kind = message.get("type")
+        if kind not in WITHOUT_VIEW:
+            if view is not None:
+                message.setdefault("view", view)
+            if "view" not in message:
+                sys.exit(f'ladybird-control.py: no "view" in {text.strip()}, and no answer before it had one; '
+                         '{"type":"request_views"} lists the open pages')
+        if kind in WAIT_FOR_AN_ELEMENT and ("selector" in message or "ref" in message):
+            message.setdefault("timeout", ELEMENT_TIMEOUT)
+        view = ask(connection, message, args.full).get("view", view)
+        asked = True
+    if not asked:
+        ask(connection, {"type": "request_views"}, args.full)
+        print("ladybird-control.py: no message, so these are the open pages; --help lists the messages",
+              file=sys.stderr)
 
 
 if __name__ == "__main__":

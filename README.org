@@ -927,10 +927,37 @@ python3 -I tools/ladybird-control.py '{"type":"create_view","url":"https://examp
     '{"type":"screenshot","kind":"full"}' '{"type":"close_view"}'
 #+end_src
 
+A message without a =view= is about the page of the answer before it, so in a run that
+opens a page none needs one.  On standard input a message needs no quoting for the
+shell, where as an argument the quotes of a script in it have to be escaped:
+
+#+begin_src sh
+python3 -I tools/ladybird-control.py <<'EOF'
+{"type":"create_view","url":"https://example.org"}
+{"type":"wait_for_load"}
+{"type":"eval","source":"document.querySelector('h1').textContent"}
+EOF
+#+end_src
+
 =--help= lists the messages: open, load, resize and close pages, read the outline of a
 page, run JavaScript, click, fill, press keys, move the pointer over an element, wait for
 an element, go back, read the source, the selection and the console, take screenshots,
-answer dialogs.  An error ends the program with status 1.
+answer dialogs.  An error ends the program with status 1.  When standard input ends
+without a message, the tool prints the open pages.
+
+The tool keeps what it prints short.  In an answer, a string that is longer than 2000
+characters, such as the source of a page or the value of an =eval=, is cut to them, and a
+list that is longer than 100 items to those; =cut= in the answer names each and says how
+long it is.  =request_views= prints of each page its =view=, =url= and =title=, whether it is
+=loading= and =visible=, its =dialog=, and its =opener= and =load_error= when it has them.
+=--full= prints every answer whole.  A message that is sent again for that does again
+what it does: where an =eval= changes the page, let its script return less instead.
+
+=click=, =fill=, =hover=, =wait_for= and a =press= in an element wait for 5 seconds when the
+message has no =timeout=, where the server waits for 30, so that a selector that finds
+nothing is an error soon.  A click on a link to a page that takes longer to load needs a
+=timeout=.  After an error that says that the click was made or the key was pressed,
+=wait_for_load= waits for the page: the same message again would click or press twice.
 
 It sees all pages of the server, also those open in Emacs, and what it does there shows.
 A page it opens is hidden, and while Emacs is connected it gets no buffer:

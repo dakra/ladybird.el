@@ -36,6 +36,7 @@ mock_check() {
             return
         fi
     done
+    python3 -I "$CHECKS_DIR/control-tool.py" || { FAILED+=("mock control-tool"); return; }
     echo "mock: ok"
 }
 

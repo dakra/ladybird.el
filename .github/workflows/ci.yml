@@ -159,8 +159,9 @@ jobs:
         run: make fixtures
 
       # The reference client checks every frame of the mock server, once
-      # with raw, zstd and shared memory frames.
-      - name: Run the reference client against the mock server
+      # with raw, zstd and shared memory frames, and tools/ladybird-control.py
+      # is run against it.
+      - name: Run the reference client and the control tool against the mock server
         run: tools/checks/run.sh mock
 
   elisp:
