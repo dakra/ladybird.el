@@ -89,7 +89,8 @@ Messages ("view" may be left out for the view of the answer before):
                                               its name, its "ref" and its
                                               state, and one for each text.
                                               "selector" or "ref" for one
-                                              element with what is in it;
+                                              element: its line, and below it
+                                              what is in it;
                                               "limit":N for another number of
                                               bytes than 16000, and "offset":N,
                                               the "next" of an answer, for
@@ -190,13 +191,12 @@ snapshot, as "e12": it names that one element for as long as it is in the
 page, whichever frame it is in.  After the page has gone to another, a ref is
 an error and a new snapshot gives those of the new page.
 
-The messages that wait take a "timeout" in milliseconds.  Without one,
-"click", "fill", "hover", "wait_for" and a "press" in an element wait for
-5000, so that a selector that finds nothing costs 5 seconds at most, and the
-others for 30000.  A click on a link to a page that takes longer to load needs
-a "timeout".  After an error that says that the click was made or the key was
-pressed, "wait_for_load" waits for the page: the same message again would
-click or press twice.
+The messages that wait take a "timeout" in milliseconds.  Without one, a
+message with a "selector" or a "ref" waits for 5000, so that a selector that
+finds nothing costs 5 seconds at most, and the others for 30000.  A click on a
+link to a page that takes longer to load needs a "timeout".  After an error
+that says that the click was made or the key was pressed, "wait_for_load" waits
+for the page: the same message again would click or press twice.
 
   ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
       '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'
@@ -230,7 +230,7 @@ import ladybird_protocol as proto  # noqa: E402
 
 WITHOUT_VIEW = {"request_views", "request_downloads", "create_view", "request_browsing_history", "shut_down"}
 # With a selector or a ref these wait for an element, which a wrong one never finds.
-WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for"}
+WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for", "request_snapshot", "screenshot"}
 ELEMENT_TIMEOUT = 5000
 STRING_LIMIT = 2000
 LIST_LIMIT = 100

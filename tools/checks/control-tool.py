@@ -89,16 +89,22 @@ try:
 
     # The messages that wait for an element do so for 5 seconds, unless they say for how long.
     outline = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), "--socket", socket_path,
-                              json.dumps({"type": "request_snapshot", "view": view})], capture_output=True, text=True)
-    assert outline.stdout.startswith("banner ref=e1\n") and outline.stdout.count("\n{") == 1, outline.stdout
+                              json.dumps({"type": "request_snapshot", "view": view}),
+                              json.dumps({"type": "request_snapshot", "selector": "form"})],
+                             capture_output=True, text=True)
+    assert outline.stdout.startswith("banner ref=e1\n") and outline.stdout.count("\n{") == 2, outline.stdout
+    assert [message.get("timeout") for message in sent()[-2:]] == [None, 5000]
     waits = [{"type": "click", "selector": "a"}, {"type": "fill", "selector": "input", "text": "x"},
              {"type": "press", "key": "a", "selector": "input"}, {"type": "hover", "ref": "e1"},
-             {"type": "wait_for", "selector": "a"}, {"type": "click", "selector": "a", "timeout": 100},
-             {"type": "press", "key": "a"}, {"type": "wait_for_load"}, {"type": "eval", "source": "1"}]
+             {"type": "wait_for", "selector": "a"}, {"type": "screenshot", "kind": "element", "selector": "a"},
+             {"type": "click", "selector": "a", "timeout": 100}, {"type": "press", "key": "a"},
+             {"type": "wait_for_load"}, {"type": "eval", "source": "1"}, {"type": "screenshot", "kind": "visible"}]
     status, answers, errors = tool(*(json.dumps({**message, "view": view}) for message in waits[:4]), "--full",
                                    *(json.dumps({**message, "view": view}) for message in waits[4:]))
     assert status == 0 and len(answers) == len(waits), (answers, errors)
-    assert [message.get("timeout") for message in sent()[-len(waits):]] == [5000] * 5 + [100, None, None, None]
+    assert [message.get("timeout") for message in sent()[-len(waits):]] == [5000] * 6 + [100, None, None, None, None]
+    for path in {answer["path"] for answer in answers if answer["type"] == "screenshot_saved"}:
+        os.unlink(path)
 
     # Of a page the tool prints what an agent needs, and all of it with --full.
     opened = tool(json.dumps({"type": "click", "view": view, "selector": "mock.window"}))[1][0]["opened"][0]

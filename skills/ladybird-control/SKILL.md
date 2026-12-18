@@ -63,8 +63,10 @@ and for no other.
 - `request_snapshot` shows what is in the page, with a `ref` for each element.  Click,
   fill and press with those refs, and take a new snapshot when the page has changed.
   The outline of a long page ends before the page does: the answer then has `next`, the
-  `offset` of a `request_snapshot` for the rest.  A `canvas` and a `video` are one line
-  each: a `screenshot` shows what is in them.
+  `offset` of a `request_snapshot` for the rest.  With a `selector` or a `ref` the
+  outline is that of one element, and its first line is the element that was found,
+  with its ref.  A `canvas` and a `video` are one line each: a `screenshot` shows what
+  is in them.
 - The first word of a line of the outline is the role of the element, not its tag: the
   element of `main ref=e67` need not match the selector `main`.
 - A click on what does not show, as on a link in a menu that is closed, is the error

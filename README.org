@@ -978,9 +978,10 @@ long it is.  =request_views= prints of each page its =view=, =url= and =title=, 
 =--full= prints every answer whole.  A message that is sent again for that does again
 what it does: where an =eval= changes the page, let its script return less instead.
 
-=click=, =fill=, =hover=, =wait_for= and a =press= in an element wait for 5 seconds when the
-message has no =timeout=, where the server waits for 30, so that a selector that finds
-nothing is an error soon.  A click on a link to a page that takes longer to load needs a
+A message with a =selector= or a =ref= waits for 5 seconds when it has no =timeout=, where
+the server waits for 30, so that a selector that finds nothing is an error soon: =click=,
+=fill=, =hover=, =wait_for=, a =press= in an element, and a =request_snapshot= and a
+=screenshot= of one.  A click on a link to a page that takes longer to load needs a
 =timeout=.  After an error that says that the click was made or the key was pressed,
 =wait_for_load= waits for the page: the same message again would click or press twice.
 
@@ -1127,10 +1128,11 @@ another site; a server that does not list the =elements_in_frames= feature lists
 as one line.  A ref is of its page: the same ref in another page is another element.
 
 The answer has the first 16000 bytes of the outline, or as many as =limit= says, and ends
-with a whole line, unless one line alone is longer.  =total= says how long the outline is, and when it goes on, =next= is the
-=offset= of the =request_snapshot= for what follows.  With a =selector= or a =ref= the outline
-is that of one element and what is in it.  This needs a server that lists the =snapshot=
-feature.
+with a whole line, unless one line alone is longer.  =total= says how long the outline is,
+and when it goes on, =next= is the =offset= of the =request_snapshot= for what follows.
+With a =selector= or a =ref= the outline is that of one element: its line, also when the
+outline of the page has none for it, as for a =div= without a role, which is =generic=, and
+below it what is in it.  This needs a server that lists the =snapshot= feature.
 
 A =click= is answered when the page has had it and, when it leads to another page, when
 that page has loaded: the next message meets the new page, without a =wait_for_load= in

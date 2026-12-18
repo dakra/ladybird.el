@@ -71,7 +71,7 @@ lines</textarea>
 <div style="cursor: pointer; display: contents"><span>No box</span></div>
 <a href="/span"><span>A span in a link</span></a>
 <img alt="A picture" src="PIXEL">
-<img alt="" src="PIXEL">
+<img alt="" src="PIXEL" width=8 height=8>
 <canvas width=30 height=10></canvas>
 <video width=30 height=10></video>
 <p><label>Start <input type=time value="09:30"></label> <input type=date></p>
@@ -303,10 +303,21 @@ start = ref_of(text, 'time "Start"')
 assert value("document.querySelector('[type=time]').focus(); document.querySelector('[type=time]').value = '10:45'; 1") == 1
 assert snapshot(ref=start)["text"] == f'time "Start" ref={start} value="10:45" focused'
 
-# The outline of an element that has no line is that of what is in it.
-assert without_refs(snapshot(selector="div")["text"]) == ['text "one block"', 'text "two block"']
-assert without_refs(snapshot(selector="x-card")["text"]) == ['text "In a card"']
+# The outline of an element begins with the line of that element, also when the outline of the page has none for it.
+# Its ref names the element, and the outline of the page is as before.
+of_page = snapshot()["text"]
+block = snapshot(selector="div")["text"]
+assert without_refs(block) == ['generic "one block two block"'], block
+assert snapshot(ref=ref_of(block, 'generic "one block two block"'))["text"] == block
+done("wait_for", ref=ref_of(block, 'generic "one block two block"'))
+assert without_refs(snapshot(selector="div div")["text"]) == ['generic "one block"']
+assert without_refs(snapshot(selector="x-card")["text"]) == ['x-card "In a card"']
 assert snapshot(selector="#stop")["text"] == 'generic "Tab stop" ref=' + ref_of(text, 'generic "Tab stop"')
+assert without_refs(snapshot(selector="body")["text"])[:2] == ["generic", "  " + without_refs(text)[0]]
+assert without_refs(snapshot(selector='img[alt=""]')["text"]) == ["none"]
+assert snapshot()["text"] == of_page
+# Of an element with aria-hidden there is none.
+assert snapshot(selector="x-card canvas")["text"] == ""
 
 # What a page writes makes no line of the outline and no first word of one.
 done("load", url=site + "/hostile")

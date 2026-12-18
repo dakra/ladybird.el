@@ -1206,8 +1206,13 @@ with U+000A, and nothing else in the outline ends one.
 Rules:
 
 - The outline is that of the active top-level document. With `selector` or `ref` it
-  is that of the element that they find, with what is in it, and the rules for finding
-  it are those of §6.3: the server looks until the element shows or `timeout` is over.
+  is that of the element that they find: the line of that element, and below it what
+  is in it. The element has its line also where the outline of the page has none for
+  it, and its `ref` names it as any other: the first word is `generic` for a `div`
+  without a role, and `none` for an image with an empty `alt`. Of an element with
+  `aria-hidden`, or in one with it, the outline is empty. The rules for finding the
+  element are those of §6.3: the server looks until the element shows or `timeout` is
+  over.
 - Not in the outline is what the accessibility tree leaves out: what is not rendered,
   as with `display: none`, `visibility: hidden`, the `hidden` attribute, in a `details`
   that is closed and in a `dialog` that is not open; what has `aria-hidden`; an image
