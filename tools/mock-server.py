@@ -61,9 +61,9 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
   --no-control        leave "control", "load_result", "answer_state",
-                      "console_messages" and "console_load_errors" out of the
-                      welcome's features, reject control connections and ignore
-                      request_console
+                      "console_messages", "console_load_errors" and
+                      "control_popups" out of the welcome's features, reject
+                      control connections and ignore request_console
   --selftest          run an in-process client against the server
 
 A connection becomes the client with a valid hello (protocol section
@@ -101,8 +101,10 @@ mock://popup opens a view at mock://popped, as a page that opens a
 window does (protocol section 3.1): when the client's hello had "popups":
 true and there is room (--max-views, --max-area), with view_created
 naming the opener, the opener's size, a state and a frame; otherwise with
-popup_blocked.  mock://popup-close opens one at mock://close-later, and
-mock://popups-N opens N in a row, as N clicks would.
+popup_blocked.  The window of a view that no client is shown is a hidden
+view when there is room, which view_added tells a client of.
+mock://popup-close opens one at mock://close-later, and mock://popups-N
+opens N in a row, as N clicks would.
 
 mock://cancel-NAME emits the request of mock://NAME and withdraws it
 half a second later with request_cancelled; mock://disconnect drops the
@@ -144,7 +146,9 @@ Elements (protocol section 6.3): a selector that is empty or begins with
 "[" is none.  "mock.missing" matches nothing and "mock.later" nothing for
 0.3 seconds; "mock.checkbox" is no field to fill.  A click on "mock.link"
 loads mock://next, and its done comes when that has loaded, whatever its
-timeout.  Any other selector finds an element at once.
+timeout.  A click on "mock.window" opens a window as mock://popup does,
+and its done has "opened" or "popup_blocked" (protocol section 6.7).  Any
+other selector finds an element at once.
 
 Snapshots (protocol section 6.9): every page has the outline that the
 protocol shows, whose refs go on from those that the view gave before.  A
@@ -311,6 +315,7 @@ class View:
         self.zoom = 1.0
         self.dpr = dpr
         self.visible = True
+        self.opener = None  # the view whose page opened this one
         self.seq = 0
         self.in_flight = None
         self.seed = 0
@@ -742,7 +747,8 @@ class Server:
                                              ("answer_state", self.args.no_control),
                                              ("console_messages", self.args.no_control),
                                              ("console_load_errors", self.args.no_control),
-                                             ("snapshot", self.args.no_elements))
+                                             ("snapshot", self.args.no_elements),
+                                             ("control_popups", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -791,7 +797,7 @@ class Server:
             return
         self.tell({"type": "views", "request": m["request"],
                    "views": [{**view.describe(), "visible": bool(self.client and view.visible),
-                              **self.state_for_control(view)}
+                              "opener": view.opener, **self.state_for_control(view)}
                              for view in self.views.values()]})
 
     LOAD_ERROR = "Load failed: the mock cannot reach it"
@@ -1395,21 +1401,33 @@ class Server:
         self.tell({"type": "view_closed", "view": view.id, "reason": "closed"})
 
     def open_popup(self, opener, url):
-        """Open a view at URL as a page of OPENER opens a window."""
+        """Open a view at URL as a page of OPENER opens a window.
+
+        Return what the done of a click that opened it says of that."""
         area = (opener.width * opener.height
                 + sum(v.width * v.height for v in self.views.values()))
-        if (not (self.client and self.client.ready and self.client.popups)
-                or len(self.views) >= self.max_views()
-                or (self.args.max_area and area > self.args.max_area)):
+        # NB: A server without "control_popups" has no view for a window but one that a client is shown.
+        shown = bool(self.client and self.client.ready and opener.visible) or self.args.no_control
+        refusal = None
+        if shown and not (self.client and self.client.ready and self.client.popups):
+            refusal = "the client takes no windows that pages open"
+        elif len(self.views) >= self.max_views():
+            refusal = f"the server has {self.max_views()} views, which is as many as it can have"
+        elif self.args.max_area and area > self.args.max_area:
+            refusal = "the viewports of the views leave no room for a window of this size"
+        if refusal:
             self.tell({"type": "popup_blocked", "view": opener.id, "url": url})
-            return
+            return {"popup_blocked": refusal}
         view = self.add_view("about:blank", opener.width, opener.height, opener.dpr)
         view.title = ""
-        self.tell({"type": "view_created", "view": view.id, "opener": opener.id,
+        view.opener = opener.id
+        view.visible = shown
+        self.tell({"type": "view_created" if shown else "view_added", "view": view.id, "opener": opener.id,
                    "url": view.url, "title": view.title, "width": view.width,
                    "height": view.height, "dpr": view.dpr})
         self.navigate(view, url)
         self.pump(view)
+        return {"opened": [view.id]}
 
     def context_menu(self, view, x, y):
         self.tell({"type": "context_menu", "view": view.id, "x": x, "y": y,
@@ -1822,6 +1840,9 @@ class Server:
                 self.snapshot(view, m)
             elif kind == "screenshot":
                 self.on_screenshot(client, {**m, "kind": "full"})
+            elif kind == "click" and selector == "mock.window":
+                self.tell({"type": "done", "view": view.id, "request": request,
+                           **self.open_popup(view, "mock://popped")})
             elif kind == "click" and selector == "mock.link":
                 self.navigate(view, "mock://next")
                 key = object()
@@ -2644,7 +2665,7 @@ def selftest_hints(serve, hello):
     welcome = client.expect("welcome")
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
-                                   "console_messages", "console_load_errors", "snapshot"]
+                                   "console_messages", "console_load_errors", "snapshot", "control_popups"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3060,6 +3081,19 @@ def selftest_control(hello):
     views = control.ask({"type": "request_views"})["views"]
     assert [(v["view"], v["visible"], v["url"], v.get("status")) for v in views] == [
         (view, True, "mock://one", 200), (added, False, "mock://three", 200)], views
+    # The window of a hidden view is a hidden view, which the answer to the click names. That of a view that the
+    # client shows is the client's, which takes none.
+    opened = control.ask({"type": "click", "view": added, "selector": "mock.window"})
+    assert opened["type"] == "done" and len(opened["opened"]) == 1 and "popup_blocked" not in opened, opened
+    window = opened["opened"][0]
+    told = next_of(client, "view_added")
+    assert (told["view"], told["opener"]) == (window, added), told
+    views = {v["view"]: v for v in control.ask({"type": "request_views"})["views"]}
+    assert (views[window]["opener"], views[window]["visible"], views[added]["opener"]) == (added, False, None), views
+    refused = control.ask({"type": "click", "view": view, "selector": "mock.window"})
+    assert refused["popup_blocked"] == "the client takes no windows that pages open" and "opened" not in refused
+    assert next_of(client, "popup_blocked")["view"] == view
+    assert control.ask({"type": "close_view", "view": window})["type"] == "done"
     # It outlives the client, and what it waits for does too.
     control.send({"type": "wait_for", "view": added, "request": 50, "selector": "mock.later"})
     client.sock.close()

@@ -752,13 +752,20 @@ those asked for and not yet made."
                          kept))
               ""))))
 
+(defun ladybird--keep-state (entry state)
+  "Give ENTRY of a connection's `kept' the STATE of its view.
+The entry keeps the opener of the view, which no state names."
+  (setcdr entry (if-let* ((opener (assq 'opener (cdr entry))))
+                    (cons opener state)
+                  state)))
+
 (defun ladybird--restore-kept (conn &optional view)
   "Give the views of CONN's server without a buffer here a buffer.
 These are the views of CONN's `kept': those of buffers killed with
 `ladybird-keep-view-on-kill' or detached alone, those `ladybird-attach'
-gave no buffer and those of control connections.  With VIEW only that
-view.  A buffer gets the view's last state; its frame comes when a window
-shows it.  Return the new buffers."
+gave no buffer, those of control connections and those that their pages
+opened.  With VIEW only that view.  A buffer gets the view's last state;
+its frame comes when a window shows it.  Return the new buffers."
   (let (buffers)
     (dolist (entry (reverse (ladybird--conn-kept conn)))
       (when (or (null view) (eql view (car entry)))
@@ -766,6 +773,7 @@ shows it.  Return the new buffers."
         (let ((buffer (ladybird--make-view-buffer
                        conn (car entry) (alist-get 'url (cdr entry)))))
           (with-current-buffer buffer
+            (setq ladybird--opener (alist-get 'opener (cdr entry)))
             (when (cdr entry)
               (ladybird--apply-state (cdr entry))))
           (push buffer buffers))))
@@ -888,7 +896,7 @@ lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
              (entry (assq id (ladybird--conn-kept conn))))
         (cond
          ((buffer-live-p (gethash id (ladybird--conn-views conn))))
-         (entry (setcdr entry view))
+         (entry (ladybird--keep-state entry view))
          (hide (push (cons id view) (ladybird--conn-kept conn)))
          (t
           (cl-incf new)
@@ -957,11 +965,11 @@ that names an `opener' was made by a page and answers no request."
 
 (defun ladybird--page-opened (conn msg)
   "Make a buffer for the view that a page on CONN opened.
-MSG is the `view_created' that announces it.  The buffer goes through
-`display-buffer' with the category `ladybird-popup' and appears in no
-window unless a rule of `display-buffer-alist' shows it; no window is
-selected.  The server learns at once whether it is shown, so a page in
-the background does not render."
+MSG is the `view_created' or `view_added' that announces it.  The buffer
+goes through `display-buffer' with the category `ladybird-popup' and
+appears in no window unless a rule of `display-buffer-alist' shows it; no
+window is selected.  The server learns at once whether it is shown, so a
+page in the background does not render."
   (let* ((opener (ladybird--view-buffer conn `((view . ,(alist-get 'opener msg)))))
          (buffer (ladybird--make-view-buffer conn (alist-get 'view msg)
                                              (alist-get 'url msg))))
@@ -988,17 +996,21 @@ the background does not render."
 switches to it"))))))
 
 (ladybird--defhandler "view_added" (conn msg)
-  "Keep the view that a control connection made on CONN's server.
-It gets no buffer until `ladybird-attach' or `ladybird-switch-to-page'
-picks it."
-  (push (cons (alist-get 'view msg) msg) (ladybird--conn-kept conn)))
+  "Keep the view that CONN's server made and shows no client.
+A control connection made it, or a page that no window showed opened it.
+One that a page with a buffer here opened gets a buffer as any page that
+a page opens.  Another gets none until `ladybird-attach' or
+`ladybird-switch-to-page' picks it."
+  (if (ladybird--view-buffer conn `((view . ,(alist-get 'opener msg))))
+      (ladybird--page-opened conn msg)
+    (push (cons (alist-get 'view msg) msg) (ladybird--conn-kept conn))))
 
 (ladybird--defhandler "state" (conn msg)
   "Record the state of a view on CONN.
 For a view without a buffer here it is kept for the buffer it gets
-later."
+later, with the opener of the view."
   (if-let* ((kept (assq (alist-get 'view msg) (ladybird--conn-kept conn))))
-      (setcdr kept msg)
+      (ladybird--keep-state kept msg)
     (ladybird--with-view conn msg
       (let ((url (alist-get 'url ladybird--state))
             (title (alist-get 'title ladybird--state)))
@@ -1086,7 +1098,10 @@ connection is being dialled again is closed when it is back."
     (when (and conn view)
       (cond
        (ladybird-keep-view-on-kill
-        (push (cons view ladybird--state) (ladybird--conn-kept conn))
+        (push (cons view (if ladybird--opener
+                             `((opener . ,ladybird--opener) ,@ladybird--state)
+                           ladybird--state))
+              (ladybird--conn-kept conn))
         (when (ladybird--ready-p conn)
           (ladybird--send-view "set_visibility" '(visible . :false))
           (ladybird--send-view "set_focus" '(focused . :false))))
@@ -2609,9 +2624,11 @@ order of PAGES.  TAKEN is an alist of strings that are in use already."
 (defun ladybird--opener-name (page)
   "Return the name of the open page that opened PAGE, or nil.
 PAGE is a value of `ladybird--page-candidates'."
-  (when-let* (((bufferp page))
-              (opener (buffer-local-value 'ladybird--opener page))
-              (conn (buffer-local-value 'ladybird--conn page)))
+  (when-let* ((conn (ladybird--page-conn page))
+              (opener (if (bufferp page)
+                          (buffer-local-value 'ladybird--opener page)
+                        (alist-get 'opener (cdr (assq (cdr page)
+                                                      (ladybird--conn-kept conn)))))))
     (if-let* ((buffer (ladybird--view-buffer conn `((view . ,opener)))))
         (buffer-name buffer)
       (when-let* ((state (cdr (assq opener (ladybird--conn-kept conn)))))

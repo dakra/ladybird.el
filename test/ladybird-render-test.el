@@ -3612,7 +3612,39 @@ argument as type and the others as fields."
                                   (url . "about:blank") (title . "")))
     (ladybird-test-receive conn '((type . "view_closed") (view . 8)
                                   (reason . "client")))
-    (should-not (ladybird--conn-kept conn))))
+    (should-not (ladybird--conn-kept conn))
+    ;; The page that such a page opens has no buffer either.  The one that a
+    ;; page with a buffer opened while no window showed it has one, as it
+    ;; would have were the page shown.
+    (ladybird-test-receive conn '((type . "view_added") (view . 9)
+                                  (url . "about:blank") (title . "")))
+    (let ((buffers (buffer-list)))
+      (ladybird-test-receive conn '((type . "view_added") (view . 10) (opener . 9)
+                                    (url . "about:blank") (title . "")))
+      (should (equal (buffer-list) buffers))
+      (should (equal (mapcar #'car (ladybird--conn-kept conn)) '(10 9))))
+    ;; It keeps its opener with the states that follow, and for its buffer.
+    (ladybird-test-receive conn '((type . "state") (view . 9)
+                                  (url . "mock://agent") (title . "Agent")))
+    (ladybird-test-receive conn '((type . "state") (view . 10)
+                                  (url . "mock://child") (title . "Child")))
+    (should (equal (ladybird--opener-name (cons conn 10)) "Agent  mock://agent"))
+    (should-not (ladybird--opener-name (cons conn 9)))
+    (let ((child (car (ladybird--restore-kept conn 10))))
+      (should (eql (buffer-local-value 'ladybird--opener child) 9))
+      (should (equal (ladybird--opener-name child) "Agent  mock://agent"))
+      ;; So it does when its buffer is killed and the page stays open.
+      (let ((ladybird-keep-view-on-kill t))
+        (kill-buffer child))
+      (should (equal (ladybird--opener-name (cons conn 10)) "Agent  mock://agent"))
+      (ladybird-test-sent))
+    (ladybird-render-test-max-views conn 8)
+    (ladybird-test-receive conn '((type . "view_added") (view . 11) (opener . 1)
+                                  (url . "about:blank") (title . "")))
+    (let ((popup (gethash 11 (ladybird--conn-views conn))))
+      (should (buffer-live-p popup))
+      (should (eql (buffer-local-value 'ladybird--opener popup) 1))
+      (should (equal (mapcar #'car (ladybird--conn-kept conn)) '(10 9))))))
 
 (ert-deftest ladybird-render-test-page-source ()
   (ladybird-render-test-with-view

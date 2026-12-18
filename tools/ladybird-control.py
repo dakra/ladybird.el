@@ -22,7 +22,8 @@ error; "dialog_closed" answers the dialog.
 
 Messages ("view" may be left out for the view of the answer before):
 
-  {"type":"request_views"}                    the open pages
+  {"type":"request_views"}                    the open pages, each with the
+                                              "opener" whose page opened it
   {"type":"create_view","url":URL}            open a page, hidden from the user;
                                               "width", "height" and "dpr" too
   {"type":"close_view","view":N}
@@ -46,7 +47,10 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"click","selector":CSS}             answered when the page that the
                                               click leads to has loaded, or
                                               a dialog holds it up; an error
-                                              when that page cannot be loaded
+                                              when that page cannot be loaded.
+                                              "opened" has the views of the
+                                              pages that it opened in new tabs,
+                                              "popup_blocked" why it could not
   {"type":"fill","selector":CSS,"text":TEXT}
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed to

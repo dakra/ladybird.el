@@ -462,6 +462,9 @@ buffer goes through =display-buffer= with the category =ladybird-popup=, so a ru
              '((category . ladybird-popup) (display-buffer-pop-up-window)))
 #+end_src
 
+A page without a buffer here, such as one that an agent opened, opens its pages without
+buffers: =M-x ladybird-attach= and =M-x ladybird-switch-to-page= offer them.
+
 When the server makes no view for the page, the echo area says the popup was blocked and
 what =ladybird-open-blocked-popup= does with its URL: open it as a new page, load it in the
 page there is on a server that holds one page, or nothing while a server holds all the
@@ -1032,6 +1035,16 @@ sets =location=, reloads the page or goes back.  When the new page still loads a
 is an error that says that the click was made.  Not waited for are a page that the click
 opens in a new view, a frame, and a page that goes on later by itself, from a timer or
 after a request; =wait_for= an element of the next page does that.
+
+A click on a link that opens a new tab, and one whose script opens a window, makes a new
+page.  The answer to the click names it: =opened= has its =view=, and =request_views= gives
+every page its =opener=.  The new page is hidden as the one that opened it is, and a
+=wait_for_load= with its =view= waits for it.  It stays open until something closes it,
+unless all it does is download a file: then it closes again, and no answer tells of the
+file.  When the server has no room for the page, because it holds all the pages it can
+or their sizes add up to too much, the answer says so in =popup_blocked=.  A page that
+has a buffer in Emacs opens its pages as buffers.  This needs a server that lists the
+=control_popups= feature: an older one opens no page without Emacs, and does not say so.
 
 A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
 about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one

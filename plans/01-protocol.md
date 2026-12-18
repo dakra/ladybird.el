@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -192,6 +192,12 @@ Ladybird lets it only after a user's action in the page, unless it was started w
 all viewports leaves room for one of the opener's size, and sends `view_created` with
 `opener`, followed by `state` and a frame as for any new view. Otherwise the server
 makes no view and sends `popup_blocked`.
+
+With `"control_popups"` (§2) that is so for the window of a view that the client is
+shown. A view that no client is shown, because it is hidden (§3, §6.7) or because no
+client is connected, opens a hidden view, whatever `popups` says, when the two limits
+leave room for it. A client hears of that view with `view_added` (§6.7), which has
+`opener`, and shows it with `set_visibility` if it wants to.
 
 The view has the size and `dpr` of its opener until the client sends `set_viewport`.
 Its `url` is `about:blank` until the page's URL is known. A client that does not want
@@ -743,7 +749,7 @@ keeps its client (§8).
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -756,7 +762,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Message | Answer |
 | --- | --- |
-| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, `dialog`, the open `dialog` message of its page (§7) or null, how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, `dialog`, the open `dialog` message of its page (§7) or null, how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
@@ -765,7 +771,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `view_added` | as `view_created` (§3), without `request` | A control connection made a view. Its `state` follows |
+| `view_added` | as `view_created` (§3), without `request`; `opener` for a view that a page opened (§3.1) | A control connection made a view, or a view that the client is not shown opened one. Its `state` follows |
 
 Rules:
 
@@ -776,6 +782,18 @@ Rules:
   client.
 - The client hears of what a control connection does only through the messages it gets
   anyway, such as `state`.
+- With `"control_popups"` (§2) the `done` of a `click` and of a `dialog_closed` tells
+  of the windows that the page asked for (§3.1) between the click, or the answer to
+  the dialog, and the `done`: `opened` has the views that it opened, in their order,
+  and `popup_blocked` says why the last window that got no view got none: the client
+  takes no windows, the server has `max_views` views, or the viewports leave no room.
+  Neither is there when the page asked for none, and an `error` has neither. A window
+  that the page opens later by itself is in `request_views`, with its `opener`, and so
+  is one of a message that ended with an `error`. Two messages that wait for one page
+  at that time both tell of its windows.
+- A view that a page opened counts toward `max_views` until it is closed. One whose
+  first navigation is a download is closed again (§3.1), and nothing tells a control
+  connection of the download (§6.4).
 - A dialog (§7) is sent to the client as ever. The first answer counts: one from a
   control connection withdraws the dialog from the client with `request_cancelled`.
 - When a control connection ends, what it waits for is dropped: a `click` whose element
