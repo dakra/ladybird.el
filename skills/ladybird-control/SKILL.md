@@ -72,12 +72,20 @@ and for no other.
   answer before, there is a new one, and `request_console` shows them.
 - A click that opens a dialog is answered with it, in `dialog`.  Answer the dialog with
   `dialog_closed` before anything else: until then most messages are an error.
+- A click on a file input, or on the button that stands for one, is answered with a
+  `file_picker` in `pickers`.  Give it the files with their absolute paths, with the
+  `id` of the picker:
+  `{"type":"file_picker_closed","view":3,"id":12,"paths":["/tmp/logo.png"]}`.  A
+  permission that the page asks for and the list of a select that was clicked are in
+  `pickers` too; `--help` has their answers.  `fill` chooses the option of a select
+  without opening its list.  Answer a permission with `deny`, and whether a link may
+  open another program with `"open":false`, unless the user asked for the other.
 - A run ends at the first error, with status 1, and the messages behind it are not sent.
 - Long strings and lists are cut, and the answer says so in `cut`.  `--full` prints all,
   in a run that only reads: send that to a file when it is long.
 - A screenshot is a file on the machine of the server, which the answer names.  Give
   it an absolute `path` in the directory of your server's socket, and read the file to
   see the page.
-- `eval` reaches what no message does: the page in a frame of the same origin, through
-  `contentDocument`, and the files of a file input, which take those of a `DataTransfer`.
+- `eval` reaches what no message does, as the page in a frame of the same origin,
+  through `contentDocument`.
 - Close the pages that you opened, with `close_view`.

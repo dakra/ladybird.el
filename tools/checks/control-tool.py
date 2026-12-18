@@ -116,6 +116,21 @@ try:
     assert failed["load_error"] and "status" not in failed, failed
     assert tool(json.dumps({"type": "close_view", "view": failed["view"]}))[0] == 0
 
+    # What a page asks beside a dialog is in the answers and in the list of the pages, and the tool sends the answer
+    # to it for the view of the answer before.
+    status, answers, errors = tool('{"type":"create_view","url":"mock://file"}', '{"type":"wait_for_load"}',
+                                   '{"type":"request_views"}')
+    asked = answers[1]["pickers"]
+    assert status == 0 and [picker["type"] for picker in asked] == ["file_picker"], answers
+    assert answers[2]["views"][-1]["pickers"] == asked and "pickers" not in answers[2]["views"][0], answers
+    asks = answers[0]["view"]
+    status, answers, errors = tool(json.dumps({"type": "wait_for_load", "view": asks}),
+                                   json.dumps({"type": "file_picker_closed", "id": asked[0]["id"], "paths": []}),
+                                   '{"type":"close_view"}')
+    assert status == 0 and "pickers" in answers[0] and "pickers" not in answers[1], answers
+    assert sent()[-2] == {"type": "file_picker_closed", "id": asked[0]["id"], "paths": [], "view": asks,
+                          "request": sent()[-2]["request"]}, sent()[-2]
+
     # A long string and a long list are cut, and the answer says so.
     long = json.dumps({"type": "eval", "view": view, "source": "(...a) => a",
                        "args": ["a" * 2000, "b" * 2001, {"c": ["d" * 5000]}, list(range(101)), list(range(100))]})

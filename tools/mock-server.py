@@ -71,7 +71,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-control        leave "control", "load_result", "answer_state",
                       "console_messages", "console_load_errors",
                       "control_popups", "control_input",
-                      "control_own_views" and "shut_down" out of the
+                      "control_own_views", "shut_down" and
+                      "control_pickers" out of the
                       welcome's features, reject control connections and
                       ignore request_console, press, hover and the request
                       of a history
@@ -333,6 +334,9 @@ class View:
         self.opener = None  # the view whose page opened this one
         # The name of the control connection that made the view or its opener, None for the client.
         self.owner = None
+        # The messages of what the page asks beside a dialog, and the ids of those that the client was sent.
+        self.pickers = []
+        self.asked = set()
         self.seq = 0
         self.in_flight = None
         self.seed = 0
@@ -533,7 +537,8 @@ def outline_part(text, offset, limit):
 CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "press", "hover",
                     "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
                     "request_source", "request_selection", "request_console", "request_snapshot",
-                    "request_browsing_history", "shut_down"}
+                    "request_browsing_history", "shut_down", "select_closed", "file_picker_closed",
+                    "color_picker_closed", "date_picker_closed", "permission_closed", "external_url_closed"}
 # The keys that a press can name, beside any one character.
 KEY_NAMES = {"Return", "Tab", "Backspace", "Escape", "Delete", "Space", "Left", "Right", "Up", "Down",
              "Home", "End", "PageUp", "PageDown", *(f"F{n}" for n in range(1, 13))}
@@ -776,7 +781,8 @@ class Server:
                                              ("control_popups", self.args.no_control),
                                              ("control_input", self.args.no_control or self.args.no_elements),
                                              ("control_own_views", self.args.no_control or self.args.no_own_views),
-                                             ("shut_down", self.args.no_control or self.args.no_shut_down))
+                                             ("shut_down", self.args.no_control or self.args.no_shut_down),
+                                             ("control_pickers", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -825,6 +831,31 @@ class Server:
             self.tell({"type": "error", "view": m["view"],
                        "message": "the page has no dialog with this id"})
 
+    def on_picker_closed(self, _client, m):
+        """Take the answer M to what a page asks beside a dialog.
+        A control connection is answered, and its answer withdraws the request from the client."""
+        request = m.get("request")
+        from_control = isinstance(request, ControlRequest)
+        view = self.view_of(m) if from_control else self.views.get(m.get("view"))
+        if not view:
+            return
+        kind = m["type"][:-len("_closed")]
+        asked = next((picker for picker in view.pickers
+                      if (picker["type"], picker["id"]) == (kind, m.get("id"))), None)
+        if asked:
+            view.pickers.remove(asked)
+        if not from_control:
+            return
+        if not asked:
+            self.tell({"type": "error", "view": view.id, "request": request,
+                       "message": f"the page has no {kind} with this id"})
+            return
+        self.tell({"type": "request_cancelled", "view": view.id, "id": asked["id"]})
+        self.tell({"type": "done", "view": view.id, "request": request})
+
+    on_select_closed = on_file_picker_closed = on_color_picker_closed = on_picker_closed
+    on_date_picker_closed = on_permission_closed = on_external_url_closed = on_picker_closed
+
     def on_request_views(self, _client, m):
         if self.args.no_control:
             return
@@ -847,6 +878,7 @@ class Server:
     def state_for_control(self, view):
         """Return how VIEW is, as an answer to a control connection tells it."""
         return {"url": view.url, "title": view.title, "loading": view.loading, "dialog": None,
+                **({"pickers": view.pickers} if view.pickers else {}),
                 **self.load_result(view),
                 "errors": sum(message["level"] == "error" for message in view.console)}
 
@@ -1216,6 +1248,8 @@ class Server:
         self.cancel_hints(view)
         self.fail_evals(view, "the page went to another document")
         view.refs = None
+        # NB: The question about another program is asked for the view.
+        view.pickers = [picker for picker in view.pickers if picker["type"] == "external_url"]
         view.loads += 1
         load = view.loads
         view.url = url
@@ -1339,6 +1373,26 @@ class Server:
     def download_message(cls, download):
         return {"type": "download", **cls.download_fields(download)}
 
+    def ask(self, view, message):
+        """Keep MESSAGE, which tells what the page of VIEW asks beside a dialog, and ask the client."""
+        view.pickers.append(message)
+        self.ask_client(view)
+
+    def ask_client(self, view):
+        """Send the client what the page of VIEW asks beside a dialog and the client was not sent.
+        What the page of a view that a program made asks is sent once the client shows the view."""
+        if view.owner is not None and not (self.client and view.visible):
+            return
+        for picker in view.pickers:
+            if picker["id"] not in view.asked:
+                view.asked.add(picker["id"])
+                self.tell(picker)
+
+    def withdraw(self, view, kind, request):
+        """Tell the client with a message of KIND that what the page of VIEW asked as REQUEST is over."""
+        view.pickers = [picker for picker in view.pickers if picker["id"] != request]
+        self.tell({"type": kind, "view": view.id, "id": request})
+
     def emit(self, view, name):
         v = view.id
         kind, _, file_name = name.partition("/")
@@ -1350,8 +1404,7 @@ class Server:
             request = self.next_id
             self.emit(view, name[len("cancel-"):])
             if self.next_id > request:
-                self.after(0.5, lambda: self.tell(
-                    {"type": "request_cancelled", "view": v, "id": request}))
+                self.after(0.5, lambda: self.withdraw(view, "request_cancelled", request))
             return
         if name == "disconnect":
             # Drop the client; the views stay.
@@ -1365,39 +1418,38 @@ class Server:
             self.tell({**dialog, "id": self.request_id(), "kind": name,
                        "default": "mock default"})
         elif name == "select":
-            self.tell({"type": "select", "view": v, "id": self.request_id(),
-                       "x": 10, "y": 10, "min_width": 120, "items": [
-                           {"id": 1, "label": "One", "selected": False,
-                            "disabled": False, "group": None},
-                           {"id": 2, "label": "Two", "selected": True,
-                            "disabled": False, "group": None},
-                           {"separator": True},
-                           {"id": 3, "label": "Three", "selected": False,
-                            "disabled": True, "group": None},
-                           {"id": 4, "label": "Four", "selected": False,
-                            "disabled": False, "group": "More"}]})
+            self.ask(view, {"type": "select", "view": v, "id": self.request_id(),
+                            "x": 10, "y": 10, "min_width": 120, "items": [
+                                {"id": 1, "label": "One", "selected": False,
+                                 "disabled": False, "group": None},
+                                {"id": 2, "label": "Two", "selected": True,
+                                 "disabled": False, "group": None},
+                                {"separator": True},
+                                {"id": 3, "label": "Three", "selected": False,
+                                 "disabled": True, "group": None},
+                                {"id": 4, "label": "Four", "selected": False,
+                                 "disabled": False, "group": "More"}]})
         elif name in ("file", "files"):
-            self.tell({"type": "file_picker", "view": v, "id": self.request_id(),
-                       "multiple": name == "files", "accept": "*/*",
-                       "directory": None})
+            self.ask(view, {"type": "file_picker", "view": v, "id": self.request_id(),
+                            "multiple": name == "files", "accept": "*/*",
+                            "directory": None})
         elif name == "color":
-            self.tell({"type": "color_picker", "view": v,
-                       "id": self.request_id(), "current": "#ff0000"})
+            self.ask(view, {"type": "color_picker", "view": v,
+                            "id": self.request_id(), "current": "#ff0000"})
         elif name == "date":
-            self.tell({"type": "date_picker", "view": v, "id": self.request_id(),
-                       "input_type": "date", "value": "2026-01-02",
-                       "min": None, "max": None})
+            self.ask(view, {"type": "date_picker", "view": v, "id": self.request_id(),
+                            "input_type": "date", "value": "2026-01-02",
+                            "min": None, "max": None})
         elif name in ("permission", "permission-cancel"):
             request = self.request_id()
-            self.tell({"type": "permission", "view": v, "id": request,
-                       "name": "geolocation", "origin": "mock://" + name,
-                       "is_file": False})
+            self.ask(view, {"type": "permission", "view": v, "id": request,
+                            "name": "geolocation", "origin": "mock://" + name,
+                            "is_file": False})
             if name == "permission-cancel":
-                self.after(0.5, lambda: self.tell(
-                    {"type": "permission_cancelled", "view": v, "id": request}))
+                self.after(0.5, lambda: self.withdraw(view, "permission_cancelled", request))
         elif name == "external":
-            self.tell({"type": "external_url", "view": v, "id": self.request_id(),
-                       "url": "mailto:someone@example.com", "application": "Mail"})
+            self.ask(view, {"type": "external_url", "view": v, "id": self.request_id(),
+                            "url": "mailto:someone@example.com", "application": "Mail"})
         elif name == "context":
             self.context_menu(view, 10, 10)
         elif name == "popup":
@@ -1606,6 +1658,7 @@ class Server:
         if view:
             shown = bool(m.get("visible")) and not view.visible
             view.visible = bool(m.get("visible"))
+            self.ask_client(view)
             if not view.visible:
                 self.drop_bands(view, "hidden")
             # A view shown again starts with a full frame.
@@ -2750,7 +2803,7 @@ def selftest_hints(serve, hello):
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
-                                   "control_input", "control_own_views", "shut_down"]
+                                   "control_input", "control_own_views", "shut_down", "control_pickers"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3222,6 +3275,54 @@ def selftest_control(hello):
     views = {v["view"]: v["owner"] for v in own.ask({"type": "request_views"})["views"]}
     assert views == {added: "selftest", opened[0]: "selftest"}, views
     assert own.ask({"type": "close_view", "view": opened[0]})["type"] == "done"
+    # What a page asks beside a dialog is listed, and the answer of a control connection takes it from the client.
+    # The client is not asked for a view of a program that it does not show.
+    assert "control_pickers" in control.welcome["features"]
+    for of, shown in ((view, True), (added, False)):
+        back = {v["view"]: v["url"] for v in control.ask({"type": "request_views"})["views"]}[of]
+        assert control.ask({"type": "load", "view": of, "url": "mock://files"})["type"] == "done"
+        asked = control.ask({"type": "wait_for_load", "view": of})["pickers"]
+        assert len(asked) == 1 and asked[0]["type"] == "file_picker" and asked[0]["multiple"], asked
+        described = [v for v in control.ask({"type": "request_views"})["views"] if v["view"] == of]
+        assert described[0]["pickers"] == asked, described
+        answer = {"type": "file_picker_closed", "view": of, "id": asked[0]["id"], "paths": []}
+        for wrong in ({**answer, "id": asked[0]["id"] + 99}, {**answer, "type": "select_closed"}):
+            refused = control.ask(wrong)
+            kind = wrong["type"][:-len("_closed")]
+            assert refused["message"] == f"the page has no {kind} with this id", refused
+            assert refused["pickers"] == asked, refused
+        if shown:
+            assert next_of(client, "file_picker") == asked[0]
+        taken = control.ask(answer)
+        assert taken["type"] == "done" and "pickers" not in taken, taken
+        # NB: Of the two, the client that was not asked gets the message that the request is over alone.
+        while True:
+            record = client.receive(5)
+            if isinstance(record, tuple):
+                client.ack(record[0])
+            elif record["type"] in ("file_picker", "request_cancelled") and record["view"] == of:
+                assert record == {"type": "request_cancelled", "view": of, "id": asked[0]["id"]}, record
+                break
+        assert "no file_picker" in control.ask(answer)["message"]
+        assert control.ask({"type": "load", "view": of, "url": back})["type"] == "done"
+        assert control.ask({"type": "wait_for_load", "view": of})["type"] == "done"
+    # When the client comes to show the view of a program, it is asked what is open then.
+    assert control.ask({"type": "load", "view": added, "url": "mock://external"})["type"] == "done"
+    asked = control.ask({"type": "wait_for_load", "view": added})["pickers"]
+    client.send({"type": "set_visibility", "view": added, "visible": True})
+    assert next_of(client, "external_url") == asked[0]
+    client.send({"type": "set_visibility", "view": added, "visible": False})
+    # NB: The question about another program is asked for the view, and stays when its page goes to another.
+    assert control.ask({"type": "load", "view": added, "url": back})["type"] == "done"
+    assert control.ask({"type": "wait_for_load", "view": added})["pickers"] == asked
+    taken = control.ask({"type": "external_url_closed", "view": added, "id": asked[0]["id"], "open": False})
+    assert taken["type"] == "done" and "pickers" not in taken, taken
+    assert next_of(client, "request_cancelled")["id"] == asked[0]["id"]
+    # A permission ends with the page that asked for it.
+    assert control.ask({"type": "load", "view": added, "url": "mock://permission"})["type"] == "done"
+    assert control.ask({"type": "wait_for_load", "view": added})["pickers"][0]["type"] == "permission"
+    assert control.ask({"type": "load", "view": added, "url": back})["type"] == "done"
+    assert "pickers" not in control.ask({"type": "wait_for_load", "view": added})
     # A connection is what its first control_hello said.
     other.send({"type": "control_hello", "protocol": lp.PROTOCOL_VERSION, "client": "selftest"})
     assert other.receive()["type"] == "welcome"

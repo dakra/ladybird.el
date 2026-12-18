@@ -17,9 +17,9 @@ In an answer, a string that is longer than 2000 characters is cut to them and
 a list that is longer than 100 items to those, and "cut" in the answer names
 each and says how long it is.  "request_views" prints of each page its "view",
 "url" and "title", whether it is "loading" and "visible", its "dialog", and
-its "opener" and "load_error" when it has them.  --full prints every answer
-whole.  A message that is sent again for that does again what it does: where
-an "eval" changes the page, let its script return less instead.
+its "opener", "pickers" and "load_error" when it has them.  --full prints
+every answer whole.  A message that is sent again for that does again what it
+does: where an "eval" changes the page, let its script return less instead.
 
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
@@ -46,6 +46,13 @@ An answer about a page that is open has its "url" and "title", whether it is
 "request_console" shows.  Once a dialog has been open for 300 ms, "eval",
 "click", "fill", "press", "hover", "wait_for", "request_snapshot" and most
 screenshots are an error; "dialog_closed" answers the dialog.
+
+What a page asks beside a dialog holds nothing up and is in "pickers" of the
+answers until it is answered: the files for a file input that was clicked, the
+choice from the list of a select that a click opened, a colour, a date, a
+permission, or whether a link may open another program.  Each has a "type" and
+an "id", and a message of that type with "_closed" answers it.  A page has one
+of the first four open at a time.
 
 Messages ("view" may be left out for the view of the answer before):
 
@@ -115,6 +122,21 @@ Messages ("view" may be left out for the view of the answer before):
                                               answer the dialog that an answer
                                               shows; "text" for a prompt.
                                               Answered as a click is
+  {"type":"file_picker_closed","id":N,"paths":[PATH]}
+                                              give a file input the files at
+                                              these paths, which the server
+                                              reads; none choose nothing.
+                                              Answered when the page has them
+  {"type":"select_closed","id":N,"item":ID}   choose the item of a select with
+                                              that "id", or none with null
+  {"type":"color_picker_closed","id":N,"color":"#rrggbb"}
+  {"type":"date_picker_closed","id":N,"value":TEXT}
+  {"type":"permission_closed","id":N,"outcome":OUTCOME}
+                                              "allow_once", "allow_always",
+                                              "deny" or "dismiss"
+  {"type":"external_url_closed","id":N,"open":BOOL}
+                                              true opens the other program on
+                                              the machine of the server
   {"type":"request_browsing_history","limit":N}
 
 In place of "selector" a message takes "ref" with the ref of a snapshot, as
@@ -167,7 +189,7 @@ ELEMENT_TIMEOUT = 5000
 STRING_LIMIT = 2000
 LIST_LIMIT = 100
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
-VIEW_FIELDS_IF_SET = {"opener", "load_error"}
+VIEW_FIELDS_IF_SET = {"opener", "pickers", "load_error"}
 
 
 def cut(value, path, cuts):

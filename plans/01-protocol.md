@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"` and `"shut_down"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"` and `"control_pickers"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -776,7 +776,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -789,13 +789,14 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Message | Answer |
 | --- | --- |
-| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, with `"control_own_views"` (§2) `owner` (below), `dialog`, the open `dialog` message of its page (§7) or null, how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, with `"control_own_views"` (§2) `owner` (below), `dialog`, the open `dialog` message of its page (§7) or null, with `"control_pickers"` (§2) `pickers` when its page asks anything else (below), how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
 | `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
 | `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
+| `select_closed`, `file_picker_closed`, `color_picker_closed`, `date_picker_closed`, `permission_closed`, `external_url_closed` (§7), with `"control_pickers"` (§2) and with `timeout` (optional, as in §6.2) | `done` once the page has taken the answer and has loaded what that led to (below). An `error` at once, which leaves open what the page asks, when the page asks nothing of that kind with the `id`, when `timeout` is not a number, and for a `file_picker_closed` with a path that cannot be read |
 | `shut_down` `{request}`, with `"shut_down"` (§2) | `done` `{request}`, after which the server ends (below). An `error` for a connection that has its own views only (below) |
 
 | Server → client | Fields | Meaning |
@@ -839,6 +840,34 @@ Rules:
   connection of the download (§6.4).
 - A dialog (§7) is sent to the client as ever. The first answer counts: one from a
   control connection withdraws the dialog from the client with `request_cancelled`.
+- With `"control_pickers"` (§2), what a page asks beside a dialog is for a control
+  connection to see and to answer: a `select`, a `file_picker`, a `color_picker`, a
+  `date_picker`, a `permission` and an `external_url` (§7). `pickers` of the view in
+  `views`, and of an answer that tells how the view is (below), lists the messages of
+  those that are open, oldest first, as the client gets them; it is left out when there
+  is none. A page has one `select`, `file_picker`, `color_picker` or `date_picker` open
+  at a time: a `click` that would open another while one is open opens nothing. The
+  answer is the message that the client answers with (§7), and the first answer counts:
+  one from a control connection withdraws the request from the client with
+  `request_cancelled`. Its `done` comes when the page has run what the answer queued,
+  as the `change` of an input that got its files, and has loaded the page that this led
+  to, as a `click` waits (§6.3).
+
+  ```json
+  {"type":"click","view":1,"request":7,"selector":"input[type=file]"}
+  {"type":"done","view":1,"request":7,"url":"https://…","title":"…","loading":false,"dialog":null,
+   "pickers":[{"type":"file_picker","view":1,"id":12,"multiple":false,"accept":[".png"],"directory":null}],
+   "status":200,"errors":0}
+  {"type":"file_picker_closed","view":1,"request":8,"id":12,"paths":["/home/ada/logo.png"]}
+  {"type":"done","view":1,"request":8,"url":"https://…","title":"…","loading":false,"dialog":null,"status":200,"errors":0}
+  ```
+- The client is not asked what the page of a view with an owner asks beside a dialog
+  while it does not show the view: that came of what a program did there, and the
+  program answers it. When the client comes to show the view, it is sent what is open
+  then. What the page of any other view asks, the client is asked at once.
+- A document that takes the place of another in a view ends the `select`, the
+  `file_picker`, the `color_picker` and the `date_picker` of that one (§7): the page
+  can open one in the new document.
 - When a control connection ends, what it waits for is dropped: a `click` whose element
   has not shown does not happen. Its views stay. The client coming and going changes
   nothing for it.
@@ -875,7 +904,7 @@ Rules:
   in `welcome.features` (§2).
 - An answer with the `view` of a view that is open tells how that view is when the
   answer is sent, in place of the `state` that the client gets: `url`, `title` and
-  `loading` as in `state` (§3), `dialog` as in `request_views`, `status` or
+  `loading` as in `state` (§3), `dialog` and `pickers` as in `request_views`, `status` or
   `load_error` as there, and with `"console_messages"` `errors`, how many console
   messages of the level `error` the view has had (§6.8). An `error` has them too. The
   answer to a `close_view` and one about a view that is not there have none, and
@@ -1114,8 +1143,8 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 | `color_picker` | `view`, `id`, `current` | `color_picker_closed` `{view, id, color}` or null |
 | `date_picker` | `view`, `id`, `input_type`, `value`, `min`, `max` | `date_picker_closed` `{view, id, value}` or null |
 | `permission` | `view`, `id`, `name` (`geolocation`, `microphone`, `notifications`), `origin`, `is_file` | `permission_closed` `{view, id, outcome}`: `"allow_once"`, `"allow_always"`, `"deny"`, `"dismiss"` |
-| `permission_cancelled` | `view`, `id` | The page withdrew the request (navigated away); the client closes its prompt |
-| `request_cancelled` | `view`, `id` | The server withdrew an open `dialog`, `select`, `file_picker`, `color_picker` or `date_picker` (WebContent crashed, another document became active, a newer request of the same kind replaced it, the view closed); the client closes its prompt and sends no answer. A withdrawn request is not sent again to a reconnecting client. An alert that blocks a pending `load` stays open: withdrawal happens when the new document is active |
+| `permission_cancelled` | `view`, `id` | The page withdrew the request (navigated away); the client closes its prompt, and has none for a request that it was not sent |
+| `request_cancelled` | `view`, `id` | The server withdrew an open `dialog`, `select`, `file_picker`, `color_picker` or `date_picker` (WebContent crashed, another document became active, a newer request of the same kind replaced it, the view closed), or a control connection answered what this table has, a `permission` and an `external_url` too (§6.7); the client closes its prompt and sends no answer, and has none for a request that it was not sent. A withdrawn request is not sent again to a reconnecting client. An alert that blocks a pending `load` stays open: withdrawal happens when the new document is active |
 | `context_menu` | `view`, `x`, `y`, `kind`, `link_url`, `image_url`, `image_mime_type`, `media_url`, `media`: `{playing, muted, loop, controls}` or null, `selection`, `editable` | nothing; the client builds its own menu from these and sends ordinary commands. v2 adds `context_menu_action` for Ladybird-side actions such as inspect element |
 | `external_url` | `view`, `id`, `url`, `application` | `external_url_closed` `{view, id, open}`; `open` false denies |
 

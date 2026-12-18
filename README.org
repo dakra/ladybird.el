@@ -1160,10 +1160,36 @@ counts.  It answers an alert at once, unless =ladybird-alert-style= is =prompt=,
 then goes on waiting.  After another dialog that you answer in Emacs, nothing has waited
 for the page to go on.  A page asks whether it may be left only while Emacs shows it.
 
+What a page asks beside a dialog holds nothing up: the files for a file input that was
+clicked, the choice from the list of a =select= that a click opened, a colour, a date, a
+permission, and whether a link may open another program.  Every answer about the page
+has those that are open as =pickers=, each with its =type= and =id=, and the message of
+that type with =_closed= answers it, as Emacs does for its own pages:
+
+#+begin_src sh
+  ladybird-control.py '{"type":"click","selector":"input[type=file]"}'
+  ladybird-control.py '{"type":"file_picker_closed","view":3,"id":12,"paths":["/tmp/logo.png"]}'
+#+end_src
+
+=file_picker_closed= takes the =paths= of the files, which the server reads on its machine,
+and none choose nothing; =select_closed= the =item= with the =id= of one, or null;
+=color_picker_closed= a =color= as =#rrggbb=; =date_picker_closed= a =value=;
+=permission_closed= an =outcome= of =allow_once=, =allow_always=, =deny= or =dismiss=;
+=external_url_closed= whether to =open=.  The answer comes when the page has taken it, so
+the files are in the input by then, and when the page that this led to has loaded.  A
+page has one file chooser, list, colour or date open at a time: a click that would open
+another opens nothing until the first is answered or the page goes to another.  =fill=
+chooses the option of a =select= without opening its list.
+
+Emacs is not asked about these for a page that a program opened until a window shows
+the page; from then the first answer counts, as for a dialog.  This needs a server that
+lists the =control_pickers= feature.
+
 Whoever can connect to the socket can do all this in the pages you are logged in to, as
-with Emacs itself.  That the tool keeps to the pages of its name guards against a
-mistake: a program can ask for every page, and a page that the tool opens has your logins
-as every page of the server has.
+with Emacs itself, and can answer for you what a page asks: give it a file of yours or
+the microphone, or let it start another program.  That the tool keeps to the pages of
+its name guards against a mistake: a program can ask for every page, and a page that the
+tool opens has your logins as every page of the server has.
 
 The server has to list the =control= feature; an older one refuses the connection.  The
 messages are described in [[file:plans/01-protocol.md][plans/01-protocol.md]], section 6.7, for programs that speak the
