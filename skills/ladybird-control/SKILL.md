@@ -72,6 +72,11 @@ and for no other.
   first, or read the `href` of the link with `eval` and `load` it.  What a page shows
   only under the pointer, as the button that deletes a row, is in the outline after a
   `hover` over the row.
+- `fill` puts the text in a field without keys.  A field that a script of the page
+  runs, as that of a date picker, an editor or a search with suggestions, may not take
+  that: its value is gone in the next snapshot, or the page did not react.  Fill it
+  again with `"keys":true`, which types the text key by key and waits as a `press`
+  does; a line break in the text is then Return, which sends a form.
 - The page in a frame is listed under the line of its `iframe`, and its refs work as the
   others do.  An `iframe` line with nothing under it is an empty frame or one that
   gave no answer in time: take the snapshot again.  A selector finds an element in a frame or

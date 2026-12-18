@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -549,7 +549,7 @@ of a snapshot names (§6.9). A server that implements them lists `"elements"` in
 | --- | --- | --- |
 | `wait_for` | `view`, `request`, `selector` or `ref`, `timeout` (optional, as in §6.2) | Wait until an element shows |
 | `click` | as `wait_for` | Click it |
-| `fill` | as `wait_for`, and `text` | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected, or an `input` whose value a user picks, of which `text` is then the value |
+| `fill` | as `wait_for`, and `text`; `keys` (optional) | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected, or an `input` whose value a user picks, of which `text` is then the value. With `"keys":true` and `"fill_keys"` (§2) the text of a text field is typed with keys |
 | `press` | `view`, `request`, `key`, `modifiers` (optional, as in §5), `selector` or `ref` (optional), `timeout` (optional) | With `"control_input"` (§2): press a key, in the element when the message names one and else where the focus is |
 | `hover` | as `wait_for` | With `"control_input"`: move the pointer over it |
 | `screenshot` | `view`, `request`, `kind` `"element"`, `selector` or `ref`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
@@ -665,6 +665,22 @@ Rules:
   user had emptied it. An input for a date or a time that is `readonly` is waited
   for, as a text field is. A text field that becomes such an input when it gets the
   focus is filled as one.
+- With `"keys":true` a `fill` types the text of a text field with keys, for a field that
+  a script of the page watches by its keys, as that of a date picker or an editor. The
+  field gets the focus and all of its text is selected, and then each character of
+  `text` is a key that goes down and up, as that of a `press` with the character: the
+  page gets `keydown` and `keyup` for each, `keypress` for each up to U+FFFF, and
+  `beforeinput` and `input` for one that the field takes, of which the first takes the
+  place of what is selected. A line break is the key Return, which sends the form of a
+  field of one line. No `text` is the key Backspace, which leaves the field empty. A
+  `text` with another control character, as a tab, and a `keys` that is neither `true`
+  nor `false` are an `error` at once. The keys go where the focus is: when a handler
+  of the page moves it, or a line break sends a form, the keys that follow go to what
+  has the focus then. The `done` comes as that of a `press`, after the last key. When
+  `timeout` is over after the keys were sent, the `error` says that the text was
+  typed, and the page still gets the keys that it has yet to handle. A `select` and
+  an `input` whose value a user picks are filled as without `keys`. A server without
+  `"fill_keys"` fills as without `keys`.
 - `press` is a key that goes down and up. `key` is the name of a key as a `key` message
   has it (§5), such as `"Return"`, `"Tab"`, `"Escape"`, `"Left"` or `"F5"`, or one
   character, for the key that types it: `"a"`, `"A"`, `"/"`. Return, Tab, Backspace,
@@ -830,7 +846,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,

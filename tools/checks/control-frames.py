@@ -318,6 +318,9 @@ done("press", ref=ref_of(text, 'textbox "Field same"'), key="x")
 told("same=to samex")
 assert error("fill", selector="#b-other", text="no") == "what #b-other finds is neither a text field nor a select"
 assert f'textbox "Field other" ref={field} value="by ref!"' in outline(), outline()
+# A fill with keys types in the frame too, key by key.
+done("fill", selector="#i-other", text="ok", keys=True)
+told("other=o", "other=ok")
 
 # hover moves the pointer there, and scrolls the frame into view.
 assert ask("eval", source="scrollTo(0, 0); scrollY")["value"] == 0

@@ -114,7 +114,14 @@ Messages ("view" may be left out for the view of the answer before):
                                               TEXT as its value, written as
                                               "2026-12-18", "09:30",
                                               "2026-12-18T09:30", "#ff0000" or
-                                              "7".  A checkbox takes a "click"
+                                              "7".  A checkbox takes a "click".
+                                              With "keys":true the text is
+                                              typed key by key, for a field
+                                              that a script of the page
+                                              watches by its keys, as that of
+                                              an editor or of a calendar that
+                                              the page draws: a line break is
+                                              Return
   {"type":"press","key":KEY}                  press a key: one character, or a
                                               name such as "Return", "Tab",
                                               "Escape", "Backspace", "Left" or

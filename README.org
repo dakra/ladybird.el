@@ -1171,6 +1171,17 @@ the name of a key: =Return=, =Tab=, =Backspace=, =Escape=, =Delete=, =Space=, =L
 is.  =modifiers= is a sum of 1 for shift, 2 for control, 4 for alt and 8 for super.  The
 answer waits as that of a =click=: for the page that the key leads to.
 
+=fill= with ="keys":true= types the text of a text field with such keys, one for each
+character, where a =fill= without it puts the text in at once and sends no key.  A field
+that a script of the page watches by its keys needs the keys: a date picker that reads
+the field when a key goes up, or an editor that counts what was typed.  The text that
+the field holds is selected before, so the first key takes its place; a line break is
+Return, which sends the form of a field of one line, and no text is Backspace.  Another
+control character in the text, as a tab, is an error.  A =select= and an input for a
+date, a time, a colour or a range are filled as without =keys=.  The answer waits as that
+of a =press=.  This needs a server that lists the =fill_keys= feature: one without it fills
+as without =keys=.
+
 #+begin_src sh
   ladybird-control.py '{"type":"fill","selector":"input[name=q]","text":"ladybird"}' \
                       '{"type":"press","selector":"input[name=q]","key":"Return"}'

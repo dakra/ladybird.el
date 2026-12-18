@@ -28,6 +28,7 @@ RESOURCES = {
 <form action="/found"><input id=slow name=slow onkeydown="later()"><input type=submit></form>
 <a id=tab target=_blank href="/deep">tab</a>
 <div id=plain>plain</div>
+<input id=watched value=old> <textarea id=lines>old</textarea> <select id=pick><option>One<option>Two</select>
 <p id=asks onmouseover="alert('over')">asks</p>
 <p id=far>far</p>
 <script>
@@ -42,6 +43,13 @@ function later() {
 }
 over = [];
 document.addEventListener("mouseover", event => over.push([event.target.id, event.isTrusted]));
+// A field that a script reads when a key goes up, and writes back when the focus leaves it.
+const watched = document.getElementById("watched");
+let read = "";
+watched.addEventListener("keyup", () => read = watched.value);
+watched.addEventListener("blur", () => watched.value = read);
+inputs = [];
+document.addEventListener("input", event => inputs.push(event.inputType));
 </script>
 """,
     "/deep": b"<!DOCTYPE html><title>Deep</title>",
@@ -128,6 +136,35 @@ snapshot = ask("request_snapshot", selector="#other")
 ref = snapshot["text"].split("ref=")[1].split()[0]
 done("press", key="b", ref=ref)
 assert value("document.getElementById('other').value") == "b"
+
+# A fill with keys types its text: each character is a key that goes down and up. A field that reads itself when a
+# key goes up keeps only such a text.
+assert "fill_keys" in control.welcome["features"], control.welcome
+done("fill", selector="#watched", text="12/18")
+done("press", key="Tab", selector="#q")
+assert value("document.getElementById('watched').value") == ""
+keys()
+value("inputs.splice(0)")
+done("fill", selector="#watched", text="1/B", keys=True)
+assert keys() == [[kind, key, True, False, "watched"] for key in "1/B" for kind in ("keydown", "keypress", "keyup")]
+assert value("inputs.splice(0)") == ["insertText"] * 3
+done("press", key="Tab", selector="#q")
+assert value("document.getElementById('watched').value") == "1/B"
+# The first key takes the place of what the field held. A line break is Return, and no text is Backspace.
+done("fill", selector="#lines", text="one\ntw\u00f6", keys=True)
+assert value("document.getElementById('lines').value") == "one\ntw\u00f6"
+done("fill", selector="#lines", text="", keys=True)
+assert value("document.getElementById('lines').value") == ""
+assert [key[1] for key in keys() if key[0] == "keydown"] == [
+    "Tab", "o", "n", "e", "Enter", "t", "w", "\u00f6", "Backspace"]
+# What takes no typed text is filled as without keys.
+done("fill", selector="#pick", text="Two", keys=True)
+assert value("document.getElementById('pick').value") == "Two" and keys() == []
+for text in ("a\rb", "a\tb", "a\bb"):
+    assert error("fill", selector="#q", text=text, keys=True) == (
+        "the text of a fill with keys has a control character that is no line break")
+assert error("fill", selector="#q", text="a", keys=1) == "the keys of a fill is true or false"
+assert value("document.getElementById('q').value") == "aA" and keys() == []
 
 # What a press needs, and what is in its way.
 assert error("press") == "press needs a key"

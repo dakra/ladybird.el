@@ -54,9 +54,10 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       does
   --no-elements       leave "elements" and "click_load" out of the welcome's
                       features and ignore click, fill and wait_for; also
-                      leave out "snapshot", "control_input" and
-                      "elements_in_frames" and ignore request_snapshot,
-                      press, hover and the request of a history
+                      leave out "snapshot", "control_input",
+                      "elements_in_frames" and "fill_keys" and ignore
+                      request_snapshot, press, hover and the request of a
+                      history
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
@@ -794,7 +795,8 @@ class Server:
                                              ("control_pickers", self.args.no_control),
                                              ("control_downloads", self.args.no_control or self.args.no_downloads),
                                              ("elements_in_frames", self.args.no_elements),
-                                             ("network_requests", self.args.no_control))
+                                             ("network_requests", self.args.no_control),
+                                             ("fill_keys", self.args.no_elements))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -2077,6 +2079,10 @@ class Server:
             fail("a selector or a ref is needed")
         elif kind == "fill" and not isinstance(m.get("text"), str):
             fail("fill needs a text")
+        elif kind == "fill" and not isinstance(m.get("keys", False), bool):
+            fail("the keys of a fill is true or false")
+        elif kind == "fill" and m.get("keys") and re.search("[\\x00-\\x09\\x0b-\\x1f\\x7f-\\x9f]", m["text"]):
+            fail("the text of a fill with keys has a control character that is no line break")
         elif kind == "press" and not (isinstance(key, str) and key):
             fail("press needs a key")
         elif kind == "press" and len(key) != 1 and key not in KEY_NAMES:
@@ -2877,7 +2883,7 @@ def selftest_hints(serve, hello):
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
-                                   "control_downloads", "elements_in_frames", "network_requests"]
+                                   "control_downloads", "elements_in_frames", "network_requests", "fill_keys"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3547,6 +3553,12 @@ def selftest_elements(serve, hello):
     assert answer("error")["message"] == "fill needs a text"
     ask("fill", 9, selector="mock.checkbox", text="x")
     assert "neither" in answer("error")["message"]
+    ask("fill", 15, selector="#q", text="x", keys="yes")
+    assert answer("error")["message"] == "the keys of a fill is true or false"
+    ask("fill", 16, selector="#q", text="x~\n", keys=True)
+    assert answer("done")["request"] == 16
+    ask("fill", 17, selector="#q", text="x\ty", keys=True)
+    assert answer("error")["message"] == "the text of a fill with keys has a control character that is no line break"
     ask("wait_for", 10, selector="[")
     assert answer("error")["message"] == "[ is not a selector"
     ask("screenshot", 11, kind="element", selector="b")
