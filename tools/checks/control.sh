@@ -35,6 +35,8 @@ stop_own() {
 }
 python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$OWN" "{\"type\":\"create_view\",\"url\":\"$(page text.html)\"}" \
     '{"type":"wait_for_load"}' >"$WORK/tool.out" || { stop_own; fail "the tool's own server: $(cat "$WORK/tool.out")"; }
+# What its pages download is in its directory.
+python3 -I "$CHECKS_DIR/control-downloads.py" "$OWN" || { stop_own; fail "control-downloads"; }
 OWN_SERVER=$(pgrep -f -- "--emacs-socket=$OWN")
 OWN_PROCESSES="$OWN_SERVER $(pgrep -P "$OWN_SERVER" | tr '\n' ' ')"
 [ "$(echo $OWN_PROCESSES | wc -w)" -ge 3 ] || { stop_own; fail "the processes of the tool's own server: $OWN_PROCESSES"; }

@@ -71,8 +71,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-control        leave "control", "load_result", "answer_state",
                       "console_messages", "console_load_errors",
                       "control_popups", "control_input",
-                      "control_own_views", "shut_down" and
-                      "control_pickers" out of the
+                      "control_own_views", "shut_down",
+                      "control_pickers" and "control_downloads" out of the
                       welcome's features, reject control connections and
                       ignore request_console, press, hover and the request
                       of a history
@@ -183,7 +183,9 @@ failure".  A download goes to the directory the hello names, where the
 mock writes "mock download NAME" once it is completed; without one it is
 reported in /mock/Downloads, where nothing is written, and a directory
 that is not there is an error.  A name that is taken there, by a file or
-by a download that is not over, gets a number.
+by a download that is not over, gets a number.  The answers to a control
+connection tell of the downloads of a view.  A download begins with its
+load, so no message waits for one.
 
 Browsing history (protocol section 6.5): a page that finishes loading,
 other than about:blank, is recorded under its URL without the fragment,
@@ -534,7 +536,7 @@ def outline_part(text, offset, limit):
 
 # What a control connection may send: what has an answer of its own, and what
 # is answered with done.
-CONTROL_REQUESTS = {"request_views", "create_view", "eval", "click", "fill", "press", "hover",
+CONTROL_REQUESTS = {"request_views", "request_downloads", "create_view", "eval", "click", "fill", "press", "hover",
                     "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
                     "request_source", "request_selection", "request_console", "request_snapshot",
                     "request_browsing_history", "shut_down", "select_closed", "file_picker_closed",
@@ -782,7 +784,8 @@ class Server:
                                              ("control_input", self.args.no_control or self.args.no_elements),
                                              ("control_own_views", self.args.no_control or self.args.no_own_views),
                                              ("shut_down", self.args.no_control or self.args.no_shut_down),
-                                             ("control_pickers", self.args.no_control))
+                                             ("control_pickers", self.args.no_control),
+                                             ("control_downloads", self.args.no_control or self.args.no_downloads))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -877,10 +880,21 @@ class Server:
 
     def state_for_control(self, view):
         """Return how VIEW is, as an answer to a control connection tells it."""
+        downloads = [self.download_fields(download) for download in self.downloads.values()
+                     if download["view"] == view.id and not download["told"]]
         return {"url": view.url, "title": view.title, "loading": view.loading, "dialog": None,
                 **({"pickers": view.pickers} if view.pickers else {}),
+                **({"downloads": downloads} if downloads else {}),
                 **self.load_result(view),
                 "errors": sum(message["level"] == "error" for message in view.console)}
+
+    def on_request_downloads(self, _client, m):
+        client = getattr(m.get("request"), "client", None)
+        if self.args.no_control or self.args.no_downloads or not client:
+            return
+        self.tell({"type": "downloads", "request": m["request"],
+                   "downloads": [self.download_fields(download) for download in self.downloads.values()
+                                 if not client.own_views or download["owner"] == client.name]})
 
     def on_request_console(self, _client, m):
         view = None if self.args.no_control else self.view_of(m)
@@ -1042,6 +1056,10 @@ class Server:
                 view = self.views.get(obj.get("view"))
                 state = self.state_for_control(view) if view and self.reaches(request, view) else {}
                 self.send(request.client, {**obj, "request": request.request, **state})
+                # A download that is over is told once.
+                for download in state.get("downloads", ()):
+                    if download["status"] not in ("in_progress", "paused"):
+                        self.downloads[download["id"]]["told"] = True
         elif self.client and self.client.ready:
             self.send(self.client, obj)
 
@@ -1269,17 +1287,21 @@ class Server:
 
     # Downloads
 
+    def refuse_download(self, view, message):
+        """Tell the client that a download of VIEW is refused; a control connection whose load it was is not told."""
+        if self.client and self.client.ready:
+            self.send(self.client, {"type": "error", "view": view.id, "message": message})
+
     def start_download(self, view, kind, name):
         if self.args.no_downloads:
-            self.tell({"type": "error", "view": view.id, "message": f"download blocked: {name}"})
+            self.refuse_download(view, f"download blocked: {name}")
             return
         directory = self.download_directory
         if directory is not None:
             if directory == "~" or directory.startswith("~/"):
                 directory = os.path.expanduser("~") + directory[1:]
             if not directory.startswith("/") or not os.path.isdir(directory):
-                self.tell({"type": "error", "view": view.id,
-                           "message": f"download failed: {name}: no directory {directory}"})
+                self.refuse_download(view, f"download failed: {name}: no directory {directory}")
                 return
         base, extension = os.path.splitext(name)
         taken = {d["path"] for d in self.downloads.values()
@@ -1292,7 +1314,9 @@ class Server:
         download = {"id": self.next_download, "view": view.id,
                     "url": f"mock://{kind}/{name}", "name": os.path.basename(path), "path": path,
                     "status": "in_progress", "received": 0, "total": steps * 65536,
-                    "resumable": kind != "download-fail", "error": None}
+                    "resumable": kind != "download-fail", "error": None,
+                    # For control connections: who owned the view, and whether an answer told that it is over.
+                    "owner": view.owner, "told": False}
         self.next_download += 1
         self.downloads[download["id"]] = download
         # A pause ends the run of steps, and a resume starts another.
@@ -1367,7 +1391,7 @@ class Server:
 
     @staticmethod
     def download_fields(download):
-        return {key: value for key, value in download.items() if key not in ("step", "run")}
+        return {key: value for key, value in download.items() if key not in ("step", "run", "owner", "told")}
 
     @classmethod
     def download_message(cls, download):
@@ -2803,7 +2827,8 @@ def selftest_hints(serve, hello):
     assert welcome["features"] == ["hints", "eval", "elements", "downloads", "history",
                                    "source", "click_load", "load_result", "answer_state",
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
-                                   "control_input", "control_own_views", "shut_down", "control_pickers"]
+                                   "control_input", "control_own_views", "shut_down", "control_pickers",
+                                   "control_downloads"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3323,6 +3348,43 @@ def selftest_control(hello):
     assert control.ask({"type": "wait_for_load", "view": added})["pickers"][0]["type"] == "permission"
     assert control.ask({"type": "load", "view": added, "url": back})["type"] == "done"
     assert "pickers" not in control.ask({"type": "wait_for_load", "view": added})
+    # The answers for a view tell of its downloads while they are not over, and once when they are.
+    assert "control_downloads" in control.welcome["features"]
+    assert own.ask({"type": "load", "view": added, "url": "mock://download/told.txt"})["type"] == "done"
+    listed = own.ask({"type": "request_views"})["views"][0]["downloads"]
+    assert [(d["name"], d["view"], d["status"]) for d in listed] == [("told.txt", added, "in_progress")], listed
+    assert [d["status"] for d in own.ask({"type": "wait_for_load", "view": added})["downloads"]] == ["in_progress"]
+    time.sleep(0.5)
+    # The list of the views does not count as the answer that tells that it is over.
+    assert [d["status"] for d in own.ask({"type": "request_views"})["views"][0]["downloads"]] == ["completed"]
+    over = own.ask({"type": "eval", "view": added, "source": "1"})
+    assert [(d["id"], d["status"], d["received"]) for d in over["downloads"]] == [
+        (listed[0]["id"], "completed", 196608)], over
+    assert "downloads" not in own.ask({"type": "eval", "view": added, "source": "1"})
+    assert "downloads" not in own.ask({"type": "request_views"})["views"][0]
+    # One that goes on is in every answer, and an error has it too.
+    assert own.ask({"type": "load", "view": added, "url": "mock://download-slow/slow.bin"})["type"] == "done"
+    late = own.ask({"type": "wait_for", "view": added, "selector": "mock.missing", "timeout": 100})
+    assert late["type"] == "error" and [d["status"] for d in late["downloads"]] == ["in_progress"], late
+    assert own.ask({"type": "load", "view": added, "url": "mock://download-fail/bad.txt"})["type"] == "done"
+    time.sleep(0.3)
+    failed = own.ask({"type": "eval", "view": added, "source": "1"})["downloads"]
+    assert [(d["name"], d["status"], d["error"]) for d in failed] == [
+        ("slow.bin", "in_progress", None), ("bad.txt", "failed", "mock failure")], failed
+    assert [d["name"] for d in own.ask({"type": "eval", "view": added, "source": "1"})["downloads"]] == ["slow.bin"]
+    # request_downloads lists them all, for a connection with its own views those of its name.
+    assert [d["name"] for d in own.ask({"type": "request_downloads"})["downloads"]] == [
+        "told.txt", "slow.bin", "bad.txt"]
+    assert other.ask({"type": "request_downloads"})["downloads"] == []
+    client.send({"type": "load", "view": view, "url": "mock://download/users.txt"})
+    assert [d["name"] for d in control.ask({"type": "request_downloads"})["downloads"]] == [
+        "told.txt", "slow.bin", "bad.txt", "users.txt"]
+    assert "downloads" not in control.ask({"type": "request_downloads"})["downloads"][0]
+    slow = next(d["id"] for d in late["downloads"])
+    client.send({"type": "cancel_download", "id": slow})
+    while next_of(client, "download")["id"] != slow:
+        pass
+    assert [d["status"] for d in own.ask({"type": "wait_for_load", "view": added})["downloads"]] == ["canceled"]
     # A connection is what its first control_hello said.
     other.send({"type": "control_hello", "protocol": lp.PROTOCOL_VERSION, "client": "selftest"})
     assert other.receive()["type"] == "welcome"
@@ -3349,6 +3411,20 @@ def selftest_control(hello):
     assert control.ask({"type": "shut_down"}) == {"type": "done", "request": control.next_request - 1}
     server.thread.join(5)
     assert not server.thread.is_alive()
+    control.close()
+    server.stop()
+
+    # A download that is refused is an error for the client, and the load of a control connection is done.
+    server = Listening("--no-downloads")
+    client = server.connect()
+    client.send(hello)
+    client.expect("welcome")
+    client.send({"type": "create_view", "url": "mock://one"})
+    view = next_of(client, "view_created")["view"]
+    control = lp.ControlConnection(server.path, "selftest")
+    assert "control_downloads" not in control.welcome["features"]
+    assert control.ask({"type": "load", "view": view, "url": "mock://download/refused.txt"})["type"] == "done"
+    assert next_of(client, "error")["message"] == "download blocked: refused.txt"
     control.close()
     server.stop()
 

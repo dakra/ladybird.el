@@ -131,6 +131,18 @@ try:
     assert sent()[-2] == {"type": "file_picker_closed", "id": asked[0]["id"], "paths": [], "view": asks,
                           "request": sent()[-2]["request"]}, sent()[-2]
 
+    # A download is in the answers and in the list of the pages, and request_downloads needs no view.
+    status, answers, errors = tool('{"type":"create_view","url":"mock://one"}',
+                                   '{"type":"load","url":"mock://download/tool.txt"}', '{"type":"request_views"}')
+    assert status == 0 and [answer["type"] for answer in answers] == ["view_created", "done", "views"], (answers, errors)
+    assert [(d["name"], d["status"]) for d in answers[2]["views"][-1]["downloads"]] == [("tool.txt", "in_progress")]
+    time.sleep(0.5)
+    status, answers, errors = tool(json.dumps({"type": "wait_for_load", "view": answers[0]["view"]}),
+                                   '{"type":"request_downloads"}', '{"type":"close_view"}')
+    assert status == 0 and [answer["type"] for answer in answers] == ["done", "downloads", "done"], (answers, errors)
+    assert [(d["name"], d["status"]) for d in answers[0]["downloads"]] == [("tool.txt", "completed")], answers[0]
+    assert answers[1]["downloads"][-1]["id"] == answers[0]["downloads"][0]["id"] and "view" not in sent()[-2], answers
+
     # A long string and a long list are cut, and the answer says so.
     long = json.dumps({"type": "eval", "view": view, "source": "(...a) => a",
                        "args": ["a" * 2000, "b" * 2001, {"c": ["d" * 5000]}, list(range(101)), list(range(100))]})
@@ -208,7 +220,7 @@ try:
         status, path, errors = serving(program, "--start-server")
         assert status == 0 and os.path.basename(path) == "server.sock" and os.path.exists(path), (path, errors)
         socket_path, own = path, os.path.dirname(path)
-        assert os.path.dirname(own) == servers, own
+        assert os.path.dirname(own) == servers and os.path.isdir(os.path.join(own, "downloads")), own
         status, answers, errors = tool('{"type":"create_view","url":"mock://own"}')
         assert status == 0 and answers[0]["url"] == "mock://own", (answers, errors)
         listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout

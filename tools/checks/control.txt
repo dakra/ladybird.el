@@ -1,5 +1,5 @@
 # Control connections (protocol section 6.7) beside a client: run with --socket and --url eval.html.
-welcome features.6=control features.7=click_load features.8=load_result features.9=answer_state features.10=console_messages features.11=console_load_errors features.12=snapshot features.13=control_popups features.14=control_input features.15=control_own_views features.16=shut_down features.17=control_pickers
+welcome features.6=control features.7=click_load features.8=load_result features.9=answer_state features.10=console_messages features.11=console_load_errors features.12=snapshot features.13=control_popups features.14=control_input features.15=control_own_views features.16=shut_down features.17=control_pickers features.18=control_downloads
 control {"type":"request_views"}
 answer views views#=1 views.0.view=1 views.0.title=Eval views.0.visible=true views.0.dialog=null
 {"type":"ping","id":1}

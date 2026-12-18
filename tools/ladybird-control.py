@@ -17,9 +17,10 @@ In an answer, a string that is longer than 2000 characters is cut to them and
 a list that is longer than 100 items to those, and "cut" in the answer names
 each and says how long it is.  "request_views" prints of each page its "view",
 "url" and "title", whether it is "loading" and "visible", its "dialog", and
-its "opener", "pickers" and "load_error" when it has them.  --full prints
-every answer whole.  A message that is sent again for that does again what it
-does: where an "eval" changes the page, let its script return less instead.
+its "opener", "pickers", "downloads" and "load_error" when it has them.
+--full prints every answer whole.  A message that is sent again for that does
+again what it does: where an "eval" changes the page, let its script return
+less instead.
 
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
@@ -37,7 +38,8 @@ answered.
 --start-server starts a server of its own, with no pages, logins or history,
 and prints the path of its socket, which --socket takes.  The server runs on
 after the command, in a directory that it alone uses, until --stop-server with
-that path ends it and removes the directory.  The program is that of the
+that path ends it and removes the directory.  What its pages download is in
+"downloads" in that directory, and goes with it.  The program is that of the
 environment variable LADYBIRD, or ladybird in PATH.
 
 An answer about a page that is open has its "url" and "title", whether it is
@@ -54,10 +56,23 @@ permission, or whether a link may open another program.  Each has a "type" and
 an "id", and a message of that type with "_closed" answers it.  A page has one
 of the first four open at a time.
 
+A link or a URL that is a file to download leaves the page as it is, and a
+window that opened for one closes.  The answers about the page have the
+download in "downloads", with its "status" and the "path" of the file: in
+each answer until it is over, and in one more then.  With "completed" the file
+is at "path".  A click, and each message that is answered as one, waits for
+the downloads that begin while it waits, and so does "wait_for_load".  One
+that takes longer than the message waits is an error that names it: it goes
+on, so do not click again.  A server that was not started with --start-server
+saves the file where its user has downloads saved.
+
 Messages ("view" may be left out for the view of the answer before):
 
   {"type":"request_views"}                    the pages, each with the
                                               "opener" whose page opened it
+  {"type":"request_downloads"}                what the pages have downloaded
+                                              and how far each is, also what
+                                              an answer has told of
   {"type":"create_view","url":URL}            open a page, hidden from the user;
                                               "width", "height" and "dpr" too
   {"type":"close_view","view":N}
@@ -182,14 +197,14 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
 
-WITHOUT_VIEW = {"request_views", "create_view", "request_browsing_history", "shut_down"}
+WITHOUT_VIEW = {"request_views", "request_downloads", "create_view", "request_browsing_history", "shut_down"}
 # With a selector or a ref these wait for an element, which a wrong one never finds.
 WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for"}
 ELEMENT_TIMEOUT = 5000
 STRING_LIMIT = 2000
 LIST_LIMIT = 100
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
-VIEW_FIELDS_IF_SET = {"opener", "pickers", "load_error"}
+VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error"}
 
 
 def cut(value, path, cuts):
@@ -315,11 +330,13 @@ def start_server():
     path = os.path.join(directory, SERVER_SOCKET)
     server = None
     try:
+        os.mkdir(f"{directory}/downloads")
         # The program returns once its server, in a session of its own, accepts connections.
         started = subprocess.run(
             [program, "--headless=emacs", f"--emacs-socket={path}", "--emacs-background",
              f"--emacs-log={directory}/server.log", "--profile-path", f"{directory}/profile"],
-            env={**os.environ, "XDG_DATA_HOME": f"{directory}/data"}, stdin=subprocess.DEVNULL,
+            env={**os.environ, "XDG_DATA_HOME": f"{directory}/data", "XDG_DOWNLOAD_DIR": f"{directory}/downloads"},
+            stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=90)
         failure = (started.stderr.strip() or f"status {started.returncode}") if started.returncode else None
     except (OSError, subprocess.TimeoutExpired) as error:

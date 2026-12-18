@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"` and `"control_pickers"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -776,7 +776,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
  "log":"/run/user/1000/ladybird-emacs-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -789,7 +789,8 @@ from; one without is an `error` without a `request`. These are the messages a co
 
 | Message | Answer |
 | --- | --- |
-| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, with `"control_own_views"` (§2) `owner` (below), `dialog`, the open `dialog` message of its page (§7) or null, with `"control_pickers"` (§2) `pickers` when its page asks anything else (below), how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
+| `request_views` `{request}` | `views` `{request, views}`: the views as `welcome` lists them, with `visible`, whether the client shows the view, with `"control_popups"` (§2) `opener`, the view whose page opened it (§3.1) or null, which may be closed by now, with `"control_own_views"` (§2) `owner` (below), `dialog`, the open `dialog` message of its page (§7) or null, with `"control_pickers"` (§2) `pickers` when its page asks anything else (below), with `"control_downloads"` (§2) `downloads` when there is one to tell of (below), how the load of its page ended (below): `status` or `load_error`, and `errors` (below) |
+| `request_downloads` `{request}`, with `"control_downloads"` (§2) | `downloads` `{request, downloads}`: the downloads that the server has, each as a `download` message has its fields (§6.4); for a connection that has its own views only (below), those that a view of its name began |
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
@@ -836,8 +837,8 @@ Rules:
   is one of a message that ended with an `error`. Two messages that wait for one page
   at that time both tell of its windows.
 - A view that a page opened counts toward `max_views` until it is closed. One whose
-  first navigation is a download is closed again (§3.1), and nothing tells a control
-  connection of the download (§6.4).
+  first navigation is a download is closed again (§3.1), and its download is told with
+  those of the page that opened it (below).
 - A dialog (§7) is sent to the client as ever. The first answer counts: one from a
   control connection withdraws the dialog from the client with `request_cancelled`.
 - With `"control_pickers"` (§2), what a page asks beside a dialog is for a control
@@ -868,6 +869,41 @@ Rules:
 - A document that takes the place of another in a view ends the `select`, the
   `file_picker`, the `color_picker` and the `date_picker` of that one (§7): the page
   can open one in the new document.
+- With `"control_downloads"` (§2), a control connection is told of the downloads of a
+  view (§6.4), which are saved where that section says. `downloads` of a view in
+  `request_views`, and of an answer that tells how a view is (below), has the
+  downloads whose `view` it is, and those of a window that its page opened and that
+  closed for its download (§3.1), each as a `download` message has its fields: every
+  one that is in progress or paused, and one that is over until an answer has told so.
+  That answer is the first one after the download is over that tells a control
+  connection how the view is, whichever connection that is; `request_views` does not
+  count as one. `downloads` is left out when there is none. `request_downloads` lists
+  the downloads whatever was told of them, and it alone has one without a `view`. A
+  download that is refused or cannot be saved (§6.4) is an `error` for the client, and
+  a control connection is told nothing of it.
+
+  A `click`, a `press`, a `history`, a `dialog_closed`, an answer to what else a page
+  asks (above) and a `wait_for_load`, when a control connection sent them, also wait
+  for the downloads that began in the view since the click, the key, the step or the
+  answer, or since the `wait_for_load` came, while those are in progress: nothing waits
+  for a paused one. Their `done` so has in `downloads` how each ended, and with
+  `"completed"` the file is at `path`. It has not when a dialog that holds the page up
+  ended the wait (§6.3), which leaves the download in progress, and when another
+  answer told first how the download ended. A dialog does not end a wait that is for
+  a download alone. When the time of the message is over first, the `error` is "the
+  click was made, but the download of NAME was not over after N ms", with what the
+  message did in place of the click, and for a `wait_for_load` "the download of NAME
+  was not over after N ms"; the download goes on, and the answers after that have it
+  until it is over. A download that begins after the `done`, as that of a link with
+  the `download` attribute can, is in an answer that is sent after it began.
+
+  ```json
+  {"type":"click","view":1,"request":9,"selector":"#export"}
+  {"type":"done","view":1,"request":9,"url":"https://…","title":"…","loading":false,"dialog":null,
+   "status":200,"errors":0,
+   "downloads":[{"id":3,"view":1,"url":"https://…/report.csv","name":"report.csv","path":"/home/me/Downloads/report.csv",
+                 "status":"completed","received":5120,"total":5120,"resumable":false,"error":null}]}
+  ```
 - When a control connection ends, what it waits for is dropped: a `click` whose element
   has not shown does not happen. Its views stay. The client coming and going changes
   nothing for it.
@@ -904,7 +940,7 @@ Rules:
   in `welcome.features` (§2).
 - An answer with the `view` of a view that is open tells how that view is when the
   answer is sent, in place of the `state` that the client gets: `url`, `title` and
-  `loading` as in `state` (§3), `dialog` and `pickers` as in `request_views`, `status` or
+  `loading` as in `state` (§3), `dialog`, `pickers` and `downloads` as in `request_views`, `status` or
   `load_error` as there, and with `"console_messages"` `errors`, how many console
   messages of the level `error` the view has had (§6.8). An `error` has them too. The
   answer to a `close_view` and one about a view that is not there have none, and

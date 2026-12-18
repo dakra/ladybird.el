@@ -80,6 +80,14 @@ and for no other.
   `pickers` too; `--help` has their answers.  `fill` chooses the option of a select
   without opening its list.  Answer a permission with `deny`, and whether a link may
   open another program with `"open":false`, unless the user asked for the other.
+- A click that downloads a file is answered with the download in `downloads`: when its
+  `status` is `completed`, the file is at its `path`, in `downloads` beside the socket
+  of your server.  Copy the file before you stop the server.  A file that takes longer
+  than the click waits is an error that names the download: do not click again, it
+  goes on, and `{"type":"request_downloads"}` shows how far it is.  For a large file
+  give the click a `timeout`.  A download that begins after the answer, as from a
+  script, is in a later answer about the page, and so is the download of a window
+  that opened for it and closed: `request_downloads` lists them all.
 - A run ends at the first error, with status 1, and the messages behind it are not sent.
 - Long strings and lists are cut, and the answer says so in `cut`.  `--full` prints all,
   in a run that only reads: send that to a file when it is long.

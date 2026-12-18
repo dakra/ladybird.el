@@ -998,9 +998,10 @@ python3 -I tools/ladybird-control.py --stop-server "$S"
 The server is the program that the environment variable =LADYBIRD= names, or =ladybird= in
 =PATH=, started with =--emacs-background=.  Its socket, its profile and its log are in a
 directory of its own, =ladybird-control-= with a random ending, under the one for
-temporary files.  It runs on after the command and after its last page is closed, until
-=--stop-server= with the path ends it and removes the directory; one that was never
-stopped is found by that directory, where the file =pid= has the id of its process.
+temporary files, and what its pages download is in =downloads= there.  It runs on after
+the command and after its last page is closed, until =--stop-server= with the path ends
+it and removes the directory; one that was never stopped is found by that directory,
+where the file =pid= has the id of its process.
 
 Every answer about a page that is open says how that page is: its =url= and =title=,
 whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
@@ -1184,6 +1185,29 @@ chooses the option of a =select= without opening its list.
 Emacs is not asked about these for a page that a program opened until a window shows
 the page; from then the first answer counts, as for a dialog.  This needs a server that
 lists the =control_pickers= feature.
+
+A link or an address that is a file to download leaves the page as it is, and the
+answers about the page tell of the download in =downloads=, with its =status= and the
+=path= of the file on the server's machine: in every answer until it is over, and in
+one more then.
+
+#+begin_src sh
+python3 -I tools/ladybird-control.py '{"type":"click","view":3,"selector":"#export"}'
+# {"type": "done", "view": 3, …, "downloads": [{"id": 4, "name": "report.csv",
+#   "path": "/home/me/Downloads/report.csv", "status": "completed", …}]}
+#+end_src
+
+A =click= and the other messages that are answered as one wait for the downloads that
+begin while they wait, and so does =wait_for_load=, so the file is there when the
+answer names it as =completed=.  One that takes longer than the message waits is an
+error that names it; it goes on, and the answers after that show how far it is.  A
+download that only begins after the click was answered, as some that a script starts,
+is in an answer after that.  A window that opened for a download closes again, and the
+download is told with the page that opened it.  =request_downloads= lists the downloads
+of the pages that the tool reaches, whatever was told of them.  The files go where
+[[*Downloads][Downloads]] says, and Emacs lists them there; those of a server that =--start-server=
+started go to =downloads= in its directory.  A download that cannot be saved is told to
+Emacs alone.  This needs a server that lists the =control_downloads= feature.
 
 Whoever can connect to the socket can do all this in the pages you are logged in to, as
 with Emacs itself, and can answer for you what a page asks: give it a file of yours or
