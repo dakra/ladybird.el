@@ -892,8 +892,10 @@ A page in no window renders nothing, except for a screenshot: its scripts see it
 visible until that is taken.  A page that a program opened, or that such a page opened,
 renders all the time.
 
-=M-x ladybird-eval= reads a script in the minibuffer and shows its value.  It needs a
-server whose welcome lists the =eval= feature.
+=M-x ladybird-eval= reads a script in the minibuffer and shows its value.  The scripts
+that it runs in a page share one scope: a =const= or a =let= of one is there in the next,
+and declaring it again is an error.  It needs a server whose welcome lists the =eval=
+feature.
 
 =M-x ladybird-repl= shows the JavaScript REPL of the page, a =comint= buffer.  A line of
 input runs as =ladybird-eval= runs a script, and its value is shown as a browser's console
@@ -1034,13 +1036,13 @@ server that lists the =load_result= feature: an older one says done for a page t
 not be loaded.
 
 =request_console= answers with what the page wrote to its console and with the errors of
-its scripts: an error that no script caught and a promise whose rejection none handled
-are messages of the =level= =error=, with the =file=, =line= and =column= where the error was
+its scripts: an error that no script caught and a promise whose rejection none handled are
+messages of the =level= =error=, with the =file=, =line= and =column= where the error was
 made.  So is an error that the script of an =eval= threw, whose =file= is =(eval)=.  The
-server keeps the latest 1000 messages of every page, fewer when they come to more than
-4 MiB, from the first page it loaded and through the pages it went to, whether Emacs
-shows the console or not.  The answer has the latest 100 of them, or as many as =limit=
-says, and =total= says how many there are.  Its =next= is the =since= of the next
+server keeps the latest 1000 messages of every page, fewer when they come to more than 4
+MiB, from the first page it loaded and through the pages it went to, whether Emacs shows
+the console or not.  The answer has the latest 100 of them, or as many as =limit= says,
+and =total= says how many there are after =since=.  Its =next= is the =since= of the next
 =request_console=, which then has only what came in between.  A message from before the
 page went to another URL has that =url=.
 
@@ -1177,10 +1179,11 @@ shows while the pointer is over it; a =click= on an entry of the menu then finds
 =history= with a =delta= of -1 goes back and with 1 forward, and is answered when the page
 that this leads to is there; a step that the history does not have is an error.
 
-=set_viewport= gives a page another =width=, =height= and =dpr=, as for a look at a layout at
-the width of a phone.  The answer has the size that the page took.  That goes for a page
-that Emacs does not show: the size of one in a window is that of the window, and the
-message is an error.
+A page that =create_view= opens is 800 by 600 pixels at a =dpr= of 1, unless the message
+has a =width=, a =height= or a =dpr=.  =set_viewport= gives a page another =width=, =height=
+and =dpr=, as for a look at a layout at the width of a phone.  The answer has the size
+that the page took.  That goes for a page that Emacs does not show: the size of one in
+a window is that of the window, and the message is an error.
 
 These four need a server that lists the =control_input= feature.
 

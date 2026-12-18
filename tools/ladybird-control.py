@@ -73,8 +73,10 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"request_downloads"}                what the pages have downloaded
                                               and how far each is, also what
                                               an answer has told of
-  {"type":"create_view","url":URL}            open a page, hidden from the user;
-                                              "width", "height" and "dpr" too
+  {"type":"create_view","url":URL}            open a page, hidden from the user,
+                                              800 by 600 at a "dpr" of 1 unless
+                                              "width", "height" and "dpr" say
+                                              otherwise
   {"type":"close_view","view":N}
   {"type":"load","url":URL}                   also "load_html" with "html",
                                               "reload" and "stop"
@@ -123,15 +125,19 @@ Messages ("view" may be left out for the view of the answer before):
                                               resize a page that Emacs does not
                                               show; also "dpr"
   {"type":"eval","source":JS}                 the value of a script; with "args"
-                                              JS is a function they are passed to
+                                              JS is a function they are passed
+                                              to.  The scripts that it runs in
+                                              a page share a scope: a const or
+                                              let of one is there in the next
   {"type":"request_source"}                   the page's HTML as it was received
   {"type":"request_console"}                  what the page logged, which
                                               errors its scripts ran into and
                                               what it asked for and did not
                                               get, the latest 100; "since":N
                                               for those after the "next" of an
-                                              answer before, "limit":N for
-                                              another number
+                                              answer before, which "total" then
+                                              counts, "limit":N for another
+                                              number
   {"type":"request_network"}                  what the page asked the network
                                               for and how each request ended,
                                               the latest 100; "since" and

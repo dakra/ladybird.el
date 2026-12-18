@@ -169,7 +169,7 @@ input and output until the client disconnects.
 
 | Client → server | Fields | Effect |
 | --- | --- | --- |
-| `create_view` | `url` (optional), `width`, `height`, `dpr`, `request` (optional integer) | Server creates a view and answers with `view_created` followed by `state` and a frame, or with an `error` when it cannot (the server has `max_views` views already). Both answers echo `request` |
+| `create_view` | `url` (optional), `width`, `height`, `dpr`, `request` (optional integer) | Server creates a view and answers with `view_created` followed by `state` and a frame, or with an `error` when it cannot (the server has `max_views` views already). Both answers echo `request`. A `width`, `height` or `dpr` that the message does not have is 800, 600 or 1 |
 | `close_view` | `view` | Closes it; server answers `view_closed`. A `close_view` for a view that is closed already gets no answer, one for an id that never existed an `error` |
 | `set_viewport` | `view`, `width`, `height`, `dpr` | Device pixels. Server resizes the view; the next frame has the new size and the `full` flag. The server clamps each dimension to 16000 and the area to 64 000 000 pixels (reducing the height); a `dpr` outside 0.25–8 is answered with `error` and changes nothing |
 | `set_visibility` | `view`, `visible` | Maps to `set_system_visibility_state`, except for a view with an owner (§6.7); a hidden view sends no frames |

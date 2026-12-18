@@ -51,17 +51,27 @@ and for no other.
 
   ```sh
   python3 -I DIR/ladybird-control.py --socket PATH <<'EOF'
-  {"type":"create_view","url":"http://localhost:8000/"}
+  {"type":"create_view","url":"http://localhost:8000/","width":1280,"height":800}
   {"type":"wait_for_load"}
   {"type":"request_snapshot"}
   EOF
   ```
 
+- A page is 800 by 600 unless `create_view` gives it a `width` and a `height`.  Many
+  sites show their narrow layout at that size, with a menu in place of their links:
+  open a page as wide as the user would see it.
 - `request_snapshot` shows what is in the page, with a `ref` for each element.  Click,
   fill and press with those refs, and take a new snapshot when the page has changed.
   The outline of a long page ends before the page does: the answer then has `next`, the
   `offset` of a `request_snapshot` for the rest.  A `canvas` and a `video` are one line
   each: a `screenshot` shows what is in them.
+- The first word of a line of the outline is the role of the element, not its tag: the
+  element of `main ref=e67` need not match the selector `main`.
+- A click on what does not show, as on a link in a menu that is closed, is the error
+  `nothing that matches SELECTOR shows`, or `eN does not show` for a ref.  Open the menu
+  first, or read the `href` of the link with `eval` and `load` it.  What a page shows
+  only under the pointer, as the button that deletes a row, is in the outline after a
+  `hover` over the row.
 - The page in a frame is listed under the line of its `iframe`, and its refs work as the
   others do.  An `iframe` line with nothing under it is an empty frame or one that
   gave no answer in time: take the snapshot again.  A selector finds an element in a frame or
@@ -109,8 +119,12 @@ and for no other.
 - Long strings and lists are cut, and the answer says so in `cut`.  `--full` prints all,
   in a run that only reads: send that to a file when it is long.
 - A screenshot is a file on the machine of the server, which the answer names.  Give
-  it an absolute `path` in the directory of your server's socket, and read the file to
-  see the page.
+  it an absolute `path` where the file is to stay, as in your working directory, and
+  read the file to see the page.  A file beside the socket goes when the server stops.
 - `eval` reaches what no message does, as the page in a frame of the same origin,
-  through `contentDocument`.
+  through `contentDocument`.  The scripts that `eval` runs in a page share one scope: a
+  `const` or a `let` of one is there in the next, and declaring it again is an error.
+  Put a script that declares names in braces, as
+  `{ const rows = document.querySelectorAll("tr"); rows.length }`.  What a script
+  throws is an error of the run and counts in `errors`.
 - Close the pages that you opened, with `close_view`.
