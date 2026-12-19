@@ -192,7 +192,9 @@ Ladybird lets it only after a user's action in the page, unless it was started w
 `hello` had `"popups": true`, there are fewer than `max_views` views and the limit on
 all viewports leaves room for one of the opener's size, and sends `view_created` with
 `opener`, followed by `state` and a frame as for any new view. Otherwise the server
-makes no view and sends `popup_blocked`.
+makes no view and sends `popup_blocked`. The page has its window all the same until that
+message: one in the background, which nobody sees and so gets no passkey, no camera, no
+microphone and no gamepad.
 
 With `"control_popups"` (§2) that is so for the window of a view that the client is
 shown. A view that no client is shown, because it is hidden (§3, §6.7) or because no

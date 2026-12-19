@@ -23,6 +23,7 @@ RESOURCES = {
 <button id=ask onclick="if (confirm('open?')) asked = window.open('/child?asked')">ask</button>
 <button id=both onclick="window.open('/child?asked'); alert('opened')">both</button>
 <button id=later onclick="document.title = 'Later'" hidden>later</button>
+<button id=bare onclick="bare = window.open(); state = bare.document.visibilityState">bare</button>
 """,
     "/child?blank": b"<!DOCTYPE html><title>Blank</title>",
     "/child?open": b"<!DOCTYPE html><title>Open</title><a id=on target=_blank href='/child?blank'>on</a>",
@@ -167,12 +168,21 @@ close(*meanwhile)
 fillers = []
 while len(control.ask({"type": "request_views"})["views"]) < maximum:
     fillers.append(control.ask({"type": "create_view", "width": 50, "height": 50})["view"])
+# The page has the window that it asked for until that is closed: one in the background, as nobody sees it.
+assert "popup_blocked" in done("click", selector="#bare")
+assert ask("eval", source="state")["value"] == "hidden"
+while not ask("eval", source="bare.closed")["value"]:
+    time.sleep(0.02)
 refused = done("click", selector="#blank")
 assert "opened" not in refused, refused
 assert refused["popup_blocked"] == f"the server has {maximum} views, which is as many as it can have", refused
 assert len(views()) == len(fillers) + 1, views()
 close(*fillers)
-# So is one for which the viewports of the views leave no room.
+# One that gets a view is in the foreground to the page, as the page itself is.
+bare = done("click", selector="#bare")["opened"]
+assert ask("eval", source="state")["value"] == "visible"
+close(*bare)
+# A window for which the viewports of the views leave no room is told in the answer too.
 big = control.ask({"type": "create_view", "url": site + "/", "width": 8000, "height": 8000})["view"]
 fillers = [control.ask({"type": "create_view", "width": 8000, "height": 8000})["view"] for _ in range(3)]
 done("wait_for_load", big)

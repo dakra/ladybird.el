@@ -30,6 +30,7 @@ RESOURCES = {
 <div id=plain>plain</div>
 <input id=watched value=old> <textarea id=lines>old</textarea> <select id=pick><option>One<option>Two</select>
 <p id=asks onmouseover="alert('over')">asks</p>
+<p id=held onmousedown="alert('held')">held by a dialog</p>
 <p id=far>far</p>
 <script>
 keys = [];
@@ -191,6 +192,14 @@ held = done("press", key="y", selector="#ask")
 left = done("dialog_closed", id=held["dialog"]["id"], accepted=True)
 assert (left["url"], left["title"], left["loading"]) == (site + "/deep", "Deep", False), left
 done("history", delta=-1)
+
+# The button goes up while the dialog that its press opened holds the page up. The press is over then: the pointer
+# that moves on drags nothing and selects nothing.
+held = done("click", selector="#held")
+assert held["dialog"]["message"] == "held", held
+done("dialog_closed", id=held["dialog"]["id"], accepted=True)
+done("hover", selector="#plain")
+assert value("getSelection().toString()") == ""
 
 # A key in a link that opens a new tab names the page that it opened.
 opened = done("press", key="Return", selector="#tab")["opened"]
