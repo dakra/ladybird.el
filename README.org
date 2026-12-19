@@ -1062,8 +1062,10 @@ characters, such as the source of a page or the value of an =eval=, is cut to th
 list that is longer than 100 items to those; =cut= in the answer names each and says how
 long it is.  =request_views= prints of each page its =view=, =url= and =title=, whether it is
 =loading= and =visible=, its =dialog=, and its =opener= and =load_error= when it has them.
-=--full= prints every answer whole.  A message that is sent again for that does again
-what it does: where an =eval= changes the page, let its script return less instead.
+A list of =request_network= has of each request its =id=, =method=, =url=, =initiator=,
+=status=, =size=, =error= and =pending=, with at most 200 characters of each.  =--full= prints
+every answer whole.  A message that is sent again for that does again what it does: where an
+=eval= changes the page, let its script return less instead.
 
 A message with a =selector= or a =ref= waits for 5 seconds when it has no =timeout=, where
 the server waits for 30, so that a selector that finds nothing is an error soon: =click=,
@@ -1115,9 +1117,10 @@ program, and neither stops a server nor deletes an older version.
 Every answer about a page that is open says how that page is: its =url= and =title=,
 whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
 =load_error= of its load.  So an answer tells where a click led, without a =request_views=
-behind it.  After a =load= the =url= is the new one at once, and while =loading= is true the
-=status= and the =load_error= are still those of the page before.  This needs a server that
-lists the =answer_state= feature.
+behind it.  After a =load= the =url= is the new one at once.  The answer to the =load= has no
+=title=, =status= or =load_error= while the page is loading, and in an answer after it they can
+be those of the page before while =loading= is true.  This needs a server that lists the
+=answer_state= feature.
 
 =wait_for_load= is an error when the page could not be loaded, and its message has the
 reason: there was no connection, the host is unknown, the file is missing, or the server
@@ -1165,17 +1168,23 @@ Emacs shows these messages as well.  This needs a server that lists the
 =request_network= answers with what the page asked the network for: of each request its
 =id=, =method= and =url=, what asked for it as =initiator=, the =status= and =mime= of
 the answer, its =size=, the =duration= in milliseconds, an =error= when it got no answer,
-and =pending= while it has not ended.  The server keeps the latest 1000 requests of every
-page, through the pages it went to.  The answer has the latest 100 of them, or as many as
-=limit= says, and =since=, =next= and =total= are as for =request_console=.  With the
-=id= of a request the answer has that one request with its =request_headers=,
-=response_headers=, =request_body= and =body=, or =body_base64= for a body that is no
-text.  The server keeps those for the pages that a program opened, of a body its first
-MiB and 32 MiB for a page, and not for the pages that Emacs opened.  The request for the
-page itself and for the page of a frame is not listed, and neither is what a frame of
-another site asks for and what the browser's cache in memory answered.  A request that
-the page gave up stays =pending=.  This needs a server that lists the =network_requests=
-feature.
+and =pending= while it has not ended.  A list has the =mime= and the =duration= only with
+=--full=.  The server keeps the latest 1000 requests of every page, through the pages it
+went to.  The answer has the latest 100 of them, or as many as =limit= says, and =since=,
+=next= and =total= are as for =request_console=.  With the =id= of a request the answer has
+that one request with its =request_headers=, =response_headers=, =request_body= and =body=,
+or =body_base64= for a body that is no text.  The server keeps those for the pages that a
+program opened, of a body its first MiB and 32 MiB for a page, and not for the pages that
+Emacs opened.  The request for the page itself and for the page of a frame is not listed,
+and neither is what a frame of another site asks for and what the browser's cache in
+memory answered.  A request that the page gave up stays =pending=.  This needs a server
+that lists the =network_requests= feature.
+
+A =request_network= can ask the tool for some of the requests: ="match":"/api/"= for those
+with a URL in which the regular expression finds something, ="initiator":"fetch|xmlhttprequest"=
+for those that such an initiator asked for, and ="failed":true= for those with an =error= or
+a status of 400 or more.  The answer has the latest 100 that all of these hold for, or as
+many as =limit= says, and =total= counts them.
 
 =request_snapshot= answers with the outline of the page, which tells what is in it without
 a screenshot or its HTML: a line for each element, indented under the one it is in, with
@@ -1224,6 +1233,26 @@ and when it goes on, =next= is the =offset= of the =request_snapshot= for what f
 With a =selector= or a =ref= the outline is that of one element: its line, also when the
 outline of the page has none for it, as for a =div= without a role, which is =generic=, and
 below it what is in it.  This needs a server that lists the =snapshot= feature.
+
+With a =match= the tool prints only the lines of the outline in which that regular
+expression finds something, whatever the case of the letters, each below the lines that it
+is in:
+
+#+begin_example
+$ python3 -I tools/ladybird-control.py '{"type":"request_snapshot","view":3,"match":"send|remember"}'
+main ref=e3
+  form ref=e5
+    checkbox "Remember me" ref=e8 checked
+    button "Send" ref=e9
+{"type": "snapshot", "view": 3, "total": 290, "url": "https://example.org/", ..., "matches": 2}
+#+end_example
+
+The expression is searched for in a line without its indentation, so ="^(main|heading) "=
+finds the elements with one of these roles.  =matches= counts the lines in which it finds
+something.  The tool prints at most 16000 bytes of them, or as many as =limit= says, with
+=--full= too, and =cut= in the answer says when that leaves some out.  In JSON a backslash is
+written twice, as in ="match":"\\bedit\\b"=: ="\b"= is a backspace, which finds nothing.
+=match=, =initiator= and =failed= are fields of the tool and not of the protocol.
 
 When something lies over the whole page, such as a dialog or a consent message, the answer
 names it in =covered_by=, as ="dialog \"Cookies\" ref=e31"=, since nothing in the outline tells

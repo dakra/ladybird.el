@@ -41,6 +41,16 @@ def tool(*arguments, stdin=""):
     return run.returncode, [json.loads(line) for line in run.stdout.splitlines()], run.stderr
 
 
+def searching(message):
+    """Run the tool with MESSAGE, which has a search, and return the lines of an outline that it printed, and the
+    answer behind them."""
+    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), "--socket", socket_path,
+                          json.dumps(message)], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run
+    *lines, answer = run.stdout.splitlines()
+    return lines, json.loads(answer)
+
+
 def serving(program, *arguments, cwd=None):
     """Run the tool with ARGUMENTS and return its status and what it printed.
     PROGRAM is the server's for it, or the one directory in which it looks for it."""
@@ -202,6 +212,66 @@ try:
     many = tool(json.dumps({"type": "eval", "view": view, "source": "(...a) => a", "args": ["e" * 2001] * 7}))[1][0]
     assert many["cut"].endswith("value[4] to 2000 of 2001 characters and 2 more; --full prints all"), many["cut"]
 
+    # A search in an outline prints the lines that match, each once below those that it is in.
+    snapshot = {"type": "request_snapshot", "view": view}
+    whole, _ = searching(snapshot)
+    found, answer = searching({**snapshot, "match": "ADA|^option"})
+    assert found == ["main ref=e3", "  form ref=e5",
+                     '    textbox "Email" ref=e7 value="ada@example.org" editable', '    combobox "Colour" ref=e9',
+                     '      option "Red" ref=e10', '      option "Green" ref=e11 selected'], found
+    assert answer["matches"] == 3 and "cut" not in answer and answer["total"] == len("\n".join(whole).encode()), answer
+    assert sent()[-1] == {"type": "request_snapshot", "view": view, "limit": 16 << 20, "request": 1}, sent()[-1]
+    assert searching({**snapshot, "match": "^(banner|main) "})[0] == ["banner ref=e1", "main ref=e3"]
+    assert searching({**snapshot, "match": "."})[0] == whole
+    found, answer = searching({**snapshot, "ref": "e9", "match": "red"})
+    assert found == ['combobox "Colour" ref=e9', '  option "Red" ref=e10'] and answer["matches"] == 1, (found, answer)
+    found, answer = searching({**snapshot, "match": "nowhere"})
+    assert (found, answer["matches"]) == ([], 0) and "cut" not in answer, (found, answer)
+    # The limit is that of the lines, the last of which ends without a line end.
+    two = "\n".join(line for line in whole if line.startswith(("banner", "main")))
+    for limit, shown in ((len(two), 2), (len(two) - 1, 1), (1, 0)):
+        found, answer = searching({**snapshot, "match": "^(banner|main) ", "limit": limit})
+        assert (len(found), answer["matches"]) == (shown, 2), (found, answer)
+        assert answer.get("cut") == (None if shown == 2 else
+                                     f"the lines to {shown} of 2 matches (a larger limit has more)"), answer
+
+    # The answer to a load has nothing of the page before while the page loads.
+    for page in ("mock://console-load-error", "mock://network"):
+        load = json.dumps({"type": "load", "view": view, "url": page})
+        status, answers, errors = tool(load, '{"type":"wait_for_load"}')
+        assert status == 0 and answers[0]["url"] == page and answers[0]["loading"], (answers, errors)
+        assert not {"title", "status", "load_error"} & answers[0].keys(), answers[0]
+        assert answers[1]["title"] == f"Mock: {page}" and answers[1]["status"] == 200, answers[1]
+
+    # The list of the requests has what an agent picks one by, and a search those that it asks for.
+    network = {"type": "request_network", "view": view}
+    _, answer = searching(network)
+    listed = [{"id": 1, "method": "GET", "url": "mock://missing.js", "initiator": "script", "status": 404, "size": 4},
+              {"id": 2, "method": "GET", "url": "mock://data.json", "initiator": "fetch", "status": 200, "size": 12},
+              {"id": 3, "method": "POST", "url": "mock://save", "initiator": "fetch", "size": 0,
+               "error": "Unable to connect"}]
+    assert (answer["requests"], answer["total"], answer["next"]) == (listed, 3, 3), answer
+    assert "mime" in tool("--full", json.dumps(network))[1][0]["requests"][0]
+    assert "request_headers" in searching({**network, "id": 2})[1]["requests"][0]
+    for search, ids in (({"match": "DATA|save"}, [2, 3]), ({"failed": True}, [1, 3]), ({"failed": False}, [1, 2, 3]),
+                        ({"initiator": "^fetch$"}, [2, 3]), ({"initiator": "fetch", "failed": True}, [3]),
+                        ({"match": "nowhere"}, []), ({"match": ".", "since": 1}, [2, 3])):
+        _, answer = searching({**network, **search})
+        assert ([request["id"] for request in answer["requests"]], answer["total"]) == (ids, len(ids)), (search, answer)
+    assert sent()[-1] == {"type": "request_network", "view": view, "since": 1, "limit": 1000, "request": 1}, sent()[-1]
+    _, answer = searching({**network, "match": ".", "limit": 2})
+    assert ([request["id"] for request in answer["requests"]], answer["total"]) == ([2, 3], 3), answer
+
+    # A search that the tool cannot make is not sent.
+    before = len(sent())
+    for message, complaint in (({**snapshot, "match": "("}, "match"), ({**snapshot, "match": 1}, "match"),
+                               ({**snapshot, "match": "a", "offset": 0}, "offset"),
+                               ({**snapshot, "match": "a", "limit": 0}, "limit"), ({**network, "failed": 1}, "failed"),
+                               ({**network, "initiator": "a", "id": 1}, "id")):
+        status, answers, errors = tool(json.dumps(message))
+        assert (status, answers) == (1, []) and f'"{complaint}"' in errors and "Traceback" not in errors, errors
+    assert len(sent()) == before
+
     # An error ends the run, and what was open stays open.
     status, answers, errors = tool(json.dumps({"type": "eval", "view": view, "source": "mock.throw"}),
                                    '{"type":"close_view"}')
@@ -290,6 +360,38 @@ try:
     with open(os.path.join(os.path.dirname(TOOLS), "lisp", "ladybird-install.el")) as file:
         wanted = re.search(r'\(defconst ladybird--wanted-server-version "([^"]+)"', file.read())[1]
     assert control.SERVER_VERSION == wanted, f"Emacs installs {wanted}, and the tool {control.SERVER_VERSION}"
+
+    # A list of requests has the beginning of a long URL, and the answer about one request has more of it.
+    for message, printed in (({"type": "request_network"}, 200), ({"type": "request_network", "id": 1}, 1500)):
+        requests = [{"id": 1, "url": "u" * 1500}, {"id": 2, "url": "u" * 200}]
+        short = control.shortened({"type": "network_requests", "requests": requests}, message, False)
+        assert [len(request["url"]) for request in short["requests"]] == [printed, 200], short
+        assert short.get("cut") == (
+            "requests[0].url to 200 of 1500 characters; --full prints all" if printed == 200 else None), short
+    pending = {"id": 1, "method": "GET", "url": "u", "pending": True}
+    listed = control.shortened({"type": "network_requests", "requests": [{**pending, "time": 1}]},
+                               {"type": "request_network"}, False)
+    assert listed["requests"] == [pending], listed
+
+    # Without a limit a search prints as much as the server sends of either.
+    for kind, limit in (("request_snapshot", 16000), ("request_network", 100)):
+        assert control.search_of({"type": kind, "match": "a"})["limit"] == limit
+    # The limit of the lines is one of bytes, and what is cut beside them is told too.
+    assert control.found_lines("é\né", re.compile("é"), 4) == ("é", 2, 1)
+    short = control.shortened({"type": "snapshot", "url": "u" * 2001, "cut": "the lines"}, {}, False)
+    assert short["cut"] == "the lines; url to 2000 of 2001 characters; --full prints all", short
+    # A pending request has not failed, and one without an initiator is none that a search for one finds.
+    for search, request, expected in (({"failed": True}, {"status": 400}, True),
+                                      ({"failed": True}, {"status": 399}, False),
+                                      ({"failed": True}, {"pending": True}, False), ({"initiator": "img"}, {}, False)):
+        search = control.search_of({"type": "request_network", **search})
+        assert control.is_found({"url": "u", **request}, search) == expected, (search, request)
+    # A page that has loaded by the answer to its load has told what it is.
+    of_page = {"title": "t", "status": 200, "load_error": "e"}
+    for loading, expected in ((True, {}), (False, of_page)):
+        answer = {"type": "done", "loading": loading}
+        assert control.shortened({**answer, **of_page}, {"type": "load"}, False) == {**answer, **expected}
+
     for system, machine, libc, expected in (("darwin", "arm64", "", "macos-arm64"), ("darwin", "x86_64", "", None),
                                             ("linux", "x86_64", "glibc", "linux-x86_64"),
                                             ("linux", "x86_64", "musl", None), ("linux", "aarch64", "glibc", None)):

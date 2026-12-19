@@ -18,7 +18,11 @@ In an answer, a string that is longer than 2000 characters is cut to them and
 a list that is longer than 100 items to those, and "cut" in the answer names
 each and says how long it is.  "request_views" prints of each page its "view",
 "url" and "title", whether it is "loading" and "visible", its "dialog", and
-its "opener", "pickers", "downloads" and "load_error" when it has them.
+its "opener", "pickers", "downloads" and "load_error" when it has them.  A list
+of "request_network" has of each request its "id", "method", "url", "initiator",
+"status", "size", "error" and "pending", those it has, and none is longer than
+200 characters.  The answer to a "load" has no "title", "status" or
+"load_error" while the page is "loading": they come with "wait_for_load".
 --full prints every answer whole.  A message that is sent again for that does
 again what it does: where an "eval" changes the page, let its script return
 less instead.
@@ -108,6 +112,15 @@ Messages ("view" may be left out for the view of the answer before):
                                               what follows it
                                               "covered_by" in the answer names
                                               what lies over the whole page
+  {"type":"request_snapshot","match":REGEXP}  the lines of the whole outline in
+                                              which REGEXP finds something, each
+                                              below the lines that it is in, and
+                                              how many "matches" there are.
+                                              "reject|decline" finds a text,
+                                              "^(main|navigation|heading) " the
+                                              elements of a role.  "limit" as
+                                              above, with --full too, and no
+                                              "offset"
   {"type":"wait_for","selector":CSS}          wait until an element shows
   {"type":"click","selector":CSS}             answered when the page that the
                                               click leads to has loaded, or
@@ -169,7 +182,15 @@ Messages ("view" may be left out for the view of the answer before):
   {"type":"request_network"}                  what the page asked the network
                                               for and how each request ended,
                                               the latest 100; "since" and
-                                              "limit" as for the console
+                                              "limit" as for the console.
+                                              "match":REGEXP for those with a URL
+                                              in which it finds something,
+                                              "initiator":REGEXP for those that
+                                              such a one asked for, as
+                                              "fetch|xmlhttprequest", and
+                                              "failed":true for those with an
+                                              "error" or a status of 400 or more;
+                                              "total" then counts these
   {"type":"request_network","id":N}           request N of that list with its
                                               headers and bodies
   {"type":"request_selection"}                the selected text
@@ -197,6 +218,11 @@ Messages ("view" may be left out for the view of the answer before):
                                               true opens the other program on
                                               the machine of the server
   {"type":"request_browsing_history","limit":N}
+
+A REGEXP is a regular expression of Python, in which a letter is also the other
+case of it.  In JSON its backslash is written twice, as in "\\\\bedit\\\\b": a "\\b"
+is a backspace.  The tool searches the answer of the server for it: "match",
+"initiator" and "failed" are not in the protocol.
 
 A "selector" finds the first match that shows: in the document of the page,
 then in its shadow trees, then in the documents of its frames, those of other
@@ -258,6 +284,14 @@ WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for", "request_s
 ELEMENT_TIMEOUT = 5000
 STRING_LIMIT = 2000
 LIST_LIMIT = 100
+REQUEST_STRING_LIMIT = 200
+REQUEST_FIELDS = {"id", "method", "url", "initiator", "status", "size", "error", "pending"}
+# The fields of a message that the server does not know: the tool searches the answer for what they ask for.
+SEARCH_FIELDS = {"request_snapshot": {"match"}, "request_network": {"match", "initiator", "failed"}}
+# How much of what a search finds is printed without a "limit", and the limit that has all there is to search: the
+# bytes of an outline that the server sends at most, and the requests that it keeps.
+SEARCH_LIMIT = {"request_snapshot": 16000, "request_network": 100}
+WHOLE_LIMIT = {"request_snapshot": 16 << 20, "request_network": 1000}
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
 VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error"}
 # The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
@@ -265,45 +299,121 @@ SERVER_VERSION = "0.1.0"
 SERVER_RELEASES = "https://github.com/dakra/zweipunkt/releases/download"
 
 
-def cut(value, path, cuts):
-    """Return VALUE with its long strings and lists cut, and add what was cut to CUTS."""
-    if isinstance(value, str) and len(value) > STRING_LIMIT:
-        cuts.append(f"{path} to {STRING_LIMIT} of {len(value)} characters")
-        return value[:STRING_LIMIT]
+def search_of(message):
+    """Take the search in the answer to MESSAGE out of it and return that, or None when it has none.
+    MESSAGE then asks for all there is to search."""
+    kind = message.get("type")
+    search = {field: message.pop(field) for field in SEARCH_FIELDS.get(kind, set()) & message.keys()}
+    if not search:
+        return None
+    if other := {"offset", "id"} & message.keys():
+        sys.exit(f'ladybird-control.py: "{min(search)}" does not go with "{min(other)}"')
+    for field in search.keys() - {"failed"}:
+        try:
+            search[field] = re.compile(search[field], re.IGNORECASE)
+        except (re.error, TypeError) as error:
+            sys.exit(f'ladybird-control.py: "{field}" is not a regular expression: {error}')
+    if type(search.setdefault("failed", False)) is not bool:
+        sys.exit('ladybird-control.py: "failed" is true or false')
+    search["limit"] = message.get("limit", SEARCH_LIMIT[kind])
+    if type(search["limit"]) is not int or search["limit"] < 1:
+        sys.exit('ladybird-control.py: "limit" is a whole number of at least 1')
+    message["limit"] = WHOLE_LIMIT[kind]
+    return search
+
+
+def found_lines(outline, pattern, limit):
+    """Return the lines of OUTLINE in which PATTERN finds something, each below the lines that it is in.
+    They have at most LIMIT bytes.  The second value is how many lines match, the third how many of them are there."""
+    lines, matches, shown = [], 0, 0
+    # The line at hand and those that it is in, and how many of these LINES has.
+    above, there = [], 0
+    size = -1  # NB: No line end follows the last line.
+    for line in outline.splitlines():
+        content = line.lstrip(" ")
+        depth = (len(line) - len(content)) // 2
+        above[depth:] = [line]
+        there = min(there, depth)
+        if not pattern.search(content):
+            continue
+        matches += 1
+        size += sum(len(new.encode()) + 1 for new in above[there:])
+        if size <= limit:
+            lines += above[there:]
+            there = len(above)
+            shown += 1
+    return "\n".join(lines), matches, shown
+
+
+def is_found(request, search):
+    """Return whether the request REQUEST of a page is one that SEARCH asks for."""
+    return ((not search["failed"] or "error" in request or request.get("status", 0) >= 400)
+            and ("match" not in search or search["match"].search(request["url"]) is not None)
+            and ("initiator" not in search or search["initiator"].search(request.get("initiator", "")) is not None))
+
+
+def leave_found(answer, search):
+    """Leave in ANSWER what SEARCH finds in it."""
+    if answer["type"] == "snapshot":
+        answer["text"], answer["matches"], shown = found_lines(answer["text"], search["match"], search["limit"])
+        if shown < answer["matches"]:
+            answer["cut"] = f"the lines to {shown} of {answer['matches']} matches (a larger limit has more)"
+    elif answer["type"] == "network_requests":
+        found = [request for request in answer["requests"] if is_found(request, search)]
+        answer["requests"], answer["total"] = found[-search["limit"]:], len(found)
+
+
+def cut(value, path, cuts, limit=STRING_LIMIT):
+    """Return VALUE with its long strings and lists cut, and add what was cut to CUTS.
+    A string is long with more than LIMIT characters."""
+    if isinstance(value, str) and len(value) > limit:
+        cuts.append(f"{path} to {limit} of {len(value)} characters")
+        return value[:limit]
     if isinstance(value, list):
         if len(value) > LIST_LIMIT:
             cuts.append(f"{path} to {LIST_LIMIT} of {len(value)} items")
-        return [cut(item, f"{path}[{index}]", cuts) for index, item in enumerate(value[:LIST_LIMIT])]
+        return [cut(item, f"{path}[{index}]", cuts, limit) for index, item in enumerate(value[:LIST_LIMIT])]
     if isinstance(value, dict):
-        return {key: cut(item, f"{path}.{key}" if path else key, cuts) for key, item in value.items()}
+        return {key: cut(item, f"{path}.{key}" if path else key, cuts, limit) for key, item in value.items()}
     return value
 
 
-def shortened(answer, all_views):
-    """Return ANSWER as it is printed without --full.  With ALL_VIEWS a view has its owner."""
+def shortened(answer, message, all_views):
+    """Return ANSWER, the one to MESSAGE, as it is printed without --full.  With ALL_VIEWS a view has its owner."""
     if answer["type"] == "views":
         if_set = VIEW_FIELDS_IF_SET | ({"owner"} if all_views else set())
         answer["views"] = [{key: value for key, value in view.items()
                             if key in VIEW_FIELDS or key in if_set and value is not None}
                            for view in answer["views"]]
+    if answer["type"] == "done" and message["type"] == "load" and answer.get("loading"):
+        # These are of the page before.
+        answer = {key: value for key, value in answer.items() if key not in ("title", "status", "load_error")}
     cuts = []
+    if answer["type"] == "network_requests" and "id" not in message:
+        answer["requests"] = cut([{key: value for key, value in request.items() if key in REQUEST_FIELDS}
+                                  for request in answer["requests"]], "requests", cuts, REQUEST_STRING_LIMIT)
     answer = cut(answer, "", cuts)
     if cuts:
         more = f" and {len(cuts) - 5} more" if len(cuts) > 5 else ""
-        answer["cut"] = f"{', '.join(cuts[:5])}{more}; --full prints all"
+        before = f"{answer['cut']}; " if "cut" in answer else ""
+        answer["cut"] = f"{before}{', '.join(cuts[:5])}{more}; --full prints all"
     return answer
 
 
 def ask(connection, message, args):
     """Send MESSAGE, print its answer as ARGS has it and return it.  An error ends the program."""
+    search = search_of(message)
     try:
         answer = connection.ask(message)
     except (OSError, proto.Desync) as error:
         sys.exit(f"ladybird-control.py: {error}")
     del answer["request"]
+    if search:
+        leave_found(answer, search)
     if answer["type"] == "snapshot" and (outline := answer.pop("text")):
         print(outline)
-    print(json.dumps(answer if args.full else shortened(answer, args.all_views), ensure_ascii=False), flush=True)
+    printed = answer if args.full else shortened(answer, message, args.all_views)
+    print(json.dumps(printed, ensure_ascii=False), flush=True)
     if answer["type"] == "error":
         if answer.get("message") == "unknown view" and not args.all_views:
             sys.exit(f"ladybird-control.py: the page is closed, or it was not opened under the name {args.name}: "

@@ -75,11 +75,16 @@ and for no other.
 - `request_snapshot` shows what is in the page, with a `ref` for each element.  Click,
   fill and press with those refs, and take a new snapshot when the page has changed.
   The outline of a long page ends before the page does: the answer then has `next`,
-  the `offset` of a `request_snapshot` for the rest.  To search a long one, give the
-  message a `"limit":1000000` and send the output of the run to a file.  With a
-  `selector` or a `ref` the outline is that of one element, and its first line is the
-  element that was found, with its ref.  A `canvas` and a `video` are one line each: a
-  `screenshot` shows what is in them.
+  the `offset` of a `request_snapshot` for the rest.  With a `selector` or a `ref` the
+  outline is that of one element, and its first line is the element that was found, with
+  its ref.  A `canvas` and a `video` are one line each: a `screenshot` shows what is in
+  them.
+- To find something in a long page, search its outline instead of reading it:
+  `{"type":"request_snapshot","match":"sign in|log in"}` shows the lines in which the
+  regular expression finds something, in either case, each below the lines that it is
+  in.  `"match":"^(banner|main|navigation|dialog) "` shows how the page is divided: take
+  the snapshot of the `ref` of the part that you need.  Write a backslash twice, as in
+  `"\\bedit\\b"`: in JSON `"\b"` is a backspace, and the search finds nothing.
 - When the answer to `request_snapshot` has `covered_by`, something lies over the page, as
   a cookie or consent message: it has the role, the name and the `ref` of that element,
   and what is behind it cannot be clicked.  Take a snapshot of that `ref` and click the
@@ -107,8 +112,9 @@ and for no other.
   the page into them, so `iframe #card` finds nothing.  `eval` runs in the page, not in
   its frames.
 - Every answer says how the page is: `url`, `title`, `loading`, `dialog`, `status` and
-  `errors`.  A click is answered when the page that it leads to has loaded, so no
-  `wait_for_load` follows it.
+  `errors`.  The answer to a `load` comes before the page has loaded: its `title` and
+  `status` are in the answer to the `wait_for_load` behind it.  A click is answered when
+  the page that it leads to has loaded, so no `wait_for_load` follows it.
 - `wait_for_load` ends when the page has loaded.  What its scripts fetch after that, as
   the rows of a table or a consent message, is not in a snapshot taken at once:
   `wait_for` it with a selector.
@@ -127,7 +133,10 @@ and for no other.
   size, and `error` for a request that got no answer.  With the `id` of one, as
   `{"type":"request_network","id":14}`, it has the headers and bodies of that request,
   for a page that you opened.  The page itself is not in the list, nor what a frame of
-  another site asks for.
+  another site asks for.  A list is long on many sites, so ask for what you look for:
+  `"match":"/api/"` for a regular expression that finds something in the URL,
+  `"initiator":"fetch|xmlhttprequest"` for what scripts asked for, `"failed":true` for
+  what ended with an error or a status of 400 or more.
 - A click that opens a dialog is answered with it, in `dialog`.  Answer the dialog with
   `dialog_closed` before anything else: until then most messages are an error.
 - A click on a file input, or on the button that stands for one, is answered with a
@@ -150,7 +159,8 @@ and for no other.
   that opened for it and closed: `request_downloads` lists them all.
 - A run ends at the first error, with status 1, and the messages behind it are not sent.
 - Long strings and lists are cut, and the answer says so in `cut`.  `--full` prints all,
-  in a run that only reads: send that to a file when it is long.
+  in a run that only reads: send that to a file when it is long.  For more lines of a
+  `match` give the message a larger `limit`.
 - A screenshot is a file on the machine of the server, which the answer names.  Give
   it an absolute `path` where the file is to stay, as in your working directory, and
   read the file to see the page.  A file beside the socket goes when the server stops.
