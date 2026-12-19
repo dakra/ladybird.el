@@ -10,9 +10,9 @@ An Emacs browser mode that shows Ladybird pages in an Emacs 32 **canvas image**,
 replacement for `xwidget-webkit`. Three processes/components:
 
 ```
- Emacs (client)                                 Ladybird (server), local or remote
+ Emacs (client)                                 zweipunkt (server), local or remote
  ┌──────────────────────────────┐   stdio /     ┌───────────────────────────────────┐
- │ ladybird.el  (mode, UI, keys)  │  unix socket  │ Ladybird --headless=emacs         │
+ │ ladybird.el  (mode, UI, keys)  │  unix socket  │ ladybird-hub --headless=server    │
  │ ladybird-conn.el (transport)   │◄────────────►│  Hub in-process (headless mode)    │
  │ ladybird-module (Zig, native)  │   records     │  EmacsWebView : HeadlessWebView   │
  │   parses records, zstd,      │               │  EmacsTransport / EmacsProtocol   │
@@ -20,7 +20,7 @@ replacement for `xwidget-webkit`. Three processes/components:
  └──────────────────────────────┘    local)     └───────────────────────────────────┘
 ```
 
-- The server is a Ladybird headless mode modelled on `TerminalWebView` (PR 14186,
+- The server, `zweipunkt`, is a Ladybird headless mode modelled on `TerminalWebView` (PR 14186,
   merged 2026-11-09). It presents frames from CPU memory, sends the damaged rectangle of
   each frame (raw, zstd, or via POSIX shared memory when local), and turns JSON input
   messages into `Web::MouseEvent`/`Web::KeyEvent`.
@@ -28,8 +28,8 @@ replacement for `xwidget-webkit`. Three processes/components:
   (`make-process`, `ssh`, Unix socket, TCP/TLS), the major mode, all UI and the event
   translation; the module owns the byte stream parsing, zstd decoding and the copy into
   the canvas pixel buffer (`env->canvas_data`).
-- Because the server may run on another machine (over `ssh host Ladybird
-  --headless=emacs`, `ssh -L` to its socket, or Tailscale), the **stream is primary**
+- Because the server may run on another machine (over `ssh host
+  zweipunkt`, `ssh -L` to its socket, or Tailscale), the **stream is primary**
   and shared memory is only an optimisation. Browser sessions live in the server and
   survive the client detaching (like tmux/Rex sessions; see
   `/Users/daniel/.emacs.d/lib/rexel/README.org` for the model this copies).
@@ -43,7 +43,7 @@ copy is a `memcpy`.
 | --- | --- | --- |
 | `01-protocol.md` | wire contract, v1 | **wins over every other plan** |
 | `03-emacs-module.md` §2 | the module's Lisp API | wins over `04` on that API |
-| `02-ladybird-emacs-server.md` | Ladybird-side work package | |
+| `02-zweipunkt-server.md` | Ladybird-side work package | |
 | `03-emacs-module.md` | native module work package | |
 | `04-elisp-package.md` | Elisp work package | |
 | `05-tooling-and-integration.md` | shared test tools, fixtures, integration milestones | wins on tool names and fixture formats |
@@ -58,7 +58,7 @@ change is listed in its §11.
 | What | Where | Notes |
 | --- | --- | --- |
 | Emacs package + module + tools (new repo) | `/Users/daniel/src/dakra/ladybird` | layout below; package, prefix and module are named `ladybird` |
-| Ladybird checkout | `/Users/daniel/src/ladybird` | master `da9df7639` on 2026-11-09, **not built yet**; work on branch `emacs-headless` |
+| Ladybird checkout | `/Users/daniel/src/ladybird` | master `da9df7639` on 2026-11-09, **not built yet**; work on branch `zweipunkt` |
 | Emacs checkout | `/Users/daniel/src/emacs` | master with canvas; only for reading and for the possible NS patch (`plans/emacs-canvas-ns-transform.patch`) |
 | Installed Emacs | `/opt/homebrew/bin/emacs` → emacs-plus@32 32.0.50, NS | has canvas, modules, `canvas_data` in its `emacs-module.h` |
 | Patterns to copy | `/Users/daniel/.emacs.d/lib/rexel`, `/Users/daniel/.emacs.d/lib/ghostel` | connection code; Zig module build and `emacs.zig` bindings |
@@ -77,7 +77,7 @@ Repo layout (created by the first tasks of 03 and 04):
 ```
 
 Ladybird changes stay in the Ladybird tree (`Libraries/LibWebView/Emacs*.{h,cpp}`,
-`Options.h`, `Application.cpp`, CMake, `vcpkg.json`), on the `emacs-headless` branch.
+`Options.h`, `Application.cpp`, CMake, `vcpkg.json`), on the `zweipunkt` branch.
 
 ## 4. Work packages
 
@@ -123,7 +123,7 @@ Integration checkpoints (05 §3)
   I1  S-T5 + tools/ladybird-client.py: a real page becomes a PNG            (no Emacs)
   I2  M-T4 + E-C1 + mock server: mock gradient visible in an Emacs buffer (no Ladybird)
   I3  S-T6/T7 + M-T5/T6 + E-C2/C3: real page in Emacs over stdio, local shm, click+type work
-  I4  E-D3 + S-T3 socket: detach, reconnect, `ssh -L` and `ssh … Ladybird --headless=emacs`
+  I4  E-D3 + S-T3 socket: detach, reconnect, `ssh -L` and `ssh … zweipunkt`
   I5  polish: dialogs, find, zoom, favicon, README; elate matrix green
 ```
 
@@ -141,9 +141,9 @@ targets (04 E1).
 Each agent gets: this file, `01-protocol.md`, its own plan, `05-tooling-and-integration.md`,
 and the conventions below. Suggested opening prompt (adjust the WP letter):
 
-> Implement work package S from `/Users/daniel/src/dakra/ladybird/plans/02-ladybird-emacs-server.md`.
+> Implement work package S from `/Users/daniel/src/dakra/ladybird/plans/02-zweipunkt-server.md`.
 > Read `/Users/daniel/src/dakra/ladybird/plans/00-overview.md` and `01-protocol.md` first;
-> the protocol file wins over the plan. Work on branch `emacs-headless` in
+> the protocol file wins over the plan. Work on branch `zweipunkt` in
 > `/Users/daniel/src/ladybird`. Do tasks in order, run each task's acceptance check before
 > the next, and stop at integration checkpoint I1 (plan 05 §3) with a summary of what passed.
 > Do not commit or push; report the changed files. Follow the conventions in 00 §7.
@@ -155,7 +155,7 @@ then does I3–I5 with all three components, or the owner does.
 
 - Never commit or push without an explicit per-action request from Daniel; summarise the
   changes and wait. No AI attribution anywhere (commits, code, docs).
-- Feature branches: `emacs-headless` in Ladybird, `main` is fine for the new repo until
+- Feature branches: `zweipunkt` in Ladybird, `main` is fine for the new repo until
   told otherwise.
 - Comments and docs describe current behaviour only; no changelog-style prose, no
   reviewer-directed justifications.
@@ -177,9 +177,9 @@ then does I3–I5 with all three components, or the owner does.
 | --- | --- | --- |
 | NS ignores `:scale` on a canvas (confirmed, 03 §7 T0 result) | blurry Retina rendering until Emacs is patched | `plans/emacs-canvas-ns-transform.patch` (`nsimage.m`; works in emacs-plus@32, 03 §7); an unpatched Emacs gets dpr 1 |
 | NS canvas refresh costs 34 ms at 1600×1000 and 84 ms at 3200×2000 (03 §7) | 12 fps at Retina size even with the patch | throttle refreshes from Lisp; an Emacs patch that writes the NS bitmap planes directly |
-| Ladybird internals move weekly (`TerminalWebView` is one day old) | rebases of the `emacs-headless` branch | keep `Emacs*` files self-contained, touch `Application.cpp` minimally; consider upstreaming the mode |
+| Ladybird internals move weekly (`TerminalWebView` is one day old) | rebases of the `zweipunkt` branch | keep `Emacs*` files self-contained, touch `Application.cpp` minimally; consider upstreaming the mode |
 | Bandwidth on remote links while scrolling | a few fps over WAN | damage rects + zstd + one-in-flight already in v1; video codec is v2 |
-| Unix-socket 8 KiB reads on macOS | slow local frames over `--emacs-socket` | stdio or shm locally; socket only for detach/attach and ssh |
+| Unix-socket 8 KiB reads on macOS | slow local frames over `--server-socket` | stdio or shm locally; socket only for detach/attach and ssh |
 | Emacs key model (no key-up, modifiers) | pages that rely on key-up timing | synthesized up after down, as the terminal frontend does |
 | Premultiplied alpha on translucent page backgrounds | wrong colours at the margin | verify with a test page (02 §6); canvas is premultiplied too |
 | `shm` negotiated over a forwarded Unix socket | no picture | `shm_failed` fallback (01 §4.3) |

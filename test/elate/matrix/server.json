@@ -6,7 +6,7 @@
   "steps": [
     {"group": "setup"},
     {"eval": "(ladybird-elate-local \"--fps\" \"0\")"},
-    {"assert": {"eval": "(equal (ladybird-default-socket) (concat ladybird-elate-runtime \"/ladybird-emacs.sock\"))"}},
+    {"assert": {"eval": "(equal (ladybird-default-socket) (concat ladybird-elate-runtime \"/zweipunkt.sock\"))"}},
     {"assert": {"eval": "(not (ladybird--socket-live-p (ladybird-default-socket)))"}},
     {"eval": "(defun ladybird-elate-page (url) (seq-find (lambda (b) (equal (with-current-buffer b (ladybird--url)) url)) (ladybird--buffers)))"},
     {"eval": "(defun ladybird-elate-socket-conn-p (conn) (equal (ladybird--conn-endpoints conn) (list (list :kind 'unix :path (ladybird-default-socket)))))"},

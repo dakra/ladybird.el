@@ -123,16 +123,16 @@ def default_socket():
     directory that others could have made."""
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
     if runtime.startswith("/"):
-        return runtime.rstrip("/") + "/ladybird-emacs.sock"
+        return runtime.rstrip("/") + "/zweipunkt.sock"
     parent = os.environ.get("TMPDIR", "")
     parent = parent.rstrip("/") or "/" if parent.startswith("/") else "/tmp"
-    directory = os.path.join(parent, f"ladybird-emacs-{os.getuid()}")
+    directory = os.path.join(parent, f"zweipunkt-{os.getuid()}")
     inner, outer = os.lstat(directory), os.stat(parent)
     if not stat.S_ISDIR(inner.st_mode) or inner.st_uid != os.getuid() or inner.st_mode & 0o077 \
             or outer.st_uid not in (0, os.getuid()) \
             or outer.st_mode & 0o022 and not outer.st_mode & stat.S_ISVTX:
         raise PermissionError(f"{directory} is not private")
-    return directory + "/ladybird-emacs.sock"
+    return directory + "/zweipunkt.sock"
 
 
 class ControlConnection:

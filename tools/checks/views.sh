@@ -5,9 +5,9 @@
 set -u
 . "$(dirname "$0")/common.sh"
 
-"${CLIENT[@]}" --server "$LADYBIRD --headless=emacs --emacs-log=$WORK/views.log --emacs-max-views=3 --expose-internals-object" \
+"${CLIENT[@]}" --server "$LADYBIRD --server-log=$WORK/views.log --server-max-views=3 --expose-internals-object" \
     --timeout 15 --viewport 400x300@1 --url "$(page text.html)" --script "$CHECKS_DIR/views.txt" || fail "views script"
-"${CLIENT[@]}" --server "$LADYBIRD --headless=emacs --emacs-log=$WORK/views-turns.log --expose-internals-object" \
+"${CLIENT[@]}" --server "$LADYBIRD --server-log=$WORK/views-turns.log --expose-internals-object" \
     --timeout 30 --viewport 400x300@1 --url "$(page text.html)" --script "$CHECKS_DIR/views-turns.txt" \
     || fail "views-turns script"
 
@@ -18,8 +18,8 @@ set -u
 
 # A server is not started with a number of views it cannot serve.
 for count in 0 65 many; do
-    if "$LADYBIRD" --headless=emacs --emacs-log="$WORK/max-views.log" --emacs-max-views="$count" </dev/null >/dev/null 2>"$WORK/max-views.err"; then
-        fail "a server started with --emacs-max-views=$count"
+    if "$LADYBIRD" --server-log="$WORK/max-views.log" --server-max-views="$count" </dev/null >/dev/null 2>"$WORK/max-views.err"; then
+        fail "a server started with --server-max-views=$count"
     fi
 done
 

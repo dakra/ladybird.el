@@ -9,15 +9,15 @@ says so.
 
 ## 1. Scope and non-goals
 
-v1 delivers `Ladybird --headless=emacs`:
+v1 delivers `zweipunkt`:
 
-- up to `--emacs-max-views` views (default 16), each an `EmacsWebView` with a WebContent
+- up to `--server-max-views` views (default 16), each an `EmacsWebView` with a WebContent
   process of its own (§2.10); `close_view` destroys one, and the server keeps running with
   zero views
-- transports: stdio (default) and `--emacs-socket=PATH` or `--emacs-default-socket` (Unix
-  listener, 0600, one server per path, unlinked on exit); `--emacs-background` starts a
+- transports: stdio (default) and `--server-socket=PATH` or `--server-default-socket` (Unix
+  listener, 0600, one server per path, unlinked on exit); `--server-background` starts a
   socket server that outlives the process that started it (§2.12);
-  `--emacs-socket-activation` serves a socket that systemd or launchd made (§2.13)
+  `--server-socket-activation` serves a socket that systemd or launchd made (§2.13)
 - frame encodings raw (0), zstd (1), shm (2); one frame in flight, coalesced damage, `frame_ack`
 - full input: `mouse` (down/up/move/wheel/leave, click counts), `key`, `text`
 - navigation and page commands of protocol section 6
@@ -44,7 +44,7 @@ UI connection when `browser_options().headless_mode.has_value()`, and calls
 `Libraries/LibWebView/Application.cpp:2103`. That function already creates a
 `HeadlessWebView` or `TerminalWebView` and runs `m_event_loop->exec()`. Our view is a
 third branch there. Every `ViewImplementation` callback a GUI would wire up is available
-in-process, with no IPC to add: that is why the Emacs server lives in `LibWebView`.
+in-process, with no IPC to add: that is why the server lives in `LibWebView`.
 
 What headless cannot do: there is no tab strip, so `Application::open_blank_new_tab`
 returns `{}` (`Libraries/LibWebView/Application.h:284`; `Hub::Application` falls back to it
@@ -61,26 +61,30 @@ there is none for them, a hidden `HeadlessWebView::create_child` (2.11).
 | `Libraries/LibWebView/EmacsFrameEncoder.h/.cpp` | Pixel copy from `Gfx::Bitmap` (BGRA swizzle if needed), zstd compression (`ZSTD_CCtx` reuse, level 1), `EmacsSharedFrameBuffer` (POSIX shm object: create, grow-by-replace, unlink). |
 | `Libraries/LibWebView/EmacsWebView.h/.cpp` | `class EmacsWebView final : public HeadlessWebView`: one view, with everything that is per view (frames and their flow control, shared memory, state, input, requests, find, hints, screenshots, console). |
 | `Libraries/LibWebView/EmacsServer.h/.cpp` | `EmacsServer`: the transport, the handshake, the views and the dispatch of client messages to them, and the turns the views take on the connection (§2.10). |
+| `Libraries/LibWebView/ZweipunktVersion.h` | The version of the server and the commit of Ladybird it is based on: `--version` and `welcome.server`. |
+| `UI/Zweipunkt/main.cpp`, `CMakeLists.txt` | The program `zweipunkt`: finds the hub, also when it is started through a symbolic link, and `execv`s it in the server mode. It answers `--version` and refuses another `--headless` mode. |
 | `tools/ladybird-client.py` (in `/Users/daniel/src/dakra/ladybird/tools/`) | Python test client, section 5.9. |
 
 Changes to existing files:
 
-- `Libraries/LibWebView/Options.h`: add `Emacs` to `enum class HeadlessMode` (after `Terminal`);
+- `Libraries/LibWebView/Options.h`: add `Server` to `enum class HeadlessMode` (after `Terminal`);
   add to `BrowserOptions`: `Optional<ByteString> emacs_socket_path {}; Optional<ByteString> emacs_log_path {};`.
+- `Libraries/LibWebView/Profile.h/.cpp`: `ProfileRoots::directory`, the directory in each root that has the
+  profiles; `Application::create_profile` sets it to `zweipunkt` for the server.
 - `Libraries/LibWebView/Application.cpp`:
   - in the `--headless` `accept_value` lambda (line ~352), inside the existing `#if !defined(AK_OS_WINDOWS)`:
-    `else if (value.equals_ignoring_ascii_case("emacs"sv)) headless_mode = HeadlessMode::Emacs;`
+    `else if (value.equals_ignoring_ascii_case("server"sv)) headless_mode = HeadlessMode::Server;`
     and extend the help string.
-  - add options `--emacs-socket=PATH` and `--emacs-log=PATH` next to `--device-pixel-ratio` (line ~379).
+  - add options `--server-socket=PATH` and `--server-log=PATH` next to `--device-pixel-ratio` (line ~379).
   - next to `TerminalWebView::take_over_terminal()` (line ~573, after option parsing, before
-    `launch_services()` at ~706): `if (headless_mode == HeadlessMode::Emacs) TRY(EmacsTransport::take_over_stdio(emacs_socket_path.has_value() ? EmacsTransport::Kind::Socket : EmacsTransport::Kind::Stdio, emacs_socket_path, emacs_log_path));`
-  - in `execute()` (line ~2103): the `Emacs` branch does **not** create a view up front and
-    does **not** enforce "exactly one URL": `if (mode == Emacs) { m_emacs_server = TRY(EmacsServer::create(move(theme), m_browser_options)); return m_event_loop->exec(); }`
+    `launch_services()` at ~706): `if (headless_mode == HeadlessMode::Server) TRY(EmacsTransport::take_over_stdio(emacs_socket_path.has_value() ? EmacsTransport::Kind::Socket : EmacsTransport::Kind::Stdio, emacs_socket_path, emacs_log_path));`
+  - in `execute()` (line ~2103): the `Server` branch does **not** create a view up front and
+    does **not** enforce "exactly one URL": `if (mode == Server) { m_emacs_server = TRY(EmacsServer::create(move(theme), m_browser_options)); return m_event_loop->exec(); }`
     placed before the `urls.size() != 1` check. With a URL on the command line the
-    server creates the view at startup and loads it (so `ssh host Ladybird --headless=emacs URL` works).
+    server creates the view at startup and loads it (so `ssh host zweipunkt URL` works).
   - `Application.h`: `OwnPtr<EmacsServer> m_emacs_server;` (forward-declared in `Forward.h`).
-  - options `--emacs-default-socket` and `--emacs-background` (§2.12), and
-    `--emacs-socket-activation` (§2.13);
+  - options `--server-default-socket` and `--server-background` (§2.12), and
+    `--server-socket-activation` (§2.13);
     `Application::background_start_exit_status()`, which `Services/Hub/main.cpp` returns
     when it is set; `initialize` wraps `initialize_from_arguments` and passes any error to
     the starting process of a background server.
@@ -219,7 +223,7 @@ Nothing but records may reach fd 1. Follow `TerminalWebView::take_over_terminal(
 (`TerminalWebView.cpp:70-90`) in `EmacsTransport::take_over_stdio()`:
 
 1. `s_stream_out = dup(STDOUT_FILENO)`, `s_stream_in = dup(STDIN_FILENO)`, both `FD_CLOEXEC` (helpers must not inherit the stream).
-2. log path: `--emacs-log` (`open(O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600)`), else `ladybird-emacs-<pid>.log` in the directory of the default socket (§2.12) with `--emacs-default-socket`, else in an absolute `XDG_RUNTIME_DIR` (both: `unlink`, then `open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600)`), and where there is neither or that open fails, `mkstemps("/tmp/ladybird-emacs-<pid>-XXXXXX.log")`, whose name nobody can tell beforehand. A log that cannot be opened fails the start with `Unable to open the log PATH: REASON` on stderr and to a waiting starter; `dup2(log, STDOUT_FILENO)`; `dup2(log, STDERR_FILENO)`; `dup2(open("/dev/null"), STDIN_FILENO)`.
+2. log path: `--server-log` (`open(O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600)`), else `zweipunkt-<pid>.log` in the directory of the default socket (§2.12) with `--server-default-socket`, else in an absolute `XDG_RUNTIME_DIR` (both: `unlink`, then `open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600)`), and where there is neither or that open fails, `mkstemps("/tmp/zweipunkt-<pid>-XXXXXX.log")`, whose name nobody can tell beforehand. A log that cannot be opened fails the start with `Unable to open the log PATH: REASON` on stderr and to a waiting starter; `dup2(log, STDOUT_FILENO)`; `dup2(log, STDERR_FILENO)`; `dup2(open("/dev/null"), STDIN_FILENO)`.
 3. `signal(SIGPIPE, SIG_IGN)` so a dead reader shows up as `EPIPE` on write, handled as disconnect.
 
 It must run before `launch_services()` (helpers inherit fds) and before any `outln` — the
@@ -243,12 +247,12 @@ runs. The log path is sent in `welcome` as `log` (8.12).
 - Startup: `EmacsServer::create(theme, options)` builds the transport; stdio starts in "connected, awaiting hello"; socket starts listening. If `options.urls` is non-empty, the view is created at once with `window_width/height` and `device_pixel_ratio` from the options and `load(urls.first())`.
 - One server per socket path. A path that does not fit `sockaddr_un.sun_path` (103 bytes
   and the terminating NUL on macOS, 107 on Linux) or is empty is refused while the options
-  are parsed: `Runtime error: The Emacs socket path is longer than a Unix socket address
+  are parsed: `Runtime error: The socket path is longer than a Unix socket address
   can hold`, exit 1. `take_over_stdio` listens on the socket before it opens the log, so a
   server that cannot have the socket leaves the log of the one that has it alone, and its
   error goes to stderr. When the path exists, the server connects to it: a connection that
   succeeds means another server listens there, and the start fails with `Another server
-  already listens on the Emacs socket path`; a refused one means a stale socket, which is
+  already listens on the socket path`; a refused one means a stale socket, which is
   removed; a path that is not a socket is left alone and the start fails. Two servers that
   start on one path at once take turns: each holds an exclusive `flock` on `PATH.lock`
   (created 0600 with `O_NOFOLLOW`) from the check until it listens, and then removes that
@@ -367,7 +371,7 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
 
 ### 2.10 Views
 
-`EmacsServer` holds up to `--emacs-max-views=N` views (1 to 64, default 16; another
+`EmacsServer` holds up to `--server-max-views=N` views (1 to 64, default 16; another
 number stops the server from starting), announced as `welcome.max_views`. `create_view`
 beyond that is answered with `error` echoing `request`. View ids count up from 1 and are
 never reused. Each `EmacsWebView` is a `HeadlessWebView` of its own tab, so it has its own
@@ -458,7 +462,7 @@ announces a new one to the next client.
   again), `views-turns.txt` (frames of one view not acknowledged, and hiding, closing and
   a crash in the middle of its bands, a view its page closes), `views-shm.txt` (names per
   view, a hidden view's new segment, `shm_failed` for one view), `views-shm-failed.txt`,
-  `views-shared.txt` (cookies and storage over HTTP), bad `--emacs-max-views`, a flood of
+  `views-shared.txt` (cookies and storage over HTTP), bad `--server-max-views`, a flood of
   `create_view` with the WebContent processes and segments left after closing,
   `views-detach.txt` / `views-reattach.txt`, and `views-encodings-a.txt`, `-b.txt`, `-c.txt`
   (clients with and without shared memory and zstd, one after another).
@@ -512,11 +516,11 @@ URL in it, so that `state` has `loading` true.
 
 ### 2.12 Background start and the default socket
 
-`--emacs-default-socket` is `--emacs-socket` with the default path, the checks of its
-directory below and the default log in that directory; `--emacs-socket` naming the same
-path gets neither. It needs `--headless=emacs`, and the two socket options cannot be given
-together. The default path is `$XDG_RUNTIME_DIR/ladybird-emacs.sock` when
-`XDG_RUNTIME_DIR` starts with `/`, and `$TMPDIR/ladybird-emacs-<uid>/ladybird-emacs.sock`
+`--server-default-socket` is `--server-socket` with the default path, the checks of its
+directory below and the default log in that directory; `--server-socket` naming the same
+path gets neither. It needs `--headless=server`, and the two socket options cannot be given
+together. The default path is `$XDG_RUNTIME_DIR/zweipunkt.sock` when
+`XDG_RUNTIME_DIR` starts with `/`, and `$TMPDIR/zweipunkt-<uid>/zweipunkt.sock`
 otherwise, with `/tmp` for a `TMPDIR` that does not start with `/` (unset, empty or
 relative) and `<uid>` the numeric real user id. Trailing slashes of `XDG_RUNTIME_DIR` and
 `TMPDIR` are dropped (`EmacsTransport::default_socket_path()`).
@@ -531,17 +535,17 @@ and, when that made the directory, `chmod(dir, 0700)` against the umask (an `EEX
 fine), `lstat`s the directory and fails when it is a symbolic link (`is a symbolic link`),
 not a directory (`exists and is not a directory`), not owned by `getuid()` (`belongs to
 another user`), or has any of the bits `077` set (`grants permissions to its group or
-others`). Each message starts with `The directory of the default Emacs socket`. A failure,
-also of `stat` or `mkdir`, is reported as `Unable to use DIR for the default Emacs socket:
+others`). Each message starts with `The directory of the default socket`. A failure,
+also of `stat` or `mkdir`, is reported as `Unable to use DIR for the default socket:
 REASON`, and a default socket path that does not fit, in `XDG_RUNTIME_DIR` too, as `Unable
-to use PATH as the default Emacs socket: REASON`, on stderr and to a waiting starter. A
+to use PATH as the default socket: REASON`, on stderr and to a waiting starter. A
 directory that fails is left as it is. The server does not remove the directory when it
 exits. The lock file `PATH.lock` and the default log are next to the socket, inside the
 directory. Access control lists are not checked: on macOS, a parent with an inheritable
 ACL that lets others add or delete entries gives a directory of mode 0700 that they can
 change; the default per-user `TMPDIR` has none.
 
-`--emacs-background` needs `--headless=emacs` and one of the two socket options. A server
+`--server-background` needs `--headless=server` and one of the two socket options. A server
 started with it runs in a session of its own, with no controlling terminal and its
 standard streams away from the caller, so that a server Emacs starts with `call-process`
 outlives Emacs and gets neither the `SIGHUP` of a terminal nor the signals sent to the
@@ -552,24 +556,24 @@ caller's process group:
    ends it moves above descriptor 2, and spawns its own executable
    (`Core::System::current_executable_path()`, the `Hub`) with the same arguments through
    `Core::Process::spawn` with `new_session`, stdin, stdout and stderr on `/dev/null`, the
-   write end of the pipe as descriptor N, and `LADYBIRD_EMACS_STARTER_FD=N` in its
+   write end of the pipe as descriptor N, and `ZWEIPUNKT_STARTER_FD=N` in its
    environment. It closes its write end and reads the pipe.
-2. The server takes `LADYBIRD_EMACS_STARTER_FD` out of its environment before it parses
+2. The server takes `ZWEIPUNKT_STARTER_FD` out of its environment before it parses
    the options, so no helper sees it and the server does not start another one, and
-   fails unless the value is a descriptor above 2 and `--emacs-background` is given. It
+   fails unless the value is a descriptor above 2 and `--server-background` is given. It
    makes the descriptor close-on-exec and `F_SETNOSIGPIPE` where there is one, and goes on
    as a socket server in the foreground would. Its messages on the pipe end in a NUL,
    which no path or error message contains: `log PATH` once it listens and has opened the
    log, then `ready` after `EmacsServer::create` returned, or `error Unable to start the
-   Emacs server: REASON` for an error from `initialize` or `EmacsServer::create`; then it
+   server: REASON` for an error from `initialize` or `EmacsServer::create`; then it
    closes the pipe.
-3. The starting process exits 0 after `ready`, with `Ladybird logs to PATH` on stderr and
+3. The starting process exits 0 after `ready`, with `zweipunkt logs to PATH` on stderr and
    nothing on stdout. After `error` it prints the reason on stderr and exits 1. At end of
    file without either, the server has ended otherwise, for example by a crash; the
-   starting process waits for it and prints `The Emacs server ended with status N before
+   starting process waits for it and prints `The server ended with status N before
    it accepted connections`, with `, see LOG` when the log line came, and exits 1. A
    server that has said neither after 60 s is sent `SIGTERM`, and the starting process
-   prints `The Emacs server did not start within 60 s and was stopped` (with `, see LOG`)
+   prints `The server did not start within 60 s and was stopped` (with `, see LOG`)
    and exits 1.
 
 So a client can connect as soon as the start exits 0. The server is not the starter's
@@ -584,20 +588,20 @@ a child of `fork()` may only call async-signal-safe functions until it calls `ex
 - **Check:** `tools/checks/background.sh` (run.sh name `background`): the start returns
   with its streams closed and the socket accepts a connection at once; the server leads a
   session of its own and answers `ping`; a second start, in the background and in the
-  foreground with the same `--emacs-log`, fails with `already listens` and leaves the
+  foreground with the same `--server-log`, fails with `already listens` and leaves the
   first server its socket and its log; a stale socket is replaced; a start waits while
   another process holds `PATH.lock` and goes on once it is released, and gives up with
   `still starting` when the lock is held for 13 s; a start with `-- about:blank` leaves
-  one server; a start without `--emacs-log` and `XDG_RUNTIME_DIR` names a log
-  `/tmp/ladybird-emacs-<pid>-XXXXXX.log` of mode 0600, and so does one with an
+  one server; a start without `--server-log` and `XDG_RUNTIME_DIR` names a log
+  `/tmp/zweipunkt-<pid>-XXXXXX.log` of mode 0600, and so does one with an
   `XDG_RUNTIME_DIR` that is missing when the log is opened; with an existing
   `XDG_RUNTIME_DIR` a server on a socket and one over stdio log there, mode 0600; a path
   of 120 bytes fails in the background and in the foreground; the reason a log cannot be
-  opened, naming it, reaches the start, and the socket is gone; `--emacs-background`
-  without a socket or without `--headless=emacs` fails, and so does
-  `--emacs-default-socket` without `--headless=emacs`, which makes no directory;
-  `--emacs-default-socket` with `XDG_RUNTIME_DIR` (trailing slash) logs to
-  `$XDG_RUNTIME_DIR/ladybird-emacs-<pid>.log`; with an empty `XDG_RUNTIME_DIR` and a
+  opened, naming it, reaches the start, and the socket is gone; `--server-background`
+  without a socket fails, and so do `--server-background`, `--server-default-socket`
+  (makes no directory) and `--server-socket-activation` without `--headless=server`;
+  `--server-default-socket` with `XDG_RUNTIME_DIR` (trailing slash) logs to
+  `$XDG_RUNTIME_DIR/zweipunkt-<pid>.log`; with an empty `XDG_RUNTIME_DIR` and a
   `TMPDIR` in `/tmp` (trailing slash) it makes the directory with mode 0700 and logs there
   (mode 0600), and starts again with that directory there and a relative `XDG_RUNTIME_DIR`
   (in a directory of the check, as Ladybird keeps other files in `XDG_RUNTIME_DIR`); a
@@ -615,14 +619,14 @@ a child of `fork()` may only call async-signal-safe functions until it calls `ex
 
 ### 2.13 Socket activation
 
-`--emacs-socket-activation` serves the client on a listening socket that the process is
+`--server-socket-activation` serves the client on a listening socket that the process is
 handed instead of one it binds, so that systemd or launchd starts the server on the first
-connection. It needs `--headless=emacs` and goes with neither `--emacs-socket`,
-`--emacs-default-socket` nor `--emacs-background`; each of these is refused while the
+connection. It needs `--headless=server` and goes with neither `--server-socket`,
+`--server-default-socket` nor `--server-background`; each of these is refused while the
 options are parsed, before the default socket's directory is made. The units that start it
-are `contrib/systemd/ladybird-emacs.socket` and `.service` in the client repository: the
-socket unit listens on `%t/ladybird-emacs.sock`, which is the default socket
-`$XDG_RUNTIME_DIR/ladybird-emacs.sock` (§2.12) of the user's systemd instance, with
+are `contrib/systemd/zweipunkt.socket` and `.service` in the client repository: the
+socket unit listens on `%t/zweipunkt.sock`, which is the default socket
+`$XDG_RUNTIME_DIR/zweipunkt.sock` (§2.12) of the user's systemd instance, with
 `SocketMode=0600`.
 
 `take_over_stdio` takes the socket where a socket server would bind
@@ -652,18 +656,18 @@ no log:
    reported as the call and its errno.
 4. It makes the descriptor non-blocking and close-on-exec, so no helper inherits it.
 
-Each failure is `Unable to take the socket handed to the Emacs server: REASON` on stderr,
+Each failure is `Unable to take the socket handed to the server: REASON` on stderr,
 exit 1. The server binds nothing and takes no `PATH.lock`; the socket file belongs to
 whoever made the socket, so the server neither changes its mode nor removes it on exit, and
 after the server ends systemd listens on it again. The server goes on as a socket server
-does: `Ladybird logs to PATH` on stderr (the journal under systemd), and without
-`--emacs-log` the log is `ladybird-emacs-<pid>.log` in an absolute `XDG_RUNTIME_DIR`, else
+does: `zweipunkt logs to PATH` on stderr (the journal under systemd), and without
+`--server-log` the log is `zweipunkt-<pid>.log` in an absolute `XDG_RUNTIME_DIR`, else
 the one in `/tmp` (§2.6). Connections made before `EmacsServer::create` wait in the backlog,
 including the one that had the server started.
 
 No LaunchAgent is shipped: launchd cannot expand `$TMPDIR` in `SockPathName` and does not
 create a missing directory for it, so a plist for the default socket in
-`$TMPDIR/ladybird-emacs-UID` names a path fixed when it is written, in a directory that
+`$TMPDIR/zweipunkt-UID` names a path fixed when it is written, in a directory that
 has to exist whenever launchd loads the agent. A server that launchd starts is its own
 responsible process for the macOS privacy checks: at startup
 `FileDownloader::restore_persisted_downloads` opens the downloads directory, which for
@@ -675,16 +679,16 @@ responsible process for the macOS privacy checks: at startup
   `LISTEN_PID` to its own pid and `exec`s the server. A client that connects at once gets
   its `pong`; by `lsof` the server holds the socket at descriptor 3; the socket keeps its
   inode and has no lock file next to it; the server names its log
-  `$XDG_RUNTIME_DIR/ladybird-emacs-<pid>.log`, mode 0600; its helper processes have no
+  `$XDG_RUNTIME_DIR/zweipunkt-<pid>.log`, mode 0600; its helper processes have no
   `LISTEN_` variable in the environment `ps eww` shows and, by `lsof`, not the socket;
   after `SIGTERM` the socket file is still there with its inode and refuses connections.
   Refused, each with its reason, with exit 1, no log and the launcher's socket unchanged:
   no variables (on macOS through `launch_activate_socket`), a `LISTEN_PID` of the parent
   or missing, `LISTEN_FDS=2`, no descriptor 3, a file, a pipe, a datagram Unix socket, a
   TCP socket, a connected socket and one that is not bound; a bound socket that does not
-  listen yet is refused on Linux and served on macOS. `--emacs-socket-activation` with
-  `--headless=text`, `--emacs-socket`, `--emacs-default-socket` (makes no directory) or
-  `--emacs-background` is refused. launchd itself is not covered.
+  listen yet is refused on Linux and served on macOS. `--server-socket-activation` with
+  `--server-socket`, `--server-default-socket` (makes no directory) or
+  `--server-background` is refused. launchd itself is not covered.
 
 ## 3. Input mapping
 
@@ -775,9 +779,9 @@ Build with `./Meta/ladybird.py build Hub` (section 5) unless a unit test is name
 ### T1 — Build plumbing and option skeleton (small)
 
 Files: `vcpkg.json`, `Meta/CMake/check_for_dependencies.cmake`, `Libraries/LibWebView/CMakeLists.txt`,
-`Options.h`, `Application.cpp`, `Forward.h`. Add `HeadlessMode::Emacs`, `--emacs-socket`,
-`--emacs-log`, the zstd dependency, empty `Emacs*.cpp` files compiled in.
-Check: `./Meta/ladybird.py build Hub` succeeds; `Build/release/bin/Ladybird --headless=emacs about:blank`
+`Options.h`, `Application.cpp`, `Forward.h`. Add `HeadlessMode::Server`, `--server-socket`,
+`--server-log`, the zstd dependency, empty `Emacs*.cpp` files compiled in.
+Check: `./Meta/ladybird.py build` succeeds; `zweipunkt about:blank` (§5 says where it is)
 exits with a clear "not implemented" error rather than the "exactly one URL" error; `--headless=bogus` still fails as before.
 
 ### T2 — `EmacsProtocol` framing, JSON, tables (medium)
@@ -826,7 +830,7 @@ public:
 ```
 
 Check (no Ladybird view needed yet): a temporary `main`-less check via the Python client
-in T9 is simplest; until then, build and run `Build/release/bin/Ladybird --headless=emacs` with
+in T9 is simplest; until then, build and run `zweipunkt` with
 T4's stub that answers `hello` with `welcome{views:[]}` and `ping` with `pong`:
 `printf` a hand-built record from Python (`struct.pack('<IB', len(p) + 1, 1) + p`) into the
 process and see `welcome` come back on stdout while the log file receives Ladybird's stderr.
@@ -854,7 +858,7 @@ private:
 };
 ```
 
-Check: Python client (T9, `--no-view`) connects over stdio and over `--emacs-socket=/tmp/l.sock`,
+Check: Python client (T9, `--no-view`) connects over stdio and over `--server-socket=/tmp/l.sock`,
 gets `welcome` with `views:[]`, `ping`→`pong`; a second socket client gets `welcome` and the
 first reads `replaced` then EOF; `kill -TERM` removes `/tmp/l.sock`; `ls -l` shows mode 0600.
 
@@ -935,7 +939,7 @@ Check: every acceptance check above is expressible as a `--script`; keep the scr
 
 ### T10 — Polish (small)
 
-`Documentation/` mention in the `--headless` help string only (upstream docs are not ours to extend in this plan); log one line per connection with peer kind; make sure `Ladybird --headless=emacs` without client stays idle at ~0 % CPU (no busy notifier).
+`Documentation/` mention in the `--headless` help string only (upstream docs are not ours to extend in this plan); log one line per connection with peer kind; make sure `zweipunkt` without client stays idle at ~0 % CPU (no busy notifier).
 
 ## 5. Build and run
 
@@ -948,7 +952,7 @@ a working index (the `angle` port installs `ply`). On Linux (verified on Ubuntu 
 arm64 with clang 21): the package list of `Documentation/BuildInstructionsLadybird.md`
 plus `clang lld zstd rustup patchelf python3-pip`, `rustup toolchain install 1.98.0`, then
 `./Meta/ladybird.py build --cc clang --cxx clang++`; the binary is
-`Build/release/bin/ladybird`. A headless Linux machine needs no display and no
+`Build/release/bin/zweipunkt`. A headless Linux machine needs no display and no
 `--force-cpu-painting`; it needs fonts (`fonts-liberation2`). From
 `/Users/daniel/src/ladybird`:
 
@@ -960,25 +964,23 @@ ninja -C Build/release Hub ladybird # equivalent
 Build/release/bin/TestLibWebView --suite TestEmacsProtocol
 ```
 
-Run (the `ladybird` launcher `execv`s the hub, `ladybird-hub`; running that directly is equivalent):
+Run (`zweipunkt`, `UI/Zweipunkt/main.cpp`, `execv`s the hub, `ladybird-hub`, with `--headless=server` before its own arguments):
 
 ```sh
 # macOS
-./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird --headless=emacs https://ladybird.dev
-./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird-hub --headless=emacs --emacs-socket=/tmp/ladybird.sock
-./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird --headless=emacs --emacs-default-socket --emacs-background
+./Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt https://ladybird.dev
+./Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt --server-socket=/tmp/ladybird.sock
+./Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt --server-default-socket --server-background
 # Linux
-./Build/release/bin/ladybird --headless=emacs https://ladybird.dev
-./Build/release/libexec/ladybird-hub --headless=emacs --emacs-socket=/tmp/ladybird.sock
-./Build/release/bin/ladybird --headless=emacs --emacs-default-socket --emacs-background
-# Through ladybird.py (arguments after the target pass through)
-./Meta/ladybird.py run ladybird --headless=emacs --device-pixel-ratio 2 https://ladybird.dev
+./Build/release/bin/zweipunkt https://ladybird.dev
+./Build/release/bin/zweipunkt --server-socket=/tmp/ladybird.sock
+./Build/release/bin/zweipunkt --server-default-socket --server-background
 # Test client
-python3 -I /Users/daniel/src/dakra/ladybird/tools/ladybird-client.py --server ./Build/release/bin/ladybird --url https://ladybird.dev --png /tmp/out.png --dump
+python3 -I /Users/daniel/src/dakra/ladybird/tools/ladybird-client.py --server PATH/TO/zweipunkt --url https://ladybird.dev --png /tmp/out.png --dump
 ```
 
 Do not use `open -W … Ladybird.app` for the stdio transport (`open` does not pass stdin).
-Log: `--emacs-log=PATH`, else as in §2.6; also reported in `welcome.log`.
+Log: `--server-log=PATH`, else as in §2.6; also reported in `welcome.log`.
 Existing options that apply: `--window-width/--window-height` (initial view when a URL is given), `--device-pixel-ratio`, `--force-cpu-painting`, `--disable-sandbox`, `--profile-path`.
 
 ## 6. Risks and open questions

@@ -3,7 +3,7 @@
 ;; Copyright (c) 2026 Daniel Kraus <daniel@kraus.my>
 
 ;; Author: Daniel Kraus <daniel@kraus.my>
-;; URL: https://github.com/dakra/ladybird
+;; URL: https://github.com/dakra/ladybird.el
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; This file is NOT part of GNU Emacs.
@@ -54,14 +54,14 @@
   :group 'web
   :prefix "ladybird-")
 
-(defcustom ladybird-program "ladybird"
-  "Program of the local Ladybird server.
-`ladybird-start-server' runs it with --emacs-default-socket and
---emacs-background, as a server on the default socket that outlives
+(defcustom ladybird-program "zweipunkt"
+  "Program of the local server.
+`ladybird-start-server' runs it with --server-default-socket and
+--server-background, as a server on the default socket that outlives
 Emacs, see `ladybird-default-socket'.  When nothing usable accepts
 connections there and `ladybird-autostart-server' leads to no such
-server, the local server is PROGRAM --headless=emacs, which talks
-over its standard input and output and ends with Emacs."
+server, the local server is the program without these options, which
+talks over its standard input and output and ends with Emacs."
   :type 'string)
 
 (defcustom ladybird-program-arguments nil
@@ -285,16 +285,15 @@ It is nil when VARIABLE is unset, empty or not an absolute file name."
 
 (defun ladybird-default-socket ()
   "Return the path of the default socket of a local server.
-It is ladybird-emacs.sock in the directory XDG_RUNTIME_DIR names
-when that is set to an absolute file name, else in the directory
-ladybird-emacs-UID of TMPDIR, or of /tmp when TMPDIR is not an
-absolute file name, UID being the real user id.  The server makes
-that directory with mode 0700."
+It is zweipunkt.sock in the directory XDG_RUNTIME_DIR names when that is
+set to an absolute file name, else in the directory zweipunkt-UID of
+TMPDIR, or of /tmp when TMPDIR is not an absolute file name, UID being
+the real user id.  The server makes that directory with mode 0700."
   (concat (or (ladybird--absolute-directory "XDG_RUNTIME_DIR")
-              (format "%s/ladybird-emacs-%d"
+              (format "%s/zweipunkt-%d"
                       (or (ladybird--absolute-directory "TMPDIR") "/tmp")
                       (user-real-uid)))
-          "/ladybird-emacs.sock"))
+          "/zweipunkt.sock"))
 
 (defun ladybird--private-directory-p (directory)
   "Return non-nil if DIRECTORY is a directory only this user can use.
@@ -462,9 +461,8 @@ before."
 (defun ladybird--server-command (endpoint)
   "Return the command line that reaches the server at the local or ssh ENDPOINT.
 It runs the server, or connects to its socket when an ssh ENDPOINT has a :path."
-  (let ((arguments (append (list "--headless=emacs")
-                           (or (plist-get endpoint :args)
-                               ladybird-program-arguments))))
+  (let ((arguments (or (plist-get endpoint :args)
+                       ladybird-program-arguments)))
     (pcase (plist-get endpoint :kind)
       ('local
        (or (plist-get endpoint :command)

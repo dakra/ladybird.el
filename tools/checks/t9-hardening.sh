@@ -21,10 +21,10 @@ file-mode "\$last.path" 600
 remove "\$last.path"
 SCRIPT
 }
-screenshot_script "path~=$WORK/run/ladybird-emacs-" "path~=-screenshot-1.png"
+screenshot_script "path~=$WORK/run/zweipunkt-" "path~=-screenshot-1.png"
 XDG_RUNTIME_DIR="$WORK/run" "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page dialogs.html)" \
     --script "$WORK/screenshot.txt" || fail "screenshot in XDG_RUNTIME_DIR"
-screenshot_script "path~=/tmp/ladybird-emacs-" "path~=-screenshot-1-"
+screenshot_script "path~=/tmp/zweipunkt-" "path~=-screenshot-1-"
 XDG_RUNTIME_DIR= "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page dialogs.html)" \
     --script "$WORK/screenshot.txt" || fail "screenshot in /tmp"
 
@@ -34,11 +34,11 @@ SERVER_PID="${SERVER_PIDS[0]}"
 [ "$(stat -c %a "$WORK/server.log" 2>/dev/null || stat -f %Lp "$WORK/server.log")" = 600 ] || fail "log mode is not 0600"
 
 # A second server does not take the socket of one that answers, and a path that is not a socket is left alone.
-"$LADYBIRD" --headless=emacs --emacs-socket="$SOCKET" --emacs-log="$WORK/second.log" 2>"$WORK/second.err"
+"$LADYBIRD" --server-socket="$SOCKET" --server-log="$WORK/second.log" 2>"$WORK/second.err"
 [ $? -ne 0 ] || fail "a second server started on the same socket"
 grep -q "already listens" "$WORK/second.err" || fail "no clear error from the second server"
 echo "user data" > "$WORK/precious.txt"
-"$LADYBIRD" --headless=emacs --emacs-socket="$WORK/precious.txt" --emacs-log="$WORK/third.log" 2>/dev/null
+"$LADYBIRD" --server-socket="$WORK/precious.txt" --server-log="$WORK/third.log" 2>/dev/null
 [ $? -ne 0 ] || fail "a server started on a regular file"
 [ "$(cat "$WORK/precious.txt")" = "user data" ] || fail "the regular file was replaced"
 [ -S "$SOCKET" ] || fail "the first server's socket is gone"
@@ -87,7 +87,7 @@ SERVER_PIDS=()
 [ -e "$SOCKET" ] && fail "the socket outlived the server"
 
 # A server started with SIGHUP ignored, as under nohup, survives SIGHUP.
-(trap '' HUP; exec "$LADYBIRD" --headless=emacs --emacs-socket="$SOCKET" --emacs-log="$WORK/nohup.log" 2>/dev/null) &
+(trap '' HUP; exec "$LADYBIRD" --server-socket="$SOCKET" --server-log="$WORK/nohup.log" 2>/dev/null) &
 SERVER_PIDS=($!)
 for _ in $(seq 100); do [ -S "$SOCKET" ] && break; sleep 0.1; done
 kill -HUP "${SERVER_PIDS[0]}"

@@ -3,7 +3,7 @@
 ;; Copyright (c) 2026 Daniel Kraus <daniel@kraus.my>
 
 ;; Author: Daniel Kraus <daniel@kraus.my>
-;; URL: https://github.com/dakra/ladybird
+;; URL: https://github.com/dakra/ladybird.el
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; This file is NOT part of GNU Emacs.

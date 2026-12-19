@@ -1,0 +1,10 @@
+# Started by zweipunkt.socket on the first connection.  A command without a slash is looked up in
+# /usr/local/bin, /usr/bin and the like; give the full path of zweipunkt when it is elsewhere.
+
+[Unit]
+Description=zweipunkt, Ladybird pages for Emacs
+Requires=zweipunkt.socket
+After=zweipunkt.socket
+
+[Service]
+ExecStart=zweipunkt --server-socket-activation

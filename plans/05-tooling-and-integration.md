@@ -77,7 +77,7 @@ Each checkpoint names the tasks it needs and the command that proves it. Record 
 ```sh
 cd /Users/daniel/src/ladybird && ./Meta/ladybird.py build Hub   # first build: hours, tens of GiB
 python3 -I /Users/daniel/src/dakra/ladybird/tools/ladybird-client.py \
-  --server ./Build/release/bin/Ladybird.app/Contents/MacOS/ladybird \
+  --server ./Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt \
   --url https://ladybird.dev --viewport 1600x1000@2 --png /tmp/i1.png --dump
 ```
 
@@ -102,7 +102,7 @@ With dpr 2 (if M-T0 passed) the gradient is crisp at 1:1 device pixels.
 ### I3 — real page in Emacs, local (S-T6/T7, M-T5/T6, E-C2/C3)
 
 ```elisp
-(setq ladybird-program "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird")
+(setq ladybird-program "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt")
 M-x ladybird-browse-url RET https://ladybird.dev RET
 ```
 
@@ -116,9 +116,9 @@ should cost under 5 ms in the module.
 
 ```sh
 # detachable local session
-Ladybird --headless=emacs --emacs-socket=/tmp/ladybird.sock
+zweipunkt --server-socket=/tmp/ladybird.sock
 # remote over ssh, stdio
-(setq ladybird-hosts '(("devbox" . "ssh://devbox")))        ; make-process "ssh -T devbox Ladybird --headless=emacs"
+(setq ladybird-hosts '(("devbox" . "ssh://devbox")))        ; make-process "ssh -T devbox zweipunkt"
 # remote socket forwarded
 ssh -N -o StreamLocalBindUnlink=yes -L /tmp/devbox.sock:/tmp/ladybird.sock devbox
 (setq ladybird-hosts '(("devbox" . "/tmp/devbox.sock")))

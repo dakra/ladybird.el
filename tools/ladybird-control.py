@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the pages of a Ladybird Emacs server from a shell or an agent.
+"""Drive Ladybird pages on a zweipunkt server from a shell or an agent.
 
   ladybird-control.py [--socket PATH] [--name NAME] [--all-views] [--full]
                       [MESSAGE...]
@@ -24,7 +24,7 @@ less instead.
 
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
---emacs-default-socket listens.
+--server-default-socket listens.
 
 The tool lists and reaches the pages that were opened under its name, by it or
 by a page of those, and no others: a page that the server's user opened is an
@@ -40,7 +40,7 @@ and prints the path of its socket, which --socket takes.  The server runs on
 after the command, in a directory that it alone uses, until --stop-server with
 that path ends it and removes the directory.  What its pages download is in
 "downloads" in that directory, and goes with it.  The program is that of the
-environment variable LADYBIRD, or ladybird in PATH.
+environment variable LADYBIRD, or zweipunkt in PATH.
 
 An answer about a page that is open has its "url" and "title", whether it is
 "loading", the "dialog" that is open in it or null, the "status" or
@@ -359,9 +359,9 @@ def end(server):
 
 def start_server():
     """Start a server in a directory of its own and print the path of its socket."""
-    program = os.environ.get("LADYBIRD") or shutil.which("ladybird")
+    program = os.environ.get("LADYBIRD") or shutil.which("zweipunkt")
     if not program:
-        sys.exit("ladybird-control.py: no Ladybird to start: set LADYBIRD to the program, or have ladybird in PATH")
+        sys.exit("ladybird-control.py: no server to start: set LADYBIRD to the program, or have zweipunkt in PATH")
     directory = tempfile.mkdtemp(prefix=SERVER_DIRECTORY)
     path = os.path.join(directory, SERVER_SOCKET)
     server = None
@@ -369,8 +369,8 @@ def start_server():
         os.mkdir(f"{directory}/downloads")
         # The program returns once its server, in a session of its own, accepts connections.
         started = subprocess.run(
-            [program, "--headless=emacs", f"--emacs-socket={path}", "--emacs-background",
-             f"--emacs-log={directory}/server.log", "--profile-path", f"{directory}/profile"],
+            [program, f"--server-socket={path}", "--server-background",
+             f"--server-log={directory}/server.log", "--profile-path", f"{directory}/profile"],
             env={**os.environ, "XDG_DATA_HOME": f"{directory}/data", "XDG_DOWNLOAD_DIR": f"{directory}/downloads"},
             stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=90)

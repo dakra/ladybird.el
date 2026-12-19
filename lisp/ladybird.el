@@ -3,7 +3,7 @@
 ;; Copyright (c) 2026 Daniel Kraus <daniel@kraus.my>
 
 ;; Author: Daniel Kraus <daniel@kraus.my>
-;; URL: https://github.com/dakra/ladybird
+;; URL: https://github.com/dakra/ladybird.el
 ;; Version: 0.1.0
 ;; Package-Requires: ((emacs "32.1"))
 ;; Keywords: comm, hypermedia
@@ -2144,8 +2144,8 @@ prefix argument only this buffer."
 ;;;###autoload
 (defun ladybird-start-server ()
   "Start this machine's server on the default socket, in the background.
-The server is `ladybird-program' with --emacs-default-socket and
---emacs-background: it runs in a session of its own and keeps its
+The server is `ladybird-program' with --server-default-socket and
+--server-background: it runs in a session of its own and keeps its
 pages when Emacs exits.  This waits until the socket accepts
 connections; \\[keyboard-quit] stops only the waiting, and the echo
 area tells how the start ended.  When the server cannot start, and
@@ -2162,7 +2162,7 @@ Return the socket, see `ladybird-default-socket'."
     (if (ladybird--socket-live-p socket)
         (message "%s" (ladybird--started-message socket nil))
       (let* ((command (append (ladybird--server-command '(:kind local))
-                              '("--emacs-default-socket" "--emacs-background")))
+                              '("--server-default-socket" "--server-background")))
              (read-process-output-max (* 1024 1024))
              (stderr (ladybird--stderr-process))
              (output "")
@@ -2245,7 +2245,7 @@ output stay."
            (format "ladybird: started a server on %s" socket)
          (format "ladybird: a server runs on %s already" socket))
        (if (and (eql status 0) line
-                (string-match "\\`Ladybird logs to \\(.+\\)" line))
+                (string-match "\\`zweipunkt logs to \\(.+\\)" line))
            (format ", logging to %s" (match-string 1 line))
          "")
        (pcase pages

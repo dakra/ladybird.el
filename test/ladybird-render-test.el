@@ -4048,7 +4048,7 @@ with no server on %s its pages end with Emacs" (ladybird-default-socket))))
              (ladybird-program-arguments nil)
              (ladybird-program
               (ladybird-render-test-program
-               "echo 'Ladybird logs to /tmp/l.log' >&2"))
+               "echo 'zweipunkt logs to /tmp/l.log' >&2"))
              (processes (length (process-list)))
              (accept (symbol-function 'accept-process-output)))
         (unwind-protect
@@ -4080,7 +4080,7 @@ logging to /tmp/l.log" path))))
               (ladybird-render-test-program
                (format "printf '%%s\\n' \"$@\" > %s
 sleep 0.3
-echo 'Ladybird logs to /tmp/l.log' >&2"
+echo 'zweipunkt logs to /tmp/l.log' >&2"
                        arguments)))
              (processes (length (process-list))))
         (unwind-protect
@@ -4093,20 +4093,20 @@ echo 'Ladybird logs to /tmp/l.log' >&2"
                                    (format "ladybird: started a server on %s, \
 logging to /tmp/l.log" path))))
               (with-current-buffer ladybird--stderr-buffer
-                (should (string-suffix-p "Ladybird logs to /tmp/l.log\n"
+                (should (string-suffix-p "zweipunkt logs to /tmp/l.log\n"
                                          (buffer-string))))
               (should (equal (with-temp-buffer
                                (insert-file-contents arguments)
                                (split-string (buffer-string) "\n" t))
-                             '("--headless=emacs" "--x" "--emacs-default-socket"
-                               "--emacs-background")))
+                             '("--x" "--server-default-socket"
+                               "--server-background")))
               (should (= (length (process-list)) processes))
               ;; A start that fails names the last line of its stderr.
               (delete-file ladybird-program)
               (setq ladybird-program
                     (ladybird-render-test-program
                      "echo 'Starting' >&2
-echo 'Unable to start the Emacs server: no room' >&2
+echo 'Unable to start the server: no room' >&2
 sleep 0.4
 exit 1"))
               ;; What another server writes meanwhile is not its reason.
@@ -4117,7 +4117,7 @@ exit 1"))
                                (insert "Another server's line\n"))))
               (should (equal (cadr (should-error (ladybird-start-server)))
                              (format "Cannot start a server on %s: Unable to start \
-the Emacs server: no room (see buffer \" *ladybird-stderr*\")" path)))
+the server: no room (see buffer \" *ladybird-stderr*\")" path)))
               (should (= (length (process-list)) processes))
               ;; A server on the socket already is left as it is.
               (delete-file arguments)
@@ -4151,7 +4151,7 @@ the Emacs server: no room (see buffer \" *ladybird-stderr*\")" path)))
               (setq ladybird-program
                     (ladybird-render-test-program
                      (format "sleep 0.4
-echo 'Ladybird logs to /tmp/l.log' >&2
+echo 'zweipunkt logs to /tmp/l.log' >&2
 touch %s" arguments)))
               (should (equal
                        (ladybird-render-test-messages
@@ -6644,7 +6644,7 @@ running until it is stopped where it runs")))
     (ladybird-test-run-timer (ladybird--conn-timer conn))
     (setq ladybird-test-sent nil)
     (ladybird-test-receive
-     conn `((log . "/tmp/ladybird-emacs-777.log")
+     conn `((log . "/tmp/zweipunkt-777.log")
             ,@(assq-delete-all
                'log (ladybird-test-welcome
                      '(((view . 1) (url . "mock://theirs") (title . "Theirs")))))))

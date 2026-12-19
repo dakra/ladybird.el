@@ -310,14 +310,14 @@ They are the values of XDG_RUNTIME_DIR and TMPDIR, nil for unset."
     (ladybird-default-socket)))
 
 (ert-deftest ladybird-conn-test-default-socket ()
-  (let ((name (format "ladybird-emacs-%d/ladybird-emacs.sock" (user-real-uid))))
+  (let ((name (format "zweipunkt-%d/zweipunkt.sock" (user-real-uid))))
     (should (equal (ladybird-test-default-socket "/run/user/1000" "/var/tmp")
-                   "/run/user/1000/ladybird-emacs.sock"))
+                   "/run/user/1000/zweipunkt.sock"))
     (should (equal (ladybird-test-default-socket "/run/user/1000/" nil)
-                   "/run/user/1000/ladybird-emacs.sock"))
+                   "/run/user/1000/zweipunkt.sock"))
     (should (equal (ladybird-test-default-socket "/run/user/1000//" nil)
-                   "/run/user/1000/ladybird-emacs.sock"))
-    (should (equal (ladybird-test-default-socket "/" nil) "/ladybird-emacs.sock"))
+                   "/run/user/1000/zweipunkt.sock"))
+    (should (equal (ladybird-test-default-socket "/" nil) "/zweipunkt.sock"))
     (should (equal (ladybird-test-default-socket "" "/var/tmp")
                    (concat "/var/tmp/" name)))
     (should (equal (ladybird-test-default-socket nil "/var/tmp/")
@@ -414,7 +414,7 @@ function that makes a server listen on it."
            (ladybird-program "ladybird-no-such-program"))
       (unwind-protect
           (progn
-            (should (equal directory (format "%s/ladybird-emacs-%d"
+            (should (equal directory (format "%s/zweipunkt-%d"
                                              temporary (user-real-uid))))
             (make-directory directory)
             (set-file-modes directory #o700)
@@ -566,7 +566,7 @@ function that makes a server listen on it."
         (ladybird-program-arguments '("--a b"))
         (ladybird-ssh-program "ssh"))
     (should (equal (cdr (ladybird--server-command '(:kind local)))
-                   '("--headless=emacs" "--a b")))
+                   '("--a b")))
     (should (equal (ladybird--server-command '(:kind local :command ("x" "y")))
                    '("x" "y")))
     (should (equal (ladybird--server-command
@@ -577,11 +577,10 @@ function that makes a server listen on it."
                    '("ssh" "-T" "-W" "/a\\:b\\\\c" "box")))
     (should (equal (ladybird--server-command '(:kind ssh :host "me@box" :port 22))
                    '("ssh" "-T" "-p" "22" "me@box" "exec" "sh"
-                     "--headless\\=emacs" "--a\\ b")))
+                     "--a\\ b")))
     (should (equal (ladybird--server-command
                     '(:kind ssh :host "box" :program "/opt/lb" :args ("-v")))
-                   '("ssh" "-T" "box" "exec" "/opt/lb" "--headless\\=emacs"
-                     "-v")))))
+                   '("ssh" "-T" "box" "exec" "/opt/lb" "-v")))))
 
 
 ;;; A3: fake module
@@ -1057,11 +1056,11 @@ session.  A canvas of the first frame's size is attached to view 1."
       ;; Another server process: its log file has another name.
       (ladybird--drop conn)
       (ladybird-test-run-timer (ladybird--conn-timer conn))
-      (ladybird-test-receive conn (funcall welcome "/tmp/ladybird-emacs-4242.log"))
+      (ladybird-test-receive conn (funcall welcome "/tmp/zweipunkt-4242.log"))
       (should (ladybird--conn-server-changed conn))
       (ladybird--drop conn)
       (ladybird-test-run-timer (ladybird--conn-timer conn))
-      (ladybird-test-receive conn (funcall welcome "/tmp/ladybird-emacs-4242.log"))
+      (ladybird-test-receive conn (funcall welcome "/tmp/zweipunkt-4242.log"))
       (should-not (ladybird--conn-server-changed conn)))))
 
 (ert-deftest ladybird-conn-test-redial-unanswered ()

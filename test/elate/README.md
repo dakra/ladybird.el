@@ -54,7 +54,7 @@ them:
 ```sh
 test/elate/run-live.sh                                   # every scenario, every variant
 test/elate/run-live.sh -v stdio test/elate/live/scenarios/live-dialogs.json
-LADYBIRD_LIVE_SSH_HOST=devbox LADYBIRD_LIVE_REMOTE_PROGRAM=/opt/ladybird/bin/ladybird \
+LADYBIRD_LIVE_SSH_HOST=devbox LADYBIRD_LIVE_REMOTE_PROGRAM=/opt/zweipunkt/bin/zweipunkt \
     test/elate/run-live.sh -v ssh,forward
 ```
 
@@ -74,7 +74,7 @@ it starts, here and on the remote machine, have a profile of their own,
 the user's history.  Afterwards the runner stops the sessions, servers and ssh processes of its run and
 removes their sockets and temporary files, here and on the remote machine.  A server a
 scenario starts in the background on the default socket logs to a file in that
-directory (`--emacs-log`), so its command line names the run and it is found and stopped
+directory (`--server-log`), so its command line names the run and it is found and stopped
 by that.
 
 A variant says where the server is:
@@ -82,8 +82,8 @@ A variant says where the server is:
 | Variant | Server | Frames |
 |---|---|---|
 | `stdio` | local, started by the connection | shared memory |
-| `socket` | local, listening on a Unix socket (`--emacs-socket`) | shared memory |
-| `ssh` | on another machine, started by `ssh HOST PROGRAM --headless=emacs` | in the stream |
+| `socket` | local, listening on a Unix socket (`--server-socket`) | shared memory |
+| `ssh` | on another machine, started by `ssh HOST PROGRAM` | in the stream |
 | `forward` | on another machine, on a Unix socket that `ssh -L` forwards | in the stream, after the fallback from shared memory |
 
 The local variants are skipped when the local server is missing, the remote ones when
@@ -129,12 +129,12 @@ places, and `ladybird-live-color` reads a pixel through the module's test access
 | `live-find` | counting, stepping, case, the selection left by `C-g` |
 | `live-hints` | the list and its labels in the frames, cancelling, a button, a text field from command mode with user activation, a checkbox that takes the focus from it and brings command mode back, a link |
 | `live-viewport` | split, frame resize, a growing minibuffer, visibility, focus |
-| `live-pages` | two pages on one server painting their own canvases, a cookie set in one and read in the other, `C-c C-s`, a hidden animated page sending no frames and a full frame when shown again, `ladybird-new-page-display` (`selected-window`, `other-window`, `background`), killing a page while it animates, the limit (the server started with `--emacs-max-views=3`), and the pages coming back with `ladybird-connect` (`socket`, `forward`) |
-| `live-popups` | pages that pages open (the server started with `--emacs-max-views=3`): a link with `target=_blank` opening a page in the background that sees itself hidden, `C-c C-s`, the page closing its window, `window.open` with `window.opener` reaching the opener, a page closing itself at once, the limit giving `popup_blocked`, a hinted click opening a page |
+| `live-pages` | two pages on one server painting their own canvases, a cookie set in one and read in the other, `C-c C-s`, a hidden animated page sending no frames and a full frame when shown again, `ladybird-new-page-display` (`selected-window`, `other-window`, `background`), killing a page while it animates, the limit (the server started with `--server-max-views=3`), and the pages coming back with `ladybird-connect` (`socket`, `forward`) |
+| `live-popups` | pages that pages open (the server started with `--server-max-views=3`): a link with `target=_blank` opening a page in the background that sees itself hidden, `C-c C-s`, the page closing its window, `window.open` with `window.opener` reaching the opener, a page closing itself at once, the limit giving `popup_blocked`, a hinted click opening a page |
 | `live-events` | console, a popup blocked on a server that holds one page, a download saved in `ladybird-download-directory` and listed by `ladybird-downloads` (visited with `RET` from a server on this machine), clipboard, screenshot |
 | `live-lisp` | `ladybird-fill`, `ladybird-click` (a click of the user) and `ladybird-wait-for` from Lisp, one that times out, a screenshot of an element; `ladybird-screenshot` showing one, `ladybird-view-source`; the REPL: values, `TAB` completion, an error, console output above the prompt |
 | `live-socket` | a kept page found again, a page that `tools/ladybird-control.py` opens and closes attached meanwhile, a second client, a server restart (`socket`, `forward`) |
-| `live-session` | a server on the default socket, in the session's `XDG_RUNTIME_DIR` or the same directory on the remote machine (`socket`, `forward`): a batch Emacs that opens two pages and quits, starting the server in the background itself (`socket`) or using one that `ssh HOST Ladybird ... --emacs-background` started (`forward`); this Emacs finding the server and `M-x ladybird-attach` bringing the pages back with their history and without loading them again; `C-c C-d` asking and keeping the pages; `M-x ladybird-attach` and `C-c C-a` bringing them back one at a time; killing a buffer closing its page; `ladybird-stop-server` ending the server with its page and its processes (`socket`), or finding none on this machine's default socket (`forward`); the server, found by its `--emacs-log`, stopped afterwards |
+| `live-session` | a server on the default socket, in the session's `XDG_RUNTIME_DIR` or the same directory on the remote machine (`socket`, `forward`): a batch Emacs that opens two pages and quits, starting the server in the background itself (`socket`) or using one that `ssh HOST zweipunkt ... --server-background` started (`forward`); this Emacs finding the server and `M-x ladybird-attach` bringing the pages back with their history and without loading them again; `C-c C-d` asking and keeping the pages; `M-x ladybird-attach` and `C-c C-a` bringing them back one at a time; killing a buffer closing its page; `ladybird-stop-server` ending the server with its page and its processes (`socket`), or finding none on this machine's default socket (`forward`); the server, found by its `--server-log`, stopped afterwards |
 
 Every scenario ends with a check that each frame was acknowledged and none dropped.
 

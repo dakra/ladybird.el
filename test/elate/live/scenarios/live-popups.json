@@ -33,7 +33,7 @@
       "group": "setup"
     },
     {
-      "eval": "(progn (setq ladybird-live-server-arguments (list \"--emacs-max-views=3\")) (ladybird-live-start \"{{server}}\" \"popups.html\") t)",
+      "eval": "(progn (setq ladybird-live-server-arguments (list \"--server-max-views=3\")) (ladybird-live-start \"{{server}}\" \"popups.html\") t)",
       "timeout": 120
     },
     {

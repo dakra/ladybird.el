@@ -8,7 +8,7 @@
   "steps": [
     {"group": "setup"},
     {"eval": "(progn (setq ladybird-download-directory (if (member \"{{server}}\" (quote (\"ssh\" \"forward\"))) ladybird-live-remote-directory (make-temp-file \"ladybird-live-downloads\" t))) t)", "comment": "downloads go to a directory of the scenario, on the server's machine"},
-    {"eval": "(progn (setq ladybird-live-server-arguments (list \"--emacs-max-views=1\")) (ladybird-live-start \"{{server}}\" \"events.html\") t)", "timeout": 120, "comment": "a server that holds one page blocks the window the page opens"},
+    {"eval": "(progn (setq ladybird-live-server-arguments (list \"--server-max-views=1\")) (ladybird-live-start \"{{server}}\" \"events.html\") t)", "timeout": 120, "comment": "a server that holds one page blocks the window the page opens"},
     {"wait": "until", "pred": "(ladybird-live-page-p \"events\")", "timeout": 60},
 
     {"group": "console", "comment": "console output is collected once it is turned on"},

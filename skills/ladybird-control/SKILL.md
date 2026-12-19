@@ -1,6 +1,6 @@
 ---
 name: ladybird-control
-description: Work on a website in a real browser from the shell, with ladybird-control.py and a Ladybird server. It opens pages, reads them as an outline, clicks, fills in forms, presses keys, runs JavaScript, reads the console and takes screenshots. Use when a task needs a page as a browser shows it, such as testing or debugging a web app, checking what a user sees, or reading a site that needs JavaScript, and when asked to use Ladybird. Needs a Ladybird program. Not for pages that need the user's own logins, and not for what a plain HTTP request reads.
+description: Work on a website in a real browser from the shell, with ladybird-control.py and the Ladybird server zweipunkt. It opens pages, reads them as an outline, clicks, fills in forms, presses keys, runs JavaScript, reads the console and takes screenshots. Use when a task needs a page as a browser shows it, such as testing or debugging a web app, checking what a user sees, or reading a site that needs JavaScript, and when asked to use Ladybird. Needs the program zweipunkt. Not for pages that need the user's own logins, and not for what a plain HTTP request reads.
 ---
 
 # Pages in Ladybird, from the shell
@@ -24,8 +24,8 @@ python3 -I DIR/ladybird-control.py --start-server
 
 It prints the path of the server's socket.  Every command of yours is a process of its
 own, so write the path down and give it to each run of the tool as `--socket PATH`.  The
-program is that of `LADYBIRD`, or `ladybird` in `PATH`.  When the tool finds none, ask
-the user where it is; on macOS it is `Ladybird.app/Contents/MacOS/ladybird`.  "cannot
+program is that of `LADYBIRD`, or `zweipunkt` in `PATH`.  When the tool finds none, ask
+the user where it is; on macOS it is `Ladybird.app/Contents/MacOS/zweipunkt`.  "cannot
 connect to the server" with "No such file or directory" or "Connection refused" means
 that no server listens on the socket.
 

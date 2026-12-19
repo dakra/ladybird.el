@@ -36,9 +36,9 @@
 ;;
 ;; Environment:
 ;;
-;;   LADYBIRD_LIVE_PROGRAM         the local Ladybird program
+;;   LADYBIRD_LIVE_PROGRAM         the local server program
 ;;   LADYBIRD_LIVE_SSH_HOST        ssh destination of the remote machine
-;;   LADYBIRD_LIVE_REMOTE_PROGRAM  the Ladybird program there
+;;   LADYBIRD_LIVE_REMOTE_PROGRAM  the server program there
 ;;   LADYBIRD_LIVE_PYTHON          Python that runs serve.py here
 ;;   LADYBIRD_LIVE_REMOTE_PYTHON   Python that runs it on the remote machine
 ;;   LADYBIRD_LIVE_HOME            the home directory ssh uses, by default
@@ -83,15 +83,15 @@
 
 (defvar ladybird-live-program
   (or (getenv "LADYBIRD_LIVE_PROGRAM")
-      "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird")
-  "The local Ladybird program.")
+      "/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt")
+  "The local server program.")
 
 (defvar ladybird-live-ssh-host (getenv "LADYBIRD_LIVE_SSH_HOST")
   "The ssh destination of the remote machine, or nil.")
 
 (defvar ladybird-live-remote-program
-  (or (getenv "LADYBIRD_LIVE_REMOTE_PROGRAM") "ladybird")
-  "The Ladybird program on the remote machine.")
+  (or (getenv "LADYBIRD_LIVE_REMOTE_PROGRAM") "zweipunkt")
+  "The server program on the remote machine.")
 
 (defvar ladybird-live-python
   (or (getenv "LADYBIRD_LIVE_PYTHON")
@@ -251,8 +251,8 @@ It runs on the machine of the scenario's server."
     (delete-file ladybird-live-socket))
   (setq ladybird-live-server
         (make-process :name "ladybird-live-server" :buffer nil :noquery t
-                      :command (append (list ladybird-live-program "--headless=emacs"
-                                             "--emacs-socket" ladybird-live-socket)
+                      :command (append (list ladybird-live-program
+                                             "--server-socket" ladybird-live-socket)
                                        (ladybird-live--server-arguments))))
   (ladybird-live--wait (lambda () (file-exists-p ladybird-live-socket)) 30
                        "the server's socket"))
@@ -268,7 +268,7 @@ It runs on a terminal of its ssh, so it ends with that ssh."
                       :command (append (list ladybird-live-ssh "-tt"
                                              ladybird-live-ssh-host
                                              ladybird-live-remote-program
-                                             "--headless=emacs" "--emacs-socket"
+                                             "--server-socket"
                                              ladybird-live-remote-socket)
                                        (ladybird-live--server-arguments))))
   (ladybird-live--wait
@@ -376,7 +376,7 @@ Return the page buffer."
 
 (defconst ladybird-live-default-log (concat ladybird-live-runtime "/server.log")
   "Log of the server on the default socket, on the server's machine.
-Its --emacs-log names it, so its command line names this session.")
+Its --server-log names it, so its command line names this session.")
 
 (defun ladybird-live-start-default (variant)
   "Prepare VARIANT's server on the default socket, and the page server.
@@ -395,7 +395,7 @@ Either server logs to `ladybird-live-default-log'."
         ladybird-ssh-program ladybird-live-ssh
         ladybird-program ladybird-live-program
         ladybird-program-arguments (append (ladybird-live--server-arguments)
-                                           (list (concat "--emacs-log="
+                                           (list (concat "--server-log="
                                                          ladybird-live-default-log)))
         ladybird-autostart-server 'ask)
   (ladybird-live--http)
@@ -412,14 +412,13 @@ Either server logs to `ladybird-live-default-log'."
                        (format "mkdir -m 700 -p %s && XDG_RUNTIME_DIR=%s exec %s"
                                ladybird-live-runtime ladybird-live-runtime
                                (mapconcat #'shell-quote-argument
-                                          (append (list ladybird-live-remote-program
-                                                        "--headless=emacs")
+                                          (append (list ladybird-live-remote-program)
                                                   ladybird-program-arguments
-                                                  (list "--emacs-default-socket"
-                                                        "--emacs-background"))
+                                                  (list "--server-default-socket"
+                                                        "--server-background"))
                                           " "))))
          (error "The remote server did not start: %s" (buffer-string))))
-     (ladybird-live--forward (concat ladybird-live-runtime "/ladybird-emacs.sock"))
+     (ladybird-live--forward (concat ladybird-live-runtime "/zweipunkt.sock"))
      (setq ladybird-hosts (list (cons "live" ladybird-live-socket))
            ladybird-default-host "live"))
     (_ (error "Variant %S has no server on the default socket" variant)))
@@ -428,9 +427,9 @@ Either server logs to `ladybird-live-default-log'."
 (defun ladybird-live-default-pids ()
   "Return the process ids of the servers on the default socket of this scenario.
 They are the processes on the server's machine whose command line has
---headless=emacs and --emacs-log naming `ladybird-live-default-log'.
+--headless=server and --server-log naming `ladybird-live-default-log'.
 The bracket keeps the shell that runs pgrep over ssh from matching."
-  (let ((pattern (format "[-]-headless=emacs .*--emacs-log=%s"
+  (let ((pattern (format "[-]-headless=server .*--server-log=%s"
                          ladybird-live-default-log)))
     (with-temp-buffer
       (if (ladybird-live-remote-p)
@@ -792,10 +791,10 @@ With CONTENTS, a string, the file is written first."
 
 (defun ladybird-live-server-pid ()
   "Return the process id of the server, on its machine.
-The name of its log file has it, as ladybird-emacs-PID.log or
-ladybird-emacs-PID-RANDOM.log."
+The name of its log file has it, as zweipunkt-PID.log or
+zweipunkt-PID-RANDOM.log."
   (let ((log (alist-get 'log (ladybird--conn-server-info (ladybird-live-conn)))))
-    (if (and log (string-match "/ladybird-emacs-\\([0-9]+\\)[^/]*\\'" log))
+    (if (and log (string-match "/zweipunkt-\\([0-9]+\\)[^/]*\\'" log))
         (string-to-number (match-string 1 log))
       (error "No process id in the log name %S" log))))
 

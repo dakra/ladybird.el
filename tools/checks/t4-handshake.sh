@@ -36,6 +36,6 @@ kill -TERM "${SERVER_PIDS[0]}"
 wait "${SERVER_PIDS[0]}"
 SERVER_PIDS=()
 [ -e "$SOCKET" ] && fail "the socket outlived the server"
-[ -s "$WORK/server.stderr" ] && grep -v "^Ladybird logs to" "$WORK/server.stderr" | grep -q . && fail "the server wrote to stderr"
+[ -s "$WORK/server.stderr" ] && grep -v "^zweipunkt logs to" "$WORK/server.stderr" | grep -q . && fail "the server wrote to stderr"
 
 echo "t4-handshake: ok"

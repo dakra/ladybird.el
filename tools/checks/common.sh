@@ -2,12 +2,12 @@
 
 CHECKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLS_DIR="$(dirname "$CHECKS_DIR")"
-LADYBIRD="${LADYBIRD:-/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird}"
+LADYBIRD="${LADYBIRD:-/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt}"
 CLIENT=(python3 -I "$TOOLS_DIR/ladybird-client.py")
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ladybird-check.XXXXXX")"
 # The servers of a check keep their data, such as the pages they visit, in a directory of the check's own.
-export XDG_DATA_HOME="$WORK/data"
-SERVER="$LADYBIRD --headless=emacs --emacs-log=$WORK/stdio-server.log"
+export XDG_DATA_HOME="$WORK/data" XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
+SERVER="$LADYBIRD --server-log=$WORK/stdio-server.log"
 SERVER_PIDS=()
 
 cleanup() {
@@ -33,7 +33,7 @@ page() {
 start_socket_server() {
     local path="$1"
     shift
-    "$LADYBIRD" --headless=emacs --emacs-socket="$path" --emacs-log="$WORK/server.log" "$@" 2>"$WORK/server.stderr" &
+    "$LADYBIRD" --server-socket="$path" --server-log="$WORK/server.log" "$@" 2>"$WORK/server.stderr" &
     SERVER_PIDS+=($!)
     for _ in $(seq 100); do
         [ -S "$path" ] && return 0

@@ -58,7 +58,7 @@ of a canvas, and tests substitute the fake module.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ladybird-program` | `"Ladybird"` | Binary for the local server (`executable-find`), run as `PROGRAM --headless=emacs` (stdio), or by `ladybird-start-server` with `--emacs-default-socket --emacs-background`. |
+| `ladybird-program` | `"zweipunkt"` | Binary for the local server (`executable-find`), run as `PROGRAM` (stdio), or by `ladybird-start-server` with `--server-default-socket --server-background`. |
 | `ladybird-program-arguments` | `nil` | Extra arguments for the local and ssh servers. |
 | `ladybird-hosts` | `nil` | Alist `(LABEL . ENDPOINT)` or `(LABEL ENDPOINT...)` tried in order; see 3.1 for the endpoint syntax. The local server has label `nil` and is always offered. |
 | `ladybird-default-host` | `nil` | Label used without prompting; `nil` = local, an error without a local server; `ask` = prompt unless the local server is the only host. |
@@ -172,8 +172,8 @@ item 13): every character from `SPC` up → `ladybird-hint-add-char`, `DEL` and
 
 | Syntax | Kind | Dial |
 | --- | --- | --- |
-| `local` or `nil` host | `local` | `make-process :command (list program "--headless=emacs" args…) :connection-type 'pipe :coding 'binary :noquery t :stderr (get-buffer-create " *ladybird-stderr*")`. The server logs to a file (protocol section 1), stderr stays empty but is captured for diagnostics. |
-| `ssh:HOST` or `ssh://USER@HOST` | `ssh` | `make-process :command (list ssh "-T" host "exec" program "--headless=emacs" …)`, same options; `ladybird-hosts` may give `(:ssh HOST :program PATH :args LIST)` as the plist form. |
+| `local` or `nil` host | `local` | `make-process :command (cons program args) :connection-type 'pipe :coding 'binary :noquery t :stderr (get-buffer-create " *ladybird-stderr*")`. The server logs to a file (protocol section 1), stderr stays empty but is captured for diagnostics. |
+| `ssh:HOST` or `ssh://USER@HOST` | `ssh` | `make-process :command (list ssh "-T" host "exec" program …)`, same options; `ladybird-hosts` may give `(:ssh HOST :program PATH :args LIST)` as the plist form. |
 | `/ssh:HOST:/PATH` or `/ssh:USER@HOST#PORT:/PATH` | `ssh` with `:path` | `make-process :command (list ssh "-T" "-p" port "-W" path host)`, same options, `-p` only with a port and `\` and `:` of the path escaped for ssh. The server is on a socket: it keeps its pages, and any exit of ssh is a lost connection. |
 | absolute path, `unix:///path` | `unix` | `make-network-process :family 'local :service PATH :coding 'binary :noquery t`. |
 | `tcp://HOST:PORT` | `tcp` | `open-network-stream NAME nil HOST PORT :type 'plain :nowait t :coding 'binary` |
@@ -202,7 +202,7 @@ only for kind `local` and `unix`; `ssh`, `tcp`, `tls` send `false`. A `unix` end
 be an `ssh -L` forward, so a failing `ladybird-module-set-shm` (or a mapped size below the
 `shm` message's `size`) is answered with `shm_failed` (protocol §4.3), not treated as an
 error; an endpoint plist with `:shm nil` skips the attempt. Note in the README: over `ssh` stdio the server dies with the ssh session, so
-sessions that must survive Emacs need `--emacs-socket` on the remote host and
+sessions that must survive Emacs need `--server-socket` on the remote host and
 `ssh -N -o StreamLocalBindUnlink=yes -L /tmp/devbox.sock:/run/user/1000/ladybird.sock devbox`
 (the pattern of rexel's README "ssh" section) or a `/ssh:HOST:/PATH` endpoint.
 
@@ -592,7 +592,7 @@ the `emulation-mode-map-alists` entry of hints, the `special-event-map` bindings
 mouse tracking.
 
 Tried against the Ladybird server on macOS and Linux over stdio, a socket, ssh and a
-forwarded socket (`live-pages`, the server started with `--emacs-max-views=3`): two
+forwarded socket (`live-pages`, the server started with `--server-max-views=3`): two
 pages painting their own canvases, a shared cookie, `C-c C-s` (a part of a URL completes,
 through the completion category `ladybird-page` with the `substring` style), a hidden
 animated page sending no frames while the shown one does and a full frame when shown
@@ -602,7 +602,7 @@ a socket server kept. Views that were visible before the reconnect send a full f
 right after the welcome; pages the client hid, such as those of buffers killed with
 `ladybird-keep-view-on-kill`, send one when a window shows them again. Pages that pages
 open are tried on the same servers and connections (`live-popups`, again with
-`--emacs-max-views=3`): a link with `target=_blank`, `window.open` with `window.opener`
+`--server-max-views=3`): a link with `target=_blank`, `window.open` with `window.opener`
 reaching the opener, a page closing its window or itself, the limit giving
 `popup_blocked`, and a hinted click.
 
@@ -1006,7 +1006,7 @@ M ≈ 300, L ≈ 600 of code plus tests.
   checkdoc, package-lint green.
 - **E2 README.org** (S): quick start, hosts and transports (with the ssh socket forwarding
   recipe), key bindings tables generated from the maps, requirements (Emacs 32 with
-  canvas, the module, Ladybird with `--headless=emacs`), status.
+  canvas, the module, `zweipunkt`), status.
 
 ## 8. Risks, open questions, protocol feedback
 
@@ -1076,7 +1076,7 @@ Protocol feedback (for `plans/01-protocol.md`):
     has not seen and what the server does on a stale ack (ignore, presumably).
 11. **Unknown-view frames**: say whether the client must ack frames for views it does not
     know (this plan does, to avoid stalling the server's one-in-flight loop).
-12. **TCP option name**: `--emacs-tcp` plus "no authentication"; please reserve a `token`
+12. **TCP option name**: `--server-tcp` plus "no authentication"; please reserve a `token`
     field in `hello` now so v1 clients can send it harmlessly later (unknown keys are
     ignored).
 13. **ssh stdio lifetime**: document that a stdio server dies with its ssh session, so

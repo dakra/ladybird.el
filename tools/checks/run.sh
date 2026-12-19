@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs every acceptance check of the server work package against a built Ladybird.
+# Runs every acceptance check of the server work package against a built zweipunkt, which LADYBIRD names.
 # Usage: tools/checks/run.sh [CHECK...]   (default: all; names are t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control views popups background activation mock)
 set -u
 . "$(dirname "$0")/common.sh"

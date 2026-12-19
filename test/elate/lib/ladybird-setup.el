@@ -190,7 +190,7 @@ after ten minutes."
                 (let ((args (alist-get 'args (process-attributes pid))))
                   (and args
                        (string-search ladybird-elate-log args)
-                       (string-search "--emacs-background" args))))
+                       (string-search "--server-background" args))))
               (list-system-processes)))
 
 (defun ladybird-elate-stop-background ()

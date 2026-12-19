@@ -1,5 +1,5 @@
 # Several views on one connection: run with --url text.html --viewport 400x300@1 on a server with
-# --emacs-max-views=3 --expose-internals-object.
+# --server-max-views=3 --expose-internals-object.
 welcome max_views=3
 {"type":"set_focus","focused":true}
 settle 0.5

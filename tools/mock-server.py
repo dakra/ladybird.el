@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mock of the Ladybird Emacs server (plans/01-protocol.md).
+"""Mock of the zweipunkt server (plans/01-protocol.md).
 
 Serves the wire protocol with synthetic frames: the gradient of
 plans/05-tooling-and-integration.md section 2 with the seed counting the
@@ -10,18 +10,18 @@ font at the top left.
 Usage: python3 -I tools/mock-server.py [OPTIONS]
 
   --stdio             serve stdin/stdout (default)
-  --socket PATH       listen on a Unix socket; also --emacs-socket=PATH
-  --emacs-default-socket
+  --socket PATH       listen on a Unix socket; also --server-socket=PATH
+  --server-default-socket
                       listen on the default socket of plans/01-protocol.md
                       section 1, making its directory outside
                       XDG_RUNTIME_DIR with mode 0700 but checking nothing
-  --emacs-background  with a socket: run the server in a session of its own
+  --server-background  with a socket: run the server in a session of its own
                       with its standard streams on /dev/null and exit once it
-                      listens, printing "Ladybird logs to FILE" with --log; or
+                      listens, printing "zweipunkt logs to FILE" with --log; or
                       exit 1 with the reason on stderr, also when a server
                       accepts connections on the socket already
-  --headless MODE     ignored, so that the mock takes Ladybird's command
-                      line; so are --emacs-log FILE and --profile-path PATH
+  --server-log FILE, --profile-path PATH
+                      ignored, so that the mock takes zweipunkt's command line
   --tcp HOST:PORT     listen on a TCP port
   --views N           views that exist before the first client (default 0)
   --fps F             animation ticks per second (default 10; 0 = none)
@@ -3651,7 +3651,7 @@ def selftest_elements(serve, hello):
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(description="Mock ladybird server")
     parser.add_argument("--stdio", action="store_true")
-    parser.add_argument("--socket", "--emacs-socket", metavar="PATH")
+    parser.add_argument("--socket", "--server-socket", metavar="PATH")
     parser.add_argument("--tcp", metavar="HOST:PORT")
     parser.add_argument("--views", type=int, default=0)
     parser.add_argument("--fps", type=float, default=10)
@@ -3681,10 +3681,9 @@ def parse_arguments(argv):
         "macos" if sys.platform == "darwin" else
         "linux" if sys.platform.startswith("linux") else "unknown"))
     parser.add_argument("--selftest", action="store_true")
-    parser.add_argument("--emacs-default-socket", action="store_true")
-    parser.add_argument("--emacs-background", action="store_true")
-    parser.add_argument("--headless", metavar="MODE")
-    parser.add_argument("--emacs-log", "--profile-path", metavar="PATH")
+    parser.add_argument("--server-default-socket", action="store_true")
+    parser.add_argument("--server-background", action="store_true")
+    parser.add_argument("--server-log", "--profile-path", metavar="PATH")
     return parser.parse_args(argv)
 
 
@@ -3695,12 +3694,12 @@ def default_socket():
     """Return the default socket, making its directory outside XDG_RUNTIME_DIR."""
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
     if runtime.startswith("/"):
-        return runtime.rstrip("/") + "/ladybird-emacs.sock"
+        return runtime.rstrip("/") + "/zweipunkt.sock"
     temporary = os.environ.get("TMPDIR", "")
     temporary = temporary.rstrip("/") if temporary.startswith("/") else "/tmp"
-    directory = f"{temporary}/ladybird-emacs-{os.getuid()}"
+    directory = f"{temporary}/zweipunkt-{os.getuid()}"
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    return directory + "/ladybird-emacs.sock"
+    return directory + "/zweipunkt.sock"
 
 
 def accepts(path):
@@ -3718,10 +3717,10 @@ def accepts(path):
 def start_background(args):
     """Start the server in a session of its own and return the exit status."""
     if not args.socket:
-        print("--emacs-background needs a socket", file=sys.stderr)
+        print("--server-background needs a socket", file=sys.stderr)
         return 1
     if accepts(args.socket):
-        print("Unable to start the Emacs server: Another server already "
+        print("Unable to start the server: Another server already "
               f"listens on {args.socket}", file=sys.stderr)
         return 1
     read_end, write_end = os.pipe()
@@ -3737,10 +3736,10 @@ def start_background(args):
     os.close(read_end)
     if said == b"ready":
         if args.log:
-            print(f"Ladybird logs to {args.log}", file=sys.stderr)
+            print(f"zweipunkt logs to {args.log}", file=sys.stderr)
         return 0
     print(said.decode(errors="replace")
-          or "The Emacs server ended before it accepted connections",
+          or "The server ended before it accepted connections",
           file=sys.stderr)
     return 1
 
@@ -3761,10 +3760,10 @@ def main():
     if args.selftest:
         selftest()
         return 0
-    if args.emacs_default_socket:
+    if args.server_default_socket:
         args.socket = default_socket()
     starter = os.environ.pop(STARTER_FD, None)
-    if args.emacs_background and starter is None:
+    if args.server_background and starter is None:
         return start_background(args)
     server = Server(args)
     if args.socket:
@@ -3778,7 +3777,7 @@ def main():
             listener.bind(args.socket)
         except OSError as error:
             if starter is not None:
-                tell_starter(starter, f"Unable to start the Emacs server: {error}")
+                tell_starter(starter, f"Unable to start the server: {error}")
             raise
         finally:
             os.umask(old)

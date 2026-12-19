@@ -4,6 +4,8 @@ set -u
 . "$(dirname "$0")/common.sh"
 
 SOCKET="$WORK/c.sock"
+mkdir "$WORK/downloads"
+export XDG_DOWNLOAD_DIR="$WORK/downloads"
 start_socket_server "$SOCKET"
 "${CLIENT[@]}" --socket "$SOCKET" --timeout 15 --url "$(page eval.html)" --script "$CHECKS_DIR/control.txt" \
     || fail "control script"
@@ -42,7 +44,7 @@ python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$OWN" "{\"type\":\"create_
     '{"type":"wait_for_load"}' >"$WORK/tool.out" || { stop_own; fail "the tool's own server: $(cat "$WORK/tool.out")"; }
 # What its pages download is in its directory.
 python3 -I "$CHECKS_DIR/control-downloads.py" "$OWN" || { stop_own; fail "control-downloads"; }
-OWN_SERVER=$(pgrep -f -- "--emacs-socket=$OWN")
+OWN_SERVER=$(pgrep -f -- "--server-socket=$OWN")
 OWN_PROCESSES="$OWN_SERVER $(pgrep -P "$OWN_SERVER" | tr '\n' ' ')"
 [ "$(echo $OWN_PROCESSES | wc -w)" -ge 3 ] || { stop_own; fail "the processes of the tool's own server: $OWN_PROCESSES"; }
 stop_own || fail "--stop-server"
@@ -52,7 +54,7 @@ for process in $OWN_PROCESSES; do
 done
 
 # A server that a control connection ends.
-start_socket_server "$WORK/stop.sock" --emacs-log="$WORK/stop-server.log"
+start_socket_server "$WORK/stop.sock" --server-log="$WORK/stop-server.log"
 python3 -I "$CHECKS_DIR/control-stop.py" "$WORK/stop.sock" || fail "control-stop"
 
 # Standard streams have no room for one.
@@ -61,7 +63,7 @@ import json, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 import ladybird_protocol as proto
 hello = proto.encode_control({"type": "control_hello", "protocol": 1})
-out = subprocess.run([sys.argv[2], "--headless=emacs", "--emacs-log=" + sys.argv[3]], input=hello,
+out = subprocess.run([sys.argv[2], "--server-log=" + sys.argv[3]], input=hello,
                      stdout=subprocess.PIPE, timeout=30).stdout
 records = proto.RecordReader().feed(out)
 assert [json.loads(payload)["type"] for _, payload in records] == ["reject"], out

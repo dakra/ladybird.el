@@ -17,7 +17,7 @@ mkdir "$WORK/dl"
 "${CLIENT[@]}" --server "$SERVER" --popups --timeout 15 --viewport 800x600@1 --download-directory "$WORK/dl" \
     --url "$URL" --script "$CHECKS_DIR/popups.txt" || fail "popups script"
 [ -f "$WORK/dl/popups-file.bin" ] || fail "the download of the window is not in its directory"
-"${CLIENT[@]}" --server "$SERVER --emacs-max-views=2" --popups --timeout 15 --url "$URL" \
+"${CLIENT[@]}" --server "$SERVER --server-max-views=2" --popups --timeout 15 --url "$URL" \
     --script "$CHECKS_DIR/popups-limit.txt" || fail "popups-limit script"
 mkdir "$WORK/dl-off"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --download-directory "$WORK/dl-off" --url "$URL" \

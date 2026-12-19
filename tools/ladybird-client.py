@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test client for the Ladybird Emacs server (plans/01-protocol.md).
+"""Test client for the zweipunkt server (plans/01-protocol.md).
 
 Speaks the handshake, keeps a BGRA frame store per view, acknowledges frames,
 and runs check scripts.  Standard library only.
@@ -107,7 +107,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
 
 DEFAULT_SERVER = ("/Users/daniel/src/ladybird/Build/release/bin/"
-                  "Ladybird.app/Contents/MacOS/ladybird --headless=emacs")
+                  "Ladybird.app/Contents/MacOS/zweipunkt")
 ENCODING_NAMES = {proto.ENCODING_RAW: "raw", proto.ENCODING_ZSTD: "zstd",
                   proto.ENCODING_SHM: "shm"}
 GLOBAL_TYPES = {"hello", "ping", "pong", "create_view"}

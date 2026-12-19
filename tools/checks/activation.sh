@@ -69,7 +69,7 @@ else:
 os.execv(command[0], command)
 PY
 
-# run NAME SECONDS MODE PATH ARGS...: runs Ladybird with ARGS under the launcher, with its standard streams on pipes, and
+# run NAME SECONDS MODE PATH ARGS...: runs zweipunkt with ARGS under the launcher, with its standard streams on pipes, and
 # writes its exit status and stderr to $WORK/NAME.status and .err; "timeout" when it has not ended after SECONDS.
 run() {
     local name="$1" seconds="$2" mode="$3" path="$4"
@@ -89,7 +89,7 @@ except subprocess.TimeoutExpired:
 open(prefix + ".status", "w").write(status)
 open(prefix + ".err", "wb").write(stderr)
 PY
-    [ $? -eq 0 ] || fail "$name: could not run Ladybird"
+    [ $? -eq 0 ] || fail "$name: could not run zweipunkt"
 }
 
 status() {
@@ -115,7 +115,7 @@ mkdir -m 700 "$WORK/run"
 
 # The server serves the socket it is handed. A client may connect before the server has started, as with systemd.
 XDG_RUNTIME_DIR="$WORK/run" python3 -I "$WORK/activate.py" unix "$SOCKET" -- \
-    "$LADYBIRD" --headless=emacs --emacs-socket-activation </dev/null 2>"$WORK/activated.err" &
+    "$LADYBIRD" --server-socket-activation </dev/null 2>"$WORK/activated.err" &
 PID=$!
 SERVER_PIDS+=("$PID")
 for _ in $(seq 100); do
@@ -135,11 +135,11 @@ fi
 [ "$(inode "$SOCKET")" = "$(cat "$SOCKET.inode")" ] || fail "the server replaced the socket it was handed"
 [ -e "$SOCKET.lock" ] && fail "the server took the lock of a socket path"
 
-# Without --emacs-log it logs in XDG_RUNTIME_DIR, and says so on stderr.
-grep -qx "Ladybird logs to $WORK/run/ladybird-emacs-$PID.log" "$WORK/activated.err" \
+# Without --server-log it logs in XDG_RUNTIME_DIR, and says so on stderr.
+grep -qx "zweipunkt logs to $WORK/run/zweipunkt-$PID.log" "$WORK/activated.err" \
     || fail "the server did not name its log in XDG_RUNTIME_DIR: $(cat "$WORK/activated.err")"
 python3 -I -c 'import os, stat, sys; s = os.lstat(sys.argv[1]); sys.exit(not stat.S_ISREG(s.st_mode) or stat.S_IMODE(s.st_mode) != 0o600)' \
-    "$WORK/run/ladybird-emacs-$PID.log" || fail "no log of mode 0600 in XDG_RUNTIME_DIR"
+    "$WORK/run/zweipunkt-$PID.log" || fail "no log of mode 0600 in XDG_RUNTIME_DIR"
 
 # Its helpers get neither the variables nor the socket.
 ps eww -o command= -p "$PID" | grep -q LISTEN_FDS= || fail "ps does not show the environment the server was started with"
@@ -164,10 +164,10 @@ rm -f "$SOCKET" "$SOCKET.inode"
 refused() {
     local name="$1" mode="$2" message="$3"
     rm -f "$SOCKET" "$SOCKET.inode"
-    XDG_RUNTIME_DIR="$WORK/run" run "$name" 30 "$mode" "$SOCKET" --headless=emacs --emacs-socket-activation \
-        --emacs-log="$WORK/$name.log"
+    XDG_RUNTIME_DIR="$WORK/run" run "$name" 30 "$mode" "$SOCKET" --server-socket-activation \
+        --server-log="$WORK/$name.log"
     [ "$(status "$name")" = 1 ] || fail "$name: the server did not refuse: $(status "$name"): $(cat "$WORK/$name.err")"
-    grep -qE "^Unable to take the socket handed to the Emacs server: ($message)\$" "$WORK/$name.err" \
+    grep -qE "^Unable to take the socket handed to the server: ($message)\$" "$WORK/$name.err" \
         || fail "$name: no clear error: $(cat "$WORK/$name.err")"
     [ -e "$WORK/$name.log" ] && fail "$name: the refused server opened its log"
     [ -e "$SOCKET.lock" ] && fail "$name: the refused server took a lock"
@@ -198,11 +198,11 @@ if [ "$(uname)" = Darwin ]; then
     refused unbound unbound "It is not bound to an address and cannot listen"
     rm -f "$SOCKET" "$SOCKET.inode"
     XDG_RUNTIME_DIR="$WORK/run" python3 -I "$WORK/activate.py" bound "$SOCKET" -- \
-        "$LADYBIRD" --headless=emacs --emacs-socket-activation --emacs-log="$WORK/bound.log" </dev/null 2>"$WORK/bound.err" &
+        "$LADYBIRD" --server-socket-activation --server-log="$WORK/bound.log" </dev/null 2>"$WORK/bound.err" &
     PID=$!
     SERVER_PIDS+=("$PID")
     for _ in $(seq 300); do
-        grep -q "^Ladybird logs to " "$WORK/bound.err" 2>/dev/null && break
+        grep -q "^zweipunkt logs to " "$WORK/bound.err" 2>/dev/null && break
         sleep 0.1
     done
     "${CLIENT[@]}" --socket "$SOCKET" --no-view --strict --script "$WORK/ping.txt" \
@@ -215,23 +215,23 @@ else
     refused bound bound "It does not listen"
 fi
 
-# The option is for the Emacs mode only, and goes with neither another socket nor a background start.
+# The option goes with neither another socket nor a background start.
 rm -f "$SOCKET" "$SOCKET.inode"
-for args in "--headless=text --emacs-socket-activation about:blank" \
-    "--headless=emacs --emacs-socket-activation --emacs-socket=$WORK/other.sock" \
-    "--headless=emacs --emacs-socket-activation --emacs-default-socket" \
-    "--headless=emacs --emacs-socket-activation --emacs-background"; do
-    mkdir -m 700 "$WORK/options"
+# The default socket in $WORK may not fit a Unix socket address.
+OPTIONS="$(mktemp -d /tmp/ladybird-check.XXXXXX)"
+for args in "--server-socket-activation --server-socket=$WORK/other.sock" \
+    "--server-socket-activation --server-default-socket" \
+    "--server-socket-activation --server-background"; do
     # shellcheck disable=SC2086
-    XDG_RUNTIME_DIR= TMPDIR="$WORK/options" run options 30 unix "$SOCKET" $args --emacs-log="$WORK/options.log"
+    XDG_RUNTIME_DIR= TMPDIR="$OPTIONS" run options 30 unix "$SOCKET" $args --server-log="$WORK/options.log"
     [ "$(status options)" = 1 ] || fail "$args: the server did not refuse: $(status options)"
-    grep -qE "\-\-emacs-socket-activation (needs --headless=emacs|cannot be given with --emacs-socket or --emacs-default-socket|and --emacs-background cannot be given together)" \
+    grep -qE "\-\-server-socket-activation (cannot be given with --server-socket or --server-default-socket|and --server-background cannot be given together)" \
         "$WORK/options.err" || fail "$args: no clear error: $(cat "$WORK/options.err")"
-    [ -z "$(ls -A "$WORK/options")" ] || fail "$args: made $(ls -A "$WORK/options")"
+    [ -z "$(ls -A "$OPTIONS")" ] || fail "$args: made $(ls -A "$OPTIONS")"
     [ -e "$WORK/options.log" ] && fail "$args: opened its log"
     [ -e "$WORK/other.sock" ] && fail "$args: made a socket"
-    rmdir "$WORK/options"
     rm -f "$SOCKET" "$SOCKET.inode"
 done
+rmdir "$OPTIONS"
 
 echo "activation: ok"

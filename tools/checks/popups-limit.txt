@@ -1,5 +1,5 @@
 # Views opened by pages beyond the limit: run with --popups --url $http/popups.html on a server with
-# --emacs-max-views=2.
+# --server-max-views=2.
 {"type":"set_focus","focused":true}
 settle 0.5
 click 400 20

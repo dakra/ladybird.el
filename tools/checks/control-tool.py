@@ -200,7 +200,7 @@ try:
     for page, name in ((mine, "ladybird-control.py"), (other, "other")):
         assert tool("--name", name, json.dumps({"type": "close_view", "view": page}))[0] == 0
 
-    mock = os.path.join(work.name, "ladybird")
+    mock = os.path.join(work.name, "zweipunkt")
     with open(mock, "w") as script:
         script.write(f'#!/bin/sh\nexec "{sys.executable}" -I "{os.path.join(TOOLS, "mock-server.py")}" --fps 0 "$@"\n')
     os.chmod(mock, 0o755)

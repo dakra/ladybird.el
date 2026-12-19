@@ -11,9 +11,10 @@ outlive the Emacs that shows them.
 The Emacs side is in this repository: the Lisp package, the native module, a mock server
 and the tests.
 
-The Ladybird side, a headless mode =ladybird --headless=emacs= that speaks the protocol
-of [[file:plans/01-protocol.md][plans/01-protocol.md]], is under development on the =emacs-headless= branch of the fork
-[[https://github.com/dakra/ladybird][dakra/ladybird]] and is in no Ladybird release.
+The server is =zweipunkt=, a program without a window that renders pages with Ladybird's
+engine and speaks the protocol of [[file:plans/01-protocol.md][plans/01-protocol.md]].  It is under development on the
+=zweipunkt= branch of [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]], a fork of Ladybird, and is in no Ladybird
+release.
 
 The two are run together by the live test matrix (see Testing): a macOS server on this
 machine over standard input and output and over a Unix socket, with frames in shared
@@ -36,7 +37,7 @@ their history and without loading them again, a detach, and attaching the pages 
 a time.
 
 A server holds several pages, each in its own buffer (see Several pages): 16 by
-default, or as many as =--emacs-max-views=N= says.  The live matrix tries them on the
+default, or as many as =--server-max-views=N= says.  The live matrix tries them on the
 macOS server on this machine and the Linux server in the virtual machine, over all four
 connections (=live-pages=): two pages painting their own canvases, a cookie one sets and
 the other reads, a page in no window sending no frames and a full frame once it is shown
@@ -58,8 +59,7 @@ the server's machine) and profiles.
 
 - Emacs 32 with canvas images and dynamic modules.
 - The native module, built with Zig 0.17 (=make build=).
-- A server: Ladybird built from the =emacs-headless= branch of [[https://github.com/dakra/ladybird][dakra/ladybird]] (see
-  Building), or the mock server, which needs Python 3.11 or later.
+- A server: =zweipunkt=, built from [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see Building), or the mock server, which needs Python 3.11 or later.
 
 * Building
 
@@ -82,38 +82,40 @@ the directory above them; =ladybird-module-directory= names another place.
 
 ** The server
 
-An upstream Ladybird does not have the headless mode the package talks to; build the fork
-on the machine that is to run the server, this one or another:
+An upstream Ladybird does not have the server the package talks to; build the fork on the
+machine that is to run it, this one or another:
 
 #+begin_src sh
-git clone --branch emacs-headless https://github.com/dakra/ladybird
-cd ladybird
+git clone --branch zweipunkt https://github.com/dakra/zweipunkt
+cd zweipunkt
 ./Meta/ladybird.py build
 #+end_src
 
-The dependencies are those of Ladybird, listed for each system in its [[https://github.com/dakra/ladybird/blob/emacs-headless/Documentation/BuildInstructionsLadybird.md][build instructions]];
+The dependencies are those of Ladybird, listed for each system in its [[https://github.com/dakra/zweipunkt/blob/zweipunkt/Documentation/BuildInstructionsLadybird.md][build instructions]];
 on macOS they include Xcode, everywhere a Rust toolchain from rustup.  The first build also
 builds the third-party libraries, takes long and needs some 20 GB of disk space.
 
-| System | Program, below the checkout                              |
-|--------+----------------------------------------------------------|
-| Linux  | =Build/release/bin/ladybird=                             |
-| macOS  | =Build/release/bin/Ladybird.app/Contents/MacOS/ladybird= |
+| System | Program, below the checkout                               |
+|--------+-----------------------------------------------------------|
+| Linux  | =Build/release/bin/zweipunkt=                             |
+| macOS  | =Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt= |
 
-It runs from the build directory, whose libraries and helper programs it uses.  The branch
+It runs from the build directory, whose libraries and helper programs it uses; a symbolic
+link to it, from a directory in =PATH= for example, works as well.  =zweipunkt --version=
+prints its version and the commit of Ladybird it is based on.  The branch
 is rebased onto upstream from time to time, so update a checkout with
 
 #+begin_src sh
-git fetch && git reset --hard origin/emacs-headless   # discards local changes
+git fetch && git reset --hard origin/zweipunkt   # discards local changes
 ./Meta/ladybird.py build
 #+end_src
 
 * Quick start
 
-With the Ladybird of the fork:
+With =zweipunkt= in =PATH=, or its path in =ladybird-program=:
 
 #+begin_src emacs-lisp
-(setq ladybird-program "/path/to/ladybird/Build/release/bin/ladybird")
+(setq ladybird-program "/path/to/zweipunkt/Build/release/bin/zweipunkt")
 ;; M-x ladybird RET https://ladybird.org RET
 #+end_src
 
@@ -168,7 +170,7 @@ The local server is the one on the default socket when something accepts connect
 there.  When nothing does and no connection to the local server is open, =M-x ladybird=,
 =ladybird-browse-url=, =M-x ladybird-connect= and the =local= entry of a host prompt ask
 "No Ladybird server is running.  Start one?".  Yes runs =M-x ladybird-start-server=,
-which starts =ladybird-program= with =--emacs-default-socket --emacs-background= and waits
+which starts =ladybird-program= with =--server-default-socket --server-background= and waits
 until the socket accepts connections; =C-g= stops only the waiting, and the echo area says
 how the start ended.  When the server cannot start and none accepts connections there
 afterwards, it fails with the last line the start wrote to standard error; with a server
@@ -193,84 +195,108 @@ lists the =shut_down= feature.  Where systemd starts the server on the first con
 (see [[*Starting the server on demand]]), the socket stays and the next connection starts a
 server again; the command itself starts one that was not running, and stops it.  Any server also stops when its process is ended where it
 runs, or with =C-c= in the terminal of a server started there without
-=--emacs-background=.  An Emacs that is connected to a server that is stopped in such a
+=--server-background=.  An Emacs that is connected to a server that is stopped in such a
 way, or by another program, takes that for a lost connection and dials it again (see
 [[*Lost connections]]).
 
-=--emacs-background= starts the server in a session of its own, so it outlives Emacs and
+=--server-background= starts the server in a session of its own, so it outlives Emacs and
 the terminal it was started from.  The command returns once the socket accepts
 connections, and fails with the reason on standard error when the server cannot start,
 for example because one listens there already:
 
 #+begin_src sh
-ladybird --headless=emacs --emacs-default-socket --emacs-background
+zweipunkt --server-default-socket --server-background
 #+end_src
 
-The server logs to =ladybird-emacs-PID.log= in the directory of the default socket, PID
+The server logs to =zweipunkt-PID.log= in the directory of the default socket, PID
 being its process id, and the message of =M-x ladybird-start-server= names the log
 (", logging to FILE").  A server on another socket or over standard input and output logs
-to =$XDG_RUNTIME_DIR/ladybird-emacs-PID.log=.  Where that file cannot be made, in either
+to =$XDG_RUNTIME_DIR/zweipunkt-PID.log=.  Where that file cannot be made, in either
 directory, or without =XDG_RUNTIME_DIR= for a server not on the default socket, the log
-is =/tmp/ladybird-emacs-PID-XXXXXX.log=, with a random XXXXXX.  =--emacs-log=PATH= names
+is =/tmp/zweipunkt-PID-XXXXXX.log=, with a random XXXXXX.  =--server-log=PATH= names
 another file.
 
-The default socket is =$XDG_RUNTIME_DIR/ladybird-emacs.sock=, or
-=$TMPDIR/ladybird-emacs-UID/ladybird-emacs.sock= when =XDG_RUNTIME_DIR= is unset, empty or
+The default socket is =$XDG_RUNTIME_DIR/zweipunkt.sock=, or
+=$TMPDIR/zweipunkt-UID/zweipunkt.sock= when =XDG_RUNTIME_DIR= is unset, empty or
 relative, UID being your user id; a =TMPDIR= that is unset, empty or relative counts as
-=/tmp=.  =(ladybird-default-socket)= returns it.  With =--emacs-default-socket= the server
-creates the directory =ladybird-emacs-UID= with mode 0700, and refuses to start, naming
+=/tmp=.  =(ladybird-default-socket)= returns it.  With =--server-default-socket= the server
+creates the directory =zweipunkt-UID= with mode 0700, and refuses to start, naming
 the directory, when it is a symbolic link, not a directory, not yours, or open to your
 group or others, or when its parent is owned by neither root nor you, or is writable by
-its group or others without being sticky; =--emacs-socket= does not check the directory of
+its group or others without being sticky; =--server-socket= does not check the directory of
 the path it names.  Access control lists are not checked.  Under =/tmp= another user can
-create =/tmp/ladybird-emacs-UID= first, which makes =--emacs-default-socket= refuse to
+create =/tmp/zweipunkt-UID= first, which makes =--server-default-socket= refuse to
 start; an =XDG_RUNTIME_DIR= or =TMPDIR= naming a directory of your own avoids that.  A
-socket that another user owns is ignored, and so is one in a =ladybird-emacs-UID=
+socket that another user owns is ignored, and so is one in a =zweipunkt-UID=
 directory that fails those checks.
 
 *** Starting the server on demand
 
 With systemd, the user units in =contrib/systemd= listen on the default socket and start
 the server on the first connection to it, so =M-x ladybird= finds a server without asking.
-=ExecStart= in =ladybird-emacs.service= runs =ladybird= from =/usr/local/bin=, =/usr/bin=
-or the like; when Ladybird is elsewhere, set its full path there before enabling the
+=ExecStart= in =zweipunkt.service= runs =zweipunkt= from =/usr/local/bin=, =/usr/bin=
+or the like; when it is elsewhere, set its full path there before enabling the
 socket:
 
 #+begin_src sh
 mkdir -p ~/.config/systemd/user
-cp contrib/systemd/ladybird-emacs.socket contrib/systemd/ladybird-emacs.service ~/.config/systemd/user/
-# Only when Ladybird is not in /usr/local/bin or /usr/bin:
-sed -i 's|^ExecStart=ladybird|ExecStart=/path/to/ladybird|' ~/.config/systemd/user/ladybird-emacs.service
-systemctl --user enable --now ladybird-emacs.socket
+cp contrib/systemd/zweipunkt.socket contrib/systemd/zweipunkt.service ~/.config/systemd/user/
+# Only when zweipunkt is not in /usr/local/bin or /usr/bin:
+sed -i 's|^ExecStart=zweipunkt|ExecStart=/path/to/zweipunkt|' ~/.config/systemd/user/zweipunkt.service
+systemctl --user enable --now zweipunkt.socket
 #+end_src
 
 After editing the installed units by hand, run =systemctl --user daemon-reload=.
-=systemctl --user edit ladybird-emacs.service= instead adds an override, in which an empty
+=systemctl --user edit zweipunkt.service= instead adds an override, in which an empty
 =ExecStart== line has to come before the new one:
 
 #+begin_src conf
 [Service]
 ExecStart=
-ExecStart=/path/to/ladybird --headless=emacs --emacs-socket-activation
+ExecStart=/path/to/zweipunkt --server-socket-activation
 #+end_src
 
 With a wrong =ExecStart= a connection to the socket waits for a server that never
-answers, and after a few tries systemd gives up and the socket unit fails; =systemctl --user status ladybird-emacs.service= and
-=journalctl --user -u ladybird-emacs= say why.
+answers, and after a few tries systemd gives up and the socket unit fails;
+=systemctl --user status zweipunkt.service= and =journalctl --user -u zweipunkt= say why.
 
-The socket is =%t/ladybird-emacs.sock=, that is =$XDG_RUNTIME_DIR/ladybird-emacs.sock=,
+The socket is =%t/zweipunkt.sock=, that is =$XDG_RUNTIME_DIR/zweipunkt.sock=,
 so Emacs has to see the same =XDG_RUNTIME_DIR= as the user's systemd.  Anything that looks
 for the local server connects to the default socket and so starts the server, for example
 the host prompt of =ladybird-default-host= set to =ask=.  The server, started with
-=--emacs-socket-activation=, serves the socket systemd hands it, says in the journal where
-it logs, and logs to =$XDG_RUNTIME_DIR/ladybird-emacs-PID.log= without =--emacs-log=.
-=systemctl --user stop ladybird-emacs.service= ends the server and its pages, and the next
-connection starts a new one; stop =ladybird-emacs.socket= as well to have none, which also
+=--server-socket-activation=, serves the socket systemd hands it, says in the journal where
+it logs, and logs to =$XDG_RUNTIME_DIR/zweipunkt-PID.log= without =--server-log=.
+=systemctl --user stop zweipunkt.service= ends the server and its pages, and the next
+connection starts a new one; stop =zweipunkt.socket= as well to have none, which also
 removes the socket file.
 
-On macOS =--emacs-socket-activation= takes the socket named =Listeners= in the =Sockets=
+On macOS =--server-socket-activation= takes the socket named =Listeners= in the =Sockets=
 of the server's launchd job, but no LaunchAgent comes with the package: a LaunchAgent
 cannot name the default socket in =$TMPDIR=.
+
+** Profiles
+
+The server keeps cookies, logins, history and settings in a profile of its own, apart from
+those of the Ladybird app.  The profile is named =default= in a release build and
+=developer= in others, such as the one =./Meta/ladybird.py build= makes; =--profile NAME=
+in =ladybird-program-arguments= names another, and =--profile-path DIR= puts all of a
+profile in DIR.  What it keeps is in these directories:
+
+| System | Directories, with =NAME= the profile                                                          |
+|--------+-----------------------------------------------------------------------------------------------|
+| Linux  | =zweipunkt/Profiles/NAME= in =~/.config=, =~/.local/share= and =~/.cache=                     |
+| macOS  | =zweipunkt/Profiles/NAME= in =Preferences=, =Application Support= and =Caches= of =~/Library= |
+
+To start with the logins and the history of the Ladybird app, quit the app and the server
+and copy the app's profile, whose directories have =Ladybird= in place of =zweipunkt=.
+Its name is =default= in a Ladybird release and =developer= in one built from source.  For
+example on macOS, for a server that has no profile yet:
+
+#+begin_src sh
+cd ~/Library/"Application Support"
+mkdir -p zweipunkt/Profiles
+cp -R Ladybird/Profiles/default zweipunkt/Profiles/developer
+#+end_src
 
 ** Detach and attach
 
@@ -326,13 +352,13 @@ endpoints, tried in order:
 | =(:kind unix :path PATH :shm nil)=     | a Unix socket, without shared memory           |
 
 #+begin_src emacs-lisp
-(setq ladybird-hosts '(("devbox" . "/ssh:devbox:/run/user/1000/ladybird-emacs.sock")
+(setq ladybird-hosts '(("devbox" . "/ssh:devbox:/run/user/1000/zweipunkt.sock")
                      ("work" "/tmp/work.sock"
-                      "/ssh:work:/run/user/1000/ladybird-emacs.sock")
-                     ("scratch" :ssh "devbox" :program "/opt/ladybird/bin/ladybird")))
+                      "/ssh:work:/run/user/1000/zweipunkt.sock")
+                     ("scratch" :ssh "devbox" :program "/opt/zweipunkt/bin/zweipunkt")))
 #+end_src
 
-The Ladybird server does not listen on TCP; =tcp://= and =tls://= need something in front
+=zweipunkt= does not listen on TCP; =tcp://= and =tls://= need something in front
 of its socket, and whoever reaches that port controls the browser.
 
 =M-x ladybird= opens on =ladybird-default-host=: the local server, a label, or =ask=.
@@ -345,11 +371,11 @@ For pages that outlive Emacs on another machine, run the server there on a socke
 the systemd units above or in the background:
 
 #+begin_src sh
-# on devbox, or as ssh devbox ladybird ... from here
-ladybird --headless=emacs --emacs-socket=/run/user/1000/ladybird-emacs.sock --emacs-background
+# on devbox, or as ssh devbox zweipunkt ... from here
+zweipunkt --server-socket=/run/user/1000/zweipunkt.sock --server-background
 #+end_src
 
-and name the socket as a remote file, =/ssh:devbox:/run/user/1000/ladybird-emacs.sock=.
+and name the socket as a remote file, =/ssh:devbox:/run/user/1000/zweipunkt.sock=.
 PATH is absolute and taken literally; HOST can be an alias of =~/.ssh/config=, which an IPv6
 address needs, and a host of a tailnet is one like any other as long as it runs sshd.  ssh
 has no terminal here: a password or passphrase it needs is asked for by askpass, again on
@@ -359,7 +385,7 @@ connection that is lost is dialled again as for any socket.
 A socket that =ssh -L= forwards works too:
 
 #+begin_src sh
-ssh -N -o StreamLocalBindUnlink=yes -L /tmp/devbox.sock:/run/user/1000/ladybird-emacs.sock devbox
+ssh -N -o StreamLocalBindUnlink=yes -L /tmp/devbox.sock:/run/user/1000/zweipunkt.sock devbox
 #+end_src
 
 With systemd-logind, =/run/user/1000= is removed with the last session of the user, and
@@ -395,7 +421,7 @@ host.  For any other server, file names are asked for as paths on the server's m
 
 The =local=, =ssh:HOST= and =(:ssh HOST ...)= endpoints, =:command= and the local server with
 =ladybird-autostart-server= nil or a no for an answer run the server over its standard
-input and output: =PROGRAM --headless=emacs= here or on the ssh host.  For the local
+input and output: =PROGRAM= here or on the ssh host.  For the local
 server the echo area says once for that connection that its pages end with Emacs.
 
 To try a server on another machine without setting anything up there, name its program,
@@ -403,7 +429,7 @@ which ssh starts and which ends with the connection:
 
 #+begin_src emacs-lisp
 (setq ladybird-hosts
-      '(("scratch" :ssh "devbox" :program "/opt/ladybird/bin/ladybird")))
+      '(("scratch" :ssh "devbox" :program "/opt/zweipunkt/bin/zweipunkt")))
 #+end_src
 
 Without =:program= it is =ladybird-program= that runs on the other machine, and without
@@ -452,8 +478,8 @@ a view of its own on that server; the pages of a server share its cookies and st
 (the default), in another window, or nowhere (=background=).  The buffer goes through
 =display-buffer=, so a rule of =display-buffer-alist= for =*ladybird:= buffers comes first.
 
-A server holds as many pages as its welcome's =max_views=: the Ladybird server 16, or N
-with =--emacs-max-views=N= (=ladybird-program-arguments= for a server the package starts).
+A server holds as many pages as its welcome's =max_views=: =zweipunkt= 16, or N
+with =--server-max-views=N= (=ladybird-program-arguments= for a server the package starts).
 Once it has that many, a further page is refused with a message saying so, before the
 server is asked; the message counts the pages there without a buffer here (see
 [[*Detach and attach]]).  =C-c C-s=, =C-c C-a= and =M-x ladybird-connect= give those pages
@@ -712,14 +738,11 @@ empty: =RET= on it gives =ladybird-home-url= in =M-x ladybird= and the page's UR
 =C-c C-l=, which =M-n= inserts.  =SPC= and =?= insert themselves, for text to search for,
 and =M-p= goes back through what was read before.
 
-The server records the pages its views visit in the History database of its profile,
-which the Ladybird app of that profile uses as well: the prompt offers the pages opened in
-the app, and the app's history lists those opened in Emacs.  A server started with
-=--profile NAME= or =--profile-path DIR= in =ladybird-program-arguments= has the history
-of that profile, one started with =--disable-sql-database= keeps none, and a server on
-another machine has the history of its profile there.  Emacs removes no entries itself:
-=about:settings=, opened in a page buffer, clears the history with the rest of the
-browsing data, and the Ladybird app's history page removes single entries.
+The server records the pages its views visit in the History database of its profile (see
+[[*Profiles]]).  A server started with =--disable-sql-database= in
+=ladybird-program-arguments= keeps none, and a server on another machine has the history of
+its profile there.  =about:settings=, opened in a page buffer, clears the history with the
+rest of the browsing data; single entries cannot be removed, and =about:history= shows none.
 
 =M-x ladybird= connects to the host before it reads the URL, so that the prompt has the
 history.  The pages the server holds get buffers then, as with =M-x ladybird-connect=, also
@@ -947,7 +970,7 @@ there: =ladybird-eval= works, =ladybird-eval-sync= signals an error.
 =tools/ladybird-control.py= lets a program that is not Emacs, such as a coding agent, use the
 pages of a server while Emacs stays connected to it.  It needs Python 3.11 and a server on
 a socket; without =--socket= it uses the default socket, where a server started with
-=--emacs-default-socket= listens.  Each argument, or line of standard input, is a message in
+=--server-default-socket= listens.  Each argument, or line of standard input, is a message in
 JSON, and each answer a line of JSON:
 
 #+begin_src sh
@@ -1018,8 +1041,8 @@ python3 -I tools/ladybird-control.py --socket "$S" '{"type":"create_view","url":
 python3 -I tools/ladybird-control.py --stop-server "$S"
 #+end_src
 
-The server is the program that the environment variable =LADYBIRD= names, or =ladybird= in
-=PATH=, started with =--emacs-background=.  Its socket, its profile and its log are in a
+The server is the program that the environment variable =LADYBIRD= names, or =zweipunkt= in
+=PATH=, started with =--server-background=.  Its socket, its profile and its log are in a
 directory of its own, =ladybird-control-= with a random ending, under the one for
 temporary files, and what its pages download is in =downloads= there.  It runs on after
 the command and after its last page is closed, until =--stop-server= with the path ends
@@ -1324,7 +1347,7 @@ Elsewhere the default is nil.
 
 | Option                            | Default            | Meaning                                           |
 |-----------------------------------+--------------------+---------------------------------------------------|
-| =ladybird-program=                  | ="ladybird"=       | the local server's program                        |
+| =ladybird-program=                  | ="zweipunkt"=      | the local server's program                        |
 | =ladybird-program-arguments=        | nil                | further arguments for it                          |
 | =ladybird-ssh-program=              | ="ssh"=            | program that reaches a remote server              |
 | =ladybird-hosts=                    | nil                | other servers                                     |

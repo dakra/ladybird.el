@@ -29,7 +29,7 @@ done
 shift $((OPTIND - 1))
 [ $# -gt 0 ] || set -- "$live"/scenarios/*.json
 
-: "${LADYBIRD_LIVE_PROGRAM:=/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/ladybird}"
+: "${LADYBIRD_LIVE_PROGRAM:=/Users/daniel/src/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt}"
 : "${LADYBIRD_LIVE_HOME:=$HOME}"
 LADYBIRD_LIVE_RUN=run$$
 logs=${LADYBIRD_LIVE_LOGS:-${TMPDIR:-/tmp}/ladybird-live-$LADYBIRD_LIVE_RUN}
@@ -58,7 +58,7 @@ fi
 # failed or was cut short left behind: elate sessions, servers, the ssh
 # processes and the sockets and files named after this run.  A server
 # that a scenario started in the background on the default socket has
-# --emacs-log in a directory named after the run, so its command line
+# --server-log in a directory named after the run, so its command line
 # names the run too.  On the remote machine the brackets keep the run's
 # name out of the command line of the shell that runs pkill, so that
 # pkill does not end that shell.

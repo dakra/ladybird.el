@@ -33,7 +33,7 @@
       "group": "setup"
     },
     {
-      "eval": "(progn (setq ladybird-live-server-arguments (list \"--emacs-max-views=3\")) (ladybird-live-start \"{{server}}\" (concat \"cookie.html?set=\" ladybird-live-id)) t)",
+      "eval": "(progn (setq ladybird-live-server-arguments (list \"--server-max-views=3\")) (ladybird-live-start \"{{server}}\" (concat \"cookie.html?set=\" ladybird-live-id)) t)",
       "timeout": 120
     },
     {
@@ -48,7 +48,7 @@
       "assert": {
         "eval": "(= (ladybird--max-views (ladybird-live-conn)) 3)"
       },
-      "comment": "the welcome says what --emacs-max-views=3 asked for"
+      "comment": "the welcome says what --server-max-views=3 asked for"
     },
     {
       "group": "second",

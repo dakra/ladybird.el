@@ -1,13 +1,13 @@
-# 01 — Wire protocol between the Ladybird Emacs server and the Emacs client
+# 01 — Wire protocol between the server zweipunkt and the Emacs client
 
 Status: **v1**, the integration contract for every other work package. Change it only
 by editing this file; every plan refers to it by message name. Where a plan's body
 conflicts with this file, this file wins. §11 lists what changed from the draft so the
 plans written against the draft can be read correctly.
 
-Working names: the Ladybird side is the **server** (`Ladybird --headless=emacs`), the
-Emacs side is the **client** (Elisp package `ladybird` with native module
-`ladybird-module`).
+Names: the Ladybird side is the **server**, the program `zweipunkt`, which a build
+of its repository also runs as `ladybird --headless=server`; the Emacs side is the **client**
+(Elisp package `ladybird` with native module `ladybird-module`).
 
 ## 1. Transport
 
@@ -15,26 +15,26 @@ One bidirectional byte stream per client. The server offers it as:
 
 | Option | Stream | Use |
 | --- | --- | --- |
-| `--emacs-stdio` (default when no other is given) | stdin/stdout of the server process | local `make-process`, or `ssh host Ladybird --headless=emacs` |
-| `--emacs-socket=PATH` | Unix listener, mode 0600, unlinked on exit | detachable local session, `ssh -L` forwarding |
-| `--emacs-default-socket` | the same on the default socket (below); not with `--emacs-socket` | detachable local session that clients find without configuration |
-| `--emacs-socket-activation` | a listening Unix socket that systemd (`LISTEN_FDS`) or launchd made for the server; not with the other socket options | the same, with the server started on the first connection |
-| `--emacs-tcp=HOST:PORT` | TCP listener, no authentication | only for trusted networks such as a tailnet; v2 |
+| none of the options below | stdin/stdout of the server process | local `make-process`, or `ssh host zweipunkt` |
+| `--server-socket=PATH` | Unix listener, mode 0600, unlinked on exit | detachable local session, `ssh -L` forwarding |
+| `--server-default-socket` | the same on the default socket (below); not with `--server-socket` | detachable local session that clients find without configuration |
+| `--server-socket-activation` | a listening Unix socket that systemd (`LISTEN_FDS`) or launchd made for the server; not with the other socket options | the same, with the server started on the first connection |
+| `--server-tcp=HOST:PORT` | TCP listener, no authentication | only for trusted networks such as a tailnet; v2 |
 
 A stdio server lives exactly as long as its client (or its ssh session). Detaching and
-reattaching needs `--emacs-socket`, `--emacs-default-socket`, `--emacs-socket-activation` or
-`--emacs-tcp`.
-`--emacs-background`, with `--emacs-socket` or `--emacs-default-socket`, runs the server
+reattaching needs `--server-socket`, `--server-default-socket`,
+`--server-socket-activation` or `--server-tcp`.
+`--server-background`, with `--server-socket` or `--server-default-socket`, runs the server
 in a session of its own; the command returns once the socket accepts connections, and
 fails with the reason on stderr when the server cannot start.
 
-The **default socket** of a user's local server is `$XDG_RUNTIME_DIR/ladybird-emacs.sock`
+The **default socket** of a user's local server is `$XDG_RUNTIME_DIR/zweipunkt.sock`
 when `XDG_RUNTIME_DIR` is an absolute path, else
-`$TMPDIR/ladybird-emacs-UID/ladybird-emacs.sock` with UID the real user id in decimal and
+`$TMPDIR/zweipunkt-UID/zweipunkt.sock` with UID the real user id in decimal and
 `/tmp` for a `TMPDIR` that is not an absolute path. An unset, empty or relative value
 counts as unset. Trailing slashes of `XDG_RUNTIME_DIR` and `TMPDIR` are dropped.
 
-Outside `XDG_RUNTIME_DIR` the directory `ladybird-emacs-UID` must be **private**: a
+Outside `XDG_RUNTIME_DIR` the directory `zweipunkt-UID` must be **private**: a
 directory, not a symbolic link, owned by the user and granting its group and others no
 permission, in a directory that is owned by root or the user and is either sticky or
 writable by its owner only. The server creates it with mode 0700 when it is missing, and
@@ -99,9 +99,9 @@ ignores it in v1.
 Server answers:
 
 ```json
-{"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
+{"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "encoding":"zstd","shm":true,
- "log":"/run/user/1000/ladybird-emacs-12345.log",
+ "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
  "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by"],"max_views":16,
  "downloads":[],
@@ -386,7 +386,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
 | `paste` | `view`, `text` | Paste `text` at the caret (Emacs owns the clipboard) |
 | `request_selection` | `view`, `request` | Server answers `selection` `{view, request, text}`, or `error` when the page gives none within 30 s |
-| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `ladybird-emacs-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/ladybird-emacs-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). A hidden view without an owner (§6.7) renders while its screenshot is taken, so its page is told that it is visible for that long; no frame is sent. Waiting for a page ends in an `error` when a page of another process takes over, WebContent crashes or the view closes |
+| `screenshot` | `view`, `request`, `kind`: `"visible"`, `"full"`, `"element"` (§6.3), `path` (optional, server-side) | Server saves a PNG on its machine and answers `screenshot_saved` `{view, request, path}`; `path` in the answer is authoritative (without `path`: `zweipunkt-<pid>-screenshot-<n>.png` in the directory of the default socket when the server listens there, else in `$XDG_RUNTIME_DIR`, and where there is neither or the file cannot be made there, `/tmp/zweipunkt-<pid>-screenshot-<n>-XXXXXX.png` with `XXXXXX` chosen at random; mode 0600, `<n>` counting the screenshots of the server). A hidden view without an owner (§6.7) renders while its screenshot is taken, so its page is told that it is visible for that long; no frame is sent. Waiting for a page ends in an `error` when a page of another process takes over, WebContent crashes or the view closes |
 | `set_console` | `view`, `enabled` | Turns `console` messages on or off |
 
 | Server → client | Fields | Meaning |
@@ -832,8 +832,7 @@ visit and lists them on request.
 
 Rules:
 
-- The history is that of the server's profile, in Ladybird's History database, which
-  the Ladybird app of the same profile shares: it lists the pages of both. A page is
+- The history is that of the server's profile, in Ladybird's History database. A page is
   recorded as the Ladybird app records one that a link led to, also one that `load` or
   `create_view` loads: under its URL without the fragment, once it has finished loading
   or has a title or a favicon, whichever comes first, and its title again when that
@@ -886,8 +885,8 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 
 ```json
 {"type":"control_hello","protocol":1,"client":"my-agent"}
-{"type":"welcome","protocol":1,"server":"Ladybird 0.x (abcdef)",
- "log":"/run/user/1000/ladybird-emacs-12345.log",
+{"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
+ "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
  "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by"],"max_views":16}
 {"type":"request_views","request":1}
@@ -1515,8 +1514,8 @@ written against the draft; read their bodies with these corrections.
 18. Several views per server (§3): `welcome.max_views`, one frame flow and shared
     memory segment per view, turns for frames, the limit on all viewports together.
     Views opened by pages (§3.1): `hello.popups` and `view_created.opener`.
-19. The default socket (§1): `--emacs-default-socket` listens on `ladybird-emacs.sock`
-    in an absolute `XDG_RUNTIME_DIR`, else in the private directory `ladybird-emacs-UID`
+19. The default socket (§1): `--server-default-socket` listens on `zweipunkt.sock`
+    in an absolute `XDG_RUNTIME_DIR`, else in the private directory `zweipunkt-UID`
     of an absolute `TMPDIR` or `/tmp`, which the server creates with mode 0700 and
     refuses when it or its parent is not private; a client asked for the local server
     tries it before stdio, outside `XDG_RUNTIME_DIR` only in a private directory.

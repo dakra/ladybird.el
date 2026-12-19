@@ -597,7 +597,7 @@ with `chunk` = whole fixture file read via `insert-file-contents-literally` + `b
 buffer can deliver that much: pipes 64 KiB on macOS (Linux `/proc/sys/fs/pipe-max-size`,
 default 1 MiB), Unix sockets 8 KiB on macOS, TCP 128 KiB. Recommendation to the Elisp
 package: local server → stdio (`make-process`) with shm negotiated; remote → ssh stdio;
-`--emacs-socket` on macOS is the slowest transport for frame payloads. Also set
+`--server-socket` on macOS is the slowest transport for frame payloads. Also set
 `process-adaptive-read-buffering` nil for the connection (process.c:8981) so Emacs does not
 delay after short reads.
 
@@ -671,7 +671,7 @@ Protocol feedback (01-protocol.md)
 - §4 zstd: recommend the server set the frame content size (`ZSTD_compress`/`ZSTD_compress2`
   with pledged size does) — not required by the client but cheap and helps other clients.
 - §1: note the macOS Unix-socket 8 KiB chunking; recommend stdio for local use and reserve
-  `--emacs-socket` for forwarding scenarios; or set `SO_SNDBUF` server-side (does not help the
+  `--server-socket` for forwarding scenarios; or set `SO_SNDBUF` server-side (does not help the
   receiver's 8 KiB `recvspace`).
 - §2 `hello.viewport.dpr`: the client sends `(frame-scale-factor)`; if T0 forces the dpr-1
   fallback, the client will send `dpr: 1.0` with a viewport in points — the protocol already
