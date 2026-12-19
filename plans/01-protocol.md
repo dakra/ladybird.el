@@ -429,7 +429,8 @@ Rules:
   whatever its origin, and from open and closed shadow roots. An `area` is not a
   candidate (Ladybird gives it no box), and an SVG document gets no labels.
 - A candidate is listed when a click of the mouse could reach it: it is not disabled,
-  neither it nor an ancestor has an opacity of 0, its box is at least 3×3 CSS pixels,
+  neither it nor an ancestor has an opacity of 0, its box, or that around the boxes of
+  what is in it when it has none (§6.3), is at least 3×3 CSS pixels,
   and at one of up to 34 points sampled over it that lies in the viewport and in the
   visible part of every frame around it, the page's hit test lands on it or on
   something inside it. That leaves out what is clipped, covered, moved out of view or
@@ -569,7 +570,13 @@ Rules:
 
 - `selector` is looked up in the active top-level document, not in its frames or shadow
   roots. The element is the first match, in document order, that shows: it has a box that
-  is not empty and is not hidden by `visibility`.
+  is not empty and is not hidden by `visibility`. An element without a box, as one with
+  `display: contents`, or with an empty one, as one whose content is all positioned or
+  floats, shows when something in it does that is not transparent. One whose empty box
+  is hidden by `visibility` or has an `overflow` other than `visible` does not, but for
+  the `html` and the `body`, whose `overflow` is that of the viewport. The boxes of what
+  is in the element then stand for its own: a `click` and a `hover` go to a point of one
+  of them, and a `screenshot` of the element holds them all.
 - With `"elements_in_frames"` (§2) `selector` is looked up in the shadow trees of that
   document too, open and closed, and in the documents of its frames, whatever their
   origin, with their shadow trees and frames. It is matched in each document and in
@@ -607,7 +614,8 @@ Rules:
   the role, the name and the `ref` of that element, written as in an outline (§6.9). The
   name is the accessible one, or else the text of an element without another in it, or a
   placeholder; one of more than 100 characters is cut and ends with `…`. What is named
-  shows (above) and does not have the covered element in it. It is, the first that there is:
+  shows (above) and does not have the covered element in it. But for a modal `dialog`, an
+  element without a box of its own is not named. It is, the first that there is:
   - the modal `dialog` that is open in the document, or in one around its frame;
   - the innermost dialog around what a click would hit in the middle of the element;
   - when what a click would hit is a backdrop, which fills three quarters of the width and

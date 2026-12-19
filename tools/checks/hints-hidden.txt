@@ -2,7 +2,7 @@
 {"type":"set_focus","focused":true}
 settle 0.5
 {"type":"hints","id":1,"alphabet":"asdf"}
-expect hints_list id=1 items#=13 truncated=false
+expect hints_list id=1 items#=15 truncated=false
 hints-valid asdf
 # Menus hidden by opacity, a collapsed box, a transform or pointer-events, and links under a modal, are left out.
 no-hint "opacity link"
@@ -30,6 +30,10 @@ hint "contents button" kind=button x=420 y=60
 hint "peeking button" kind=button x=610 y=118
 # A closed shadow root is labelled too.
 hint "closed shadow button" index=5 kind=button x=20 y=400
+# So is a link around a slot, where the slot shows something. An element around a slot with a button in it adds nothing
+# to that button.
+hint "" kind=link url~=hints-hidden.html#slotted x=420 y=140
+hint "slotted button" kind=button x=420 y=260
 
 # Activation of each.
 {"type":"hints_end","id":1,"activate":0}

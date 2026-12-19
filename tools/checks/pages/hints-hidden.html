@@ -28,9 +28,13 @@
 <a class=q style="top: 320px" href="#under">under modal link</a>
 <div id=modal><button style="position: absolute; left: 20px; top: 60px" onclick="document.title = 'modal:' + event.isTrusted">modal button</button></div>
 <div id=cover></div>
+<div class=q id=linkhost style="top: 140px">slotted link</div>
+<div class=q id=buttonhost style="top: 260px"><button onclick="document.title = 'slotted:' + event.isTrusted">slotted button</button></div>
 <script>
   closedhost.attachShadow({ mode: "closed" }).innerHTML =
     "<button onclick=\"document.title = 'closed:' + event.isTrusted\">closed shadow button</button>";
+  linkhost.attachShadow({ mode: "open" }).innerHTML = "<a href='#slotted'><slot></slot></a>";
+  buttonhost.attachShadow({ mode: "open" }).innerHTML = "<span tabindex=0><slot></slot></span>";
   addEventListener("keydown", event => {
     if (event.key === "r")
       removable.remove();
