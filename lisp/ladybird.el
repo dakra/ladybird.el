@@ -657,21 +657,27 @@ request carries an id that the server's answer names."
     (let* ((size (or (ladybird--desired-size) (ladybird--hello-viewport)))
            (conn ladybird--conn)
            (buffer (current-buffer))
-           (request (ladybird--request
-                     conn "create_view"
-                     `((url . ,(or (ladybird--url) ladybird-home-url))
-                       (width . ,(nth 0 size))
-                       (height . ,(nth 1 size))
-                       (dpr . ,(nth 2 size)))
-                     (lambda (msg)
-                       (ladybird--create-answered conn buffer msg)))))
+           (entry (list buffer)))
+      ;; A connection that the request finds lost is dialled again for
+      ;; the buffers that wait, so this one does before it asks.
+      (setf (ladybird--conn-creating conn)
+            (append (ladybird--conn-creating conn) (list entry)))
+      (unwind-protect
+          (setcdr entry (ladybird--request
+                         conn "create_view"
+                         `((url . ,(or (ladybird--url) ladybird-home-url))
+                           (width . ,(nth 0 size))
+                           (height . ,(nth 1 size))
+                           (dpr . ,(nth 2 size)))
+                         (lambda (msg)
+                           (ladybird--create-answered conn buffer msg))))
+        (unless (cdr entry)
+          (setf (ladybird--conn-creating conn)
+                (delq entry (ladybird--conn-creating conn)))))
       ;; The request is pending only if it was sent.
-      (when (gethash request (ladybird--conn-pending conn))
+      (when (gethash (cdr entry) (ladybird--conn-pending conn))
         (setq ladybird--creating t
-              ladybird--requested-size size)
-        (setf (ladybird--conn-creating conn)
-              (append (ladybird--conn-creating conn)
-                      (list (cons buffer request))))))))
+              ladybird--requested-size size)))))
 
 (defun ladybird--create-answered (conn buffer msg)
   "Handle MSG, the server's answer to the `create_view' of BUFFER on CONN.

@@ -3535,6 +3535,36 @@ argument as type and the others as fields."
           (should-not ladybird--creating)))
       (should (buffer-live-p new)))))
 
+(ert-deftest ladybird-render-test-create-view-not-json ()
+  ;; A buffer whose `create_view' is no JSON does not wait for a view.
+  (ladybird-render-test-with-view
+    (with-current-buffer (ladybird--make-view-buffer conn nil "http://x/\377")
+      (should-error (ladybird--create-view))
+      (should-not (ladybird--conn-creating conn)))))
+
+(ert-deftest ladybird-render-test-lost-while-creating ()
+  ;; A connection that is lost while its only page asks for a view is
+  ;; dialled again, and the page asks again.
+  (ladybird-render-test-with-view
+    (pcase-dolist (`(,function . ,lost)
+                   `((ladybird--write . ,(lambda (&rest _) (error "Broken pipe")))
+                     ;; The process has ended, its sentinel has not run.
+                     (process-live-p . ignore)))
+      (ladybird--forget-view)
+      (cl-letf (((symbol-function function) lost))
+        (ladybird--create-view))
+      (when (ladybird--conn-process conn)
+        (ladybird--drop conn))
+      (should (eq (ladybird--conn-state conn) 'redialing))
+      (ladybird-test-run-timer (ladybird--conn-timer conn))
+      (setq ladybird-test-sent nil)
+      (ladybird-test-receive conn (ladybird-test-welcome))
+      (should (= (length (ladybird-test-sent "create_view")) 1))
+      (ladybird-test-receive conn '((type . "view_created") (view . 5)
+                                    (url . "mock://one") (title . "One")))
+      (should (= ladybird--view 5))
+      (should-not (ladybird--conn-creating conn)))))
+
 (ert-deftest ladybird-render-test-screenshot-path ()
   ;; The directory of the buffer the caller is in counts.
   (ladybird-render-test-with-view
