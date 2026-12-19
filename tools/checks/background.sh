@@ -254,7 +254,9 @@ run other-mode 20 --headless=text about:blank
 [ "$(status other-mode)" = 1 ] || fail "zweipunkt took another mode: $(status other-mode)"
 grep -q "no headless mode but server" "$WORK/other-mode.err" || fail "no clear error for another mode"
 LAUNCHER="$(dirname "$(readlink -f "$LADYBIRD")")/ladybird"
+[ -x "$LAUNCHER" ] || echo "background: no $LAUNCHER, so its options are not checked"
 for option in --server-background --server-default-socket --server-socket-activation; do
+    [ -x "$LAUNCHER" ] || break
     XDG_RUNTIME_DIR= TMPDIR="$TEMPORARY" LADYBIRD="$LAUNCHER" run other-mode 20 --headless=text "$option" about:blank
     [ "$(status other-mode)" = 1 ] || fail "$option was taken without --headless=server: $(status other-mode)"
     grep -q "\-\-${option#--} needs --headless=server" "$WORK/other-mode.err" \
