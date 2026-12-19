@@ -54,7 +54,7 @@
     {"keys": "y", "delivery": "events"},
     {"wait": "until", "pred": "(and (null (ladybird--buffers)) (null ladybird--conns))"},
     {"wait": "until", "pred": "(ladybird-elate-log \"_disconnected\")"},
-    {"assert": {"eval": "(ladybird-elate-messages-p (concat (regexp-quote (format \"ladybird: detached from %s, which keeps its pages; \" (ladybird-default-socket))) \".ladybird-attach. or .ladybird-connect. shows them again\"))"}},
+    {"assert": {"eval": "(ladybird-elate-messages-p (concat (regexp-quote (format \"ladybird: detached from %s, which keeps its pages; \" (ladybird-default-socket))) \"C-u M-x ladybird-attach shows them again\"))"}},
     {"assert": {"eval": "(null (ladybird-elate-log \"close_view\"))"}},
     {"assert": {"eval": "(ladybird--socket-live-p (ladybird-default-socket))"}, "comment": "the server keeps running"},
     {"wait": "idle", "min_idle": 1.5},

@@ -177,7 +177,7 @@ input and output until the client disconnects.
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true; a control connection, which gets no `state`, is told both by the answer (§6.7). With `opener`, the id of another view, it announces a view a page of that view opened (§3.1) |
+| `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true; a control connection, which gets no `state`, is told both by the answer (§6.7). With `opener`, the id of another view, it announces a view a page of that view opened (§3.1). `owner` is there for a view that has an owner (§6.7) |
 | `popup_blocked` | `view`, `url` (null when unknown) | A page tried to open a window with user activation (also middle click and "open in new tab") and the server made no view for it (§3.1); the client may offer to `create_view` with that URL. Ladybird drops popups without user activation silently |
 | `view_closed` | `view`, `reason` (`"closed"`, `"crashed"`, `"client"`) | |
 | `state` | `view`, `url`, `title`, `loading`, `can_go_back`, `can_go_forward`, `zoom` | Whole state, sent whenever any of it changes. Sending the whole thing keeps the client stateless |
@@ -927,7 +927,9 @@ Rules:
   made has an **owner**: the `client` of the `control_hello` of that connection, the
   empty string when that named none. A view that a page opened (§3.1) has the owner of
   the view whose page opened it. `request_views` gives the owner as `owner`, which is
-  null for every other view.
+  null for every other view. `view_added`, `view_created` and the views in `welcome` have
+  `owner` too, and leave it out for a view without one; release 0.1.0 of zweipunkt gives
+  it in the answer to `request_views` alone.
 - The page of a view with an owner is not told that the view is hidden: its
   `document.visibilityState` is `visible` and it renders, whether a client shows the
   view or not and with no client too, so that its animation frames, its observers and

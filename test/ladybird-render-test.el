@@ -531,7 +531,7 @@ the canvas."
       (should (eq (lookup-key ladybird-command-mode-map "d") #'ladybird-detach))
       (should (equal (ladybird-render-test-messages (ladybird-detach))
                      '("ladybird: detached from test, which keeps its pages; \
-`ladybird-attach' or `ladybird-connect' shows them again")))
+C-u M-x ladybird-attach shows them again")))
       (should-not (buffer-live-p buffer))
       (should-not (buffer-live-p second))
       (should-not (ladybird-test-sent))
@@ -3676,6 +3676,170 @@ argument as type and the others as fields."
       (should (eql (buffer-local-value 'ladybird--opener popup) 1))
       (should (equal (mapcar #'car (ladybird--conn-kept conn)) '(10 9))))))
 
+(ert-deftest ladybird-render-test-program-pages ()
+  ;; A page that a program opened gets a buffer when it is picked, and not
+  ;; with a connection.
+  (ladybird-test-with-env
+    (let* ((ladybird--frame-function #'ladybird--on-frame)
+           (ladybird--welcome-function #'ladybird--on-welcome)
+           (ladybird--change-function #'ladybird--on-conn-change)
+           (ladybird-device-pixel-ratio 1.0)
+           (ladybird--last-buffer nil)
+           (inhibit-message nil)
+           (kept (lambda (conn) (sort (mapcar #'car (ladybird--conn-kept conn)) #'<)))
+           (own '((view . 1) (url . "mock://own")))
+           (agents '((view . 2) (url . "mock://agents") (title . "Agents") (owner . "my-agent")))
+           (nameless '((view . 3) (url . "mock://nameless") (owner . "")))
+           (note "; C-u M-x ladybird-attach offers 2 pages that programs opened")
+           conn)
+      (save-window-excursion
+        (unwind-protect
+            (progn
+              (should
+               (equal (ladybird-render-test-messages
+                        (setq conn (ladybird-connect ladybird-test-host))
+                        (ladybird-test-receive
+                         conn (ladybird-test-welcome (list own agents nameless))))
+                      (list (concat "ladybird: 1 page found on test" note)
+                            (concat "ladybird: 1 page on test" note))))
+              (should (equal (mapcar (lambda (buffer) (buffer-local-value 'ladybird--view buffer))
+                                     (ladybird--buffers conn))
+                             '(1)))
+              (should (equal (funcall kept conn) '(2 3)))
+              ;; Emacs shows neither, and the server is told so.
+              (should (member '((type . "set_visibility") (view . 2) (visible))
+                              (ladybird-test-sent "set_visibility")))
+              ;; Nor does one get a buffer when it came while the connection was down.
+              (ladybird--drop conn)
+              (ladybird-test-run-timer (ladybird--conn-timer conn))
+              (should
+               (equal (ladybird-render-test-messages
+                        (ladybird-test-receive
+                         conn (ladybird-test-welcome
+                               (list own agents nameless
+                                     '((view . 4) (url . "mock://late") (owner . "my-agent"))))))
+                      '("ladybird: connected to test; C-u M-x ladybird-attach offers 3 pages \
+that programs opened")))
+              (should (equal (funcall kept conn) '(2 3 4)))
+              ;; A connection that finds no new one says nothing of them.
+              (ladybird--drop conn)
+              (ladybird-test-run-timer (ladybird--conn-timer conn))
+              (should-not (ladybird-render-test-messages
+                            (ladybird-test-receive
+                             conn (ladybird-test-welcome
+                                   (list own agents nameless
+                                         '((view . 4) (url . "mock://late") (owner . "my-agent")))))))
+              (ladybird-test-receive conn '((type . "view_closed") (view . 4) (reason . "client")))
+              ;; They are offered with the program, also once a state has come.
+              (ladybird-test-receive conn '((type . "state") (view . 2) (url . "mock://agents")
+                                            (title . "Later")))
+              (ladybird-test-receive conn '((type . "view_added") (view . 5) (opener . 2)
+                                            (url . "mock://child") (owner . "my-agent")))
+              (should (equal (mapcar (lambda (candidate) (ladybird--opened-by (cdr candidate)))
+                                     (ladybird--page-candidates))
+                             '(nil "  opened by my-agent from Later  mock://agents"
+                                   "  opened by a program" "  opened by my-agent")))
+              (let ((notes nil))
+                (cl-letf (((symbol-function 'completing-read)
+                           (lambda (_prompt table &rest _)
+                             (let ((annotate (alist-get 'annotation-function
+                                                        (cdr (funcall table "" nil 'metadata)))))
+                               (setq notes (mapcar annotate (all-completions "" table))))
+                             "Later  mock://agents")))
+                  (ladybird-attach ladybird-test-host))
+                (should (equal notes '("  opened by my-agent" "  opened by a program"
+                                       "  opened by my-agent from Later  mock://agents" nil))))
+              ;; The one picked has its program in the header line, and keeps it with its page.
+              (let ((page (gethash 2 (ladybird--conn-views conn))))
+                (should (eq (window-buffer) page))
+                (with-current-buffer page
+                  (should (equal (substring-no-properties (ladybird--header-line))
+                                 " mock://agents — Later [my-agent]")))
+                (ladybird-test-receive conn '((type . "state") (view . 2) (url . "mock://agents")
+                                              (title . "Later still")))
+                (should (equal (ladybird--opened-by page) "  opened by my-agent"))
+                ;; The page that it opens in a window is the program's too.
+                (ladybird-test-receive conn '((type . "view_created") (view . 6) (opener . 2)
+                                              (url . "mock://popup") (owner . "my-agent")))
+                (should (equal (ladybird--opened-by (gethash 6 (ladybird--conn-views conn)))
+                               "  opened by my-agent from *ladybird: Later still*"))
+                (let ((ladybird-keep-view-on-kill t))
+                  (kill-buffer page))
+                (should (equal (ladybird--opened-by (cons conn 2)) "  opened by my-agent")))
+              ;; `ladybird-connect' gives the others a buffer.
+              (let ((ladybird-keep-view-on-kill t))
+                (ladybird-test-receive conn '((type . "view_created") (view . 7) (opener . 1)
+                                              (url . "mock://mine")))
+                (kill-buffer (gethash 7 (ladybird--conn-views conn))))
+              (should (equal (funcall kept conn) '(2 3 5 7)))
+              (ladybird-connect ladybird-test-host)
+              (should (gethash 7 (ladybird--conn-views conn)))
+              (should (equal (funcall kept conn) '(2 3 5)))
+              ;; All of them are those of programs too.
+              (cl-letf (((symbol-function 'completing-read)
+                         (lambda (_prompt table &rest _) (car (last (all-completions "" table))))))
+                (ladybird-attach ladybird-test-host))
+              (should-not (ladybird--conn-kept conn)))
+          (mapc #'kill-buffer (ladybird--buffers)))))))
+
+(ert-deftest ladybird-render-test-program-page-of-ended-server ()
+  ;; The page that another server process opens for the buffer is the user's.
+  (ladybird-render-test-with-view
+    (setq ladybird--owner "my-agent")
+    (ladybird--apply-state '((view . 1) (url . "mock://one") (owner . "my-agent")))
+    (setf (ladybird--conn-server-changed conn) t)
+    (ladybird--on-welcome conn (ladybird-test-welcome))
+    (let ((request (alist-get 'request (car (ladybird-test-sent "create_view")))))
+      (ladybird-test-receive conn `((type . "view_created") (request . ,request) (view . 9)
+                                    (url . "about:blank"))))
+    (should (eql ladybird--view 9))
+    (should-not (string-search "my-agent" (ladybird--header-line)))
+    (should-not (ladybird--opened-by buffer))
+    (let ((ladybird-keep-view-on-kill t)
+          (kept conn))
+      (ladybird--make-view-buffer conn 10 "mock://10")
+      (kill-buffer buffer)
+      (should (equal (mapcar #'car (ladybird--conn-kept kept)) '(9)))
+      (should-not (ladybird--opened-by (cons kept 9))))))
+
+(ert-deftest ladybird-render-test-program-pages-only ()
+  ;; A server that has pages of programs alone is not one without a page.
+  (ladybird-test-with-env
+    (let* ((ladybird--frame-function #'ladybird--on-frame)
+           (ladybird--welcome-function #'ladybird--on-welcome)
+           (ladybird--change-function #'ladybird--on-conn-change)
+           (inhibit-message nil)
+           conn)
+      (should
+       (equal (seq-uniq
+               (ladybird-render-test-messages
+                 (setq conn (ladybird-connect ladybird-test-host))
+                 (ladybird-test-receive
+                  conn (ladybird-test-welcome '(((view . 2) (url . "mock://2") (owner . "x")))))))
+              '("ladybird: connected to test; C-u M-x ladybird-attach offers 1 page that programs \
+opened")))
+      (should-not (ladybird--buffers conn)))))
+
+(ert-deftest ladybird-render-test-program-name ()
+  (should-not (ladybird--program-name nil))
+  (should (equal (ladybird--program-name "") "a program"))
+  (should (equal (ladybird--program-name " \n\u202e ") "a program"))
+  (should (equal (ladybird--program-name "two\nlines") "two lines"))
+  (should (equal (ladybird--program-name (make-string 31 ?x))
+                 (concat (make-string 29 ?x) (truncate-string-ellipsis))))
+  ;; In the header line it leaves the URL its scheme and host, and the tags
+  ;; their place.
+  (ladybird-render-test-with-view
+    (setq ladybird--owner "100% agent")
+    (ladybird-test-receive conn (ladybird-render-test-state '(loading . t)))
+    (should (equal (substring-no-properties (ladybird--header-line))
+                   " mock://one — One [100%% agent] [loading]"))
+    (ladybird-test-receive
+     conn (ladybird-render-test-state
+           `(url . ,(concat "https://" (make-string (- (window-width) 25) ?h) ".example/path"))))
+    (should-not (string-search "agent" (ladybird--header-line)))
+    (should (string-search "h.example" (ladybird--header-line)))))
+
 (ert-deftest ladybird-render-test-page-source ()
   (ladybird-render-test-with-view
     (let ((answers nil)
@@ -5308,7 +5472,7 @@ ID defaults to the last one sent, ITEMS to the test items."
                                    ((view . 2) (url . "mock://2") (title . "Two")))))
       (should-not (gethash 2 (ladybird--conn-views conn)))
       (should (equal (ladybird--conn-kept conn)
-                     '((2 (view . 2) (url . "mock://2") (title . "Two")))))
+                     '((2 (owner) (opener) (view . 2) (url . "mock://2") (title . "Two")))))
       (should (equal (ladybird-test-sent)
                      '(((type . "set_visibility") (view . 2) (visible))
                        ((type . "set_focus") (view . 2) (focused)))))
@@ -5516,7 +5680,7 @@ close one first"))
       (should (equal (cadr (should-error (ladybird "mock://3" ladybird-test-host)
                                          :type 'user-error))
                      "ladybird: test has 2 pages open, the most it holds, 1 of them \
-without a buffer here, which C-c C-s, C-c C-a or M-x ladybird-connect shows again; close one first"))
+without a buffer here, which C-u M-x ladybird-attach shows; close one first"))
       ;; The server's state of the kept page is kept up to date.
       (ladybird-test-receive conn '((type . "state") (view . 2) (url . "mock://2b")
                                     (title . "Two later") (loading . :false)))
@@ -6483,7 +6647,7 @@ is open\") LOADED (t t)") output))
                          (let ((ladybird-keep-view-on-kill t))
                            (kill-buffer buffer)))
                        '("ladybird: no page is open here on test; its server keeps \
-running with 1 page, which `ladybird-attach' or `ladybird-connect' shows again"))))))
+running with 1 page, which C-u M-x ladybird-attach shows"))))))
   (ladybird-render-test-with-view
     (cl-letf (((symbol-function 'process-type) (lambda (_) 'network)))
       (should (equal (ladybird-render-test-messages (kill-buffer buffer))

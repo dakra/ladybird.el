@@ -188,9 +188,10 @@ which the condition `(category . ladybird-popup)' matches."
 (defcustom ladybird-keep-view-on-kill nil
   "Whether killing a page buffer leaves its page open on the server.
 A page left open stays hidden without a buffer while the connection
-lasts, also when it is dialled again.  `ladybird-switch-to-page',
-`ladybird-attach' and `ladybird-connect' give it a buffer again, and so
-does the next new connection to a server that outlives its clients."
+lasts, also when it is dialled again.  `ladybird-switch-to-page' and
+`ladybird-attach' give it a buffer again, and, unless a program opened
+it, so do `ladybird-connect' and the next new connection to a server
+that outlives its clients."
   :type 'boolean
   :group 'ladybird)
 
@@ -250,6 +251,9 @@ otherwise.")
 (defvar-local ladybird--bg-cookie nil "Face remapping of the page's background.")
 (defvar-local ladybird--blocked-popup nil "URL of the last popup the page tried.")
 (defvar-local ladybird--opener nil "Id of the view whose page opened this one.")
+(defvar-local ladybird--owner nil
+  "Name of the program that opened the page, or nil.
+It is empty for a program that gave none.")
 (defvar-local ladybird--console nil
   "Non-nil while `ladybird-toggle-console' has the page's console output on.")
 (defvar-local ladybird--repl nil "The REPL buffer of the page buffer.")
@@ -759,17 +763,28 @@ those asked for and not yet made."
     (format "ladybird: %s has %d page%s open, the most it holds%s; close one first"
             (ladybird--conn-name conn) max (if (= max 1) "" "s")
             (if (> kept 0)
-                (substitute-command-keys
-                 (format ", %d of them without a buffer here, which \\<ladybird-mode-map>\\[ladybird-switch-to-page], \\[ladybird-attach] or M-x ladybird-connect shows again"
-                         kept))
+                (format ", %d of them without a buffer here, which C-u M-x ladybird-attach shows"
+                        kept)
               ""))))
 
 (defun ladybird--keep-state (entry state)
   "Give ENTRY of a connection's `kept' the STATE of its view.
-The entry keeps the opener of the view, which no state names."
-  (setcdr entry (if-let* ((opener (assq 'opener (cdr entry))))
-                    (cons opener state)
-                  state)))
+The entry keeps the opener and the owner of the view when STATE has
+none."
+  (dolist (field '(opener owner))
+    (when-let* (((not (assq field state)))
+                (known (assq field (cdr entry))))
+      (push known state)))
+  (setcdr entry state))
+
+(defun ladybird--programs-note (conn)
+  "Return a note on the pages of CONN's server that programs opened, or nil.
+It counts those without a buffer here."
+  (let ((count (seq-count (lambda (entry) (alist-get 'owner (cdr entry)))
+                          (ladybird--conn-kept conn))))
+    (when (> count 0)
+      (format "; C-u M-x ladybird-attach offers %d page%s that programs opened"
+              count (if (= count 1) "" "s")))))
 
 (defun ladybird--restore-kept (conn &optional view)
   "Give the views of CONN's server without a buffer here a buffer.
@@ -785,7 +800,8 @@ its frame comes when a window shows it.  Return the new buffers."
         (let ((buffer (ladybird--make-view-buffer
                        conn (car entry) (alist-get 'url (cdr entry)))))
           (with-current-buffer buffer
-            (setq ladybird--opener (alist-get 'opener (cdr entry)))
+            (setq ladybird--opener (alist-get 'opener (cdr entry))
+                  ladybird--owner (alist-get 'owner (cdr entry)))
             (when (cdr entry)
               (ladybird--apply-state (cdr entry))))
           (push buffer buffers))))
@@ -829,6 +845,7 @@ view is reported gone to `ladybird-field-focus-functions'."
       (ignore-errors (ladybird-module-forget-view decoder ladybird--view))))
   (setq ladybird--view nil
         ladybird--opener nil
+        ladybird--owner nil
         ladybird--creating nil
         ladybird--requested-size nil
         ladybird--visible 'unknown
@@ -860,13 +877,14 @@ view is reported gone to `ladybird-field-focus-functions'."
   "Line the page buffers of CONN up with the views in the welcome MSG.
 A listed view keeps its buffer, stays without one when it had none
 before, or gets a new one.  When every function waiting for CONN is
-`ladybird--attach-offer', a view new to CONN gets no buffer either.  A
-view without a buffer is hidden and loses the focus.  A buffer whose
-view is gone asks for a new view with its URL.  The views of another
-server process than the one CONN had before are all new, whatever
-their ids.  Views whose buffers were killed while the connection was
-down are closed, and a connection left without a page buffer by that
-lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
+`ladybird--attach-offer', a view new to CONN gets no buffer either, and
+one that a program opened never does.  A view without a buffer is hidden
+and loses the focus.  A buffer whose view is gone asks for a new view
+with its URL.  The views of another server process than the one CONN had
+before are all new, whatever their ids.  Views whose buffers were killed
+while the connection was down are closed, and a connection left without
+a page buffer by that lingers, see `ladybird--linger', unless
+`ladybird-attach' waits for it."
   (let* ((changed (ladybird--conn-server-changed conn))
          (closing (and (not changed) (ladybird--conn-closing conn)))
          (views (seq-remove
@@ -885,7 +903,8 @@ lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
                     (seq-every-p (lambda (function)
                                    (eq function #'ladybird--attach-offer))
                                  (ladybird--conn-on-ready conn))))
-         (new 0))
+         (new 0)
+         (programs nil))
     (setf (ladybird--conn-creating conn) nil
           (ladybird--conn-closing conn) nil
           (ladybird--conn-kept conn) kept)
@@ -910,6 +929,9 @@ lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
          ((buffer-live-p (gethash id (ladybird--conn-views conn))))
          (entry (ladybird--keep-state entry view))
          (hide (push (cons id view) (ladybird--conn-kept conn)))
+         ((alist-get 'owner view)
+          (setq programs t)
+          (push (cons id view) (ladybird--conn-kept conn)))
          (t
           (cl-incf new)
           (with-current-buffer (ladybird--make-view-buffer
@@ -920,9 +942,13 @@ lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
                              (visible . :false)))
       (ladybird--send conn `((type . "set_focus") (view . ,(car entry))
                              (focused . :false))))
-    (when (> new 0)
-      (message "ladybird: %d page%s found on %s" new (if (= new 1) "" "s")
-               (ladybird--conn-name conn)))
+    (when (or (> new 0) programs)
+      (message "ladybird: %s%s%s"
+               (if (> new 0)
+                   (format "%d page%s found on " new (if (= new 1) "" "s"))
+                 "connected to ")
+               (ladybird--conn-name conn)
+               (or (ladybird--programs-note conn) "")))
     (ladybird--welcome-downloads conn msg)
     (ladybird--downloads-changed)
     (ladybird--check-server-version conn msg)
@@ -987,7 +1013,8 @@ page in the background does not render."
          (buffer (ladybird--make-view-buffer conn (alist-get 'view msg)
                                              (alist-get 'url msg))))
     (with-current-buffer buffer
-      (setq ladybird--opener (alist-get 'opener msg))
+      (setq ladybird--opener (alist-get 'opener msg)
+            ladybird--owner (alist-get 'owner msg))
       (ladybird--apply-state msg))
     (let (shown)
       (unwind-protect
@@ -1111,9 +1138,8 @@ connection is being dialled again is closed when it is back."
     (when (and conn view)
       (cond
        (ladybird-keep-view-on-kill
-        (push (cons view (if ladybird--opener
-                             `((opener . ,ladybird--opener) ,@ladybird--state)
-                           ladybird--state))
+        (push (cons view `((opener . ,ladybird--opener) (owner . ,ladybird--owner)
+                           ,@ladybird--state))
               (ladybird--conn-kept conn))
         (when (ladybird--ready-p conn)
           (ladybird--send-view "set_visibility" '(visible . :false))
@@ -1137,7 +1163,7 @@ connection is being dialled again is closed when it is back."
         (message "ladybird: no page is open here on %s; its server keeps running%s"
                  (ladybird--conn-name conn)
                  (if (ladybird--conn-kept conn)
-                     (format " with %d page%s, which `ladybird-attach' or `ladybird-connect' shows again"
+                     (format " with %d page%s, which C-u M-x ladybird-attach shows"
                              (length (ladybird--conn-kept conn))
                              (if (cdr (ladybird--conn-kept conn)) "s" ""))
                    " until it is stopped where it runs")))
@@ -1170,10 +1196,20 @@ connection is being dialled again is closed when it is back."
          (match-string 0 url))
         (t url)))
 
+(defun ladybird--program-name (owner)
+  "Return OWNER, the name a program gave for itself, fit to show, or nil.
+OWNER is nil for a page that no program opened."
+  (when owner
+    (let ((name (string-trim (ladybird--clean owner))))
+      (if (string-empty-p name)
+          "a program"
+        (truncate-string-to-width name 30 nil nil t)))))
+
 (defun ladybird--header-line ()
   "Return the header line of a page buffer.
-The URL comes first and always shows at least its scheme and host; the
-page's title follows in the room that is left before the tags."
+The URL comes first and always shows at least its scheme and host.  The
+name of the program that opened the page stands before the tags when
+there is room for it, and the page's title in the room that is left."
   (let* ((url (ladybird--clean (or (ladybird--url) "")))
          (title (alist-get 'title ladybird--state))
          (title (and title (string-trim (replace-regexp-in-string
@@ -1190,6 +1226,11 @@ page's title follows in the room that is left before the tags."
          ;; The origin and the mark that more follows.
          (least (min url-width room
                      (max 20 (1+ (string-width (ladybird--url-origin url))))))
+         (program (ladybird--program-name ladybird--owner))
+         (program (and program (<= (+ (string-width program) 3) (- room least))
+                       (propertize (format " [%s]" program) 'help-echo
+                                   "The program that opened this page and may act on it")))
+         (room (- room (string-width (or program ""))))
          (title-room (- room least 3))
          (title (and title (not (string-empty-p title)) (> title-room 3)
                      (truncate-string-to-width title title-room nil nil t)))
@@ -1199,6 +1240,7 @@ page's title follows in the room that is left before the tags."
      (concat icon
              (truncate-string-to-width url url-room nil nil t)
              (and title (concat " — " (propertize title 'face 'bold)))
+             program
              tags))))
 
 (defun ladybird--mode-line-process ()
@@ -2553,11 +2595,12 @@ visited last first, with their titles beside them."
   "Read a URL with PROMPT and DEFAULT as `ladybird--read-url' does.
 The completions come from the server of HOST, a (LABEL ENDPOINT...)
 list.  Without a connection to it one is opened first and waited for,
-and the pages of its server get buffers; a connection opened here
-closes again unless a page uses it.  A connection that fails while it
-is waited for is a `user-error' with what the echo area said about it.
-For a new connection to the local server over standard input and output
-the echo area says, once the URL is read, that its pages end with Emacs."
+and its server's pages that no program opened get buffers; a connection
+opened here closes again unless a page uses it.  A connection that fails
+while it is waited for is a `user-error' with what the echo area said
+about it.  For a new connection to the local server over standard input
+and output the echo area says, once the URL is read, that its pages end
+with Emacs."
   (ladybird--ensure-module)
   (let* ((conn (ladybird--find-conn host))
          (note (and (ladybird--new-stdio-host-p host)
@@ -2610,9 +2653,10 @@ the echo area says, once the URL is read, that its pages end with Emacs."
 Every page open on the server gets a buffer, also on a connection that
 is open already, where pages of buffers killed with
 `ladybird-keep-view-on-kill' or detached alone with `ladybird-detach',
-and those `ladybird-attach' gave no buffer, get one again.  The page
-buffer used last is shown if it is one of them, else the one with the
-lowest view id.
+and those `ladybird-attach' gave no buffer, get one again.  A page that
+another program opened gets none; `ladybird-attach' and
+`ladybird-switch-to-page' offer it.  The page buffer used last is shown
+if it is one of them, else the one with the lowest view id.
 HOST is a label of `ladybird-hosts' or a (LABEL ENDPOINT...) list;
 interactively it is read.  For a new connection to the local server
 over standard input and output the message says that its pages end
@@ -2627,8 +2671,11 @@ with Emacs."
     (ladybird--connect
      host
      (lambda (conn)
-       (ladybird--restore-kept conn)
-       (let* ((buffers (sort (seq-filter (lambda (buffer)
+       (dolist (entry (reverse (ladybird--conn-kept conn)))
+         (unless (alist-get 'owner (cdr entry))
+           (ladybird--restore-kept conn (car entry))))
+       (let* ((programs (ladybird--programs-note conn))
+              (buffers (sort (seq-filter (lambda (buffer)
                                            (buffer-local-value 'ladybird--view buffer))
                                          (ladybird--buffers conn))
                              (lambda (a b)
@@ -2638,17 +2685,17 @@ with Emacs."
                          ladybird--last-buffer
                        (car buffers))))
          (if (null buffers)
-             (message "ladybird: connected to %s, which has no page open%s"
-                      (ladybird--conn-name conn) note)
+             (message "ladybird: connected to %s%s%s" (ladybird--conn-name conn)
+                      (or programs ", which has no page open") note)
            (setq ladybird--last-buffer shown)
            (pop-to-buffer-same-window shown)
-           (message "ladybird: %d page%s on %s%s%s" (length buffers)
+           (message "ladybird: %d page%s on %s%s%s%s" (length buffers)
                     (if (cdr buffers) "s" "") (ladybird--conn-name conn)
                     (if (cdr buffers)
                         (substitute-command-keys
                          "; \\<ladybird-mode-map>\\[ladybird-switch-to-page] switches")
                       "")
-                    note)))))))
+                    (or programs "") note)))))))
 
 (defun ladybird-reconnect ()
   "Dial the connection of the current page buffer again now."
@@ -2732,6 +2779,22 @@ PAGE is a value of `ladybird--page-candidates'."
         (ladybird--page-candidate (alist-get 'title state)
                                   (or (alist-get 'url state) ""))))))
 
+(defun ladybird--owner-name (page)
+  "Return the name of the program that opened PAGE, or nil.
+PAGE is a value of `ladybird--page-candidates'."
+  (ladybird--program-name
+   (if (bufferp page)
+       (buffer-local-value 'ladybird--owner page)
+     (alist-get 'owner (cdr (assq (cdr page) (ladybird--conn-kept (car page))))))))
+
+(defun ladybird--opened-by (page)
+  "Return an annotation that says what opened PAGE, or nil.
+PAGE is a value of `ladybird--page-candidates'."
+  (let ((program (ladybird--owner-name page))
+        (opener (ladybird--opener-name page)))
+    (when (or program opener)
+      (concat "  opened by " program (and program opener " from ") opener))))
+
 (defun ladybird--read-page (prompt candidates &optional annotate)
   "Read one of CANDIDATES with PROMPT and return the page it names.
 CANDIDATES is an alist of completion strings and pages, offered in its
@@ -2760,9 +2823,9 @@ The pages of every server are offered, also those of a connected server
 without a buffer here: of buffers killed with `ladybird-keep-view-on-kill'
 or detached alone with `ladybird-detach', those `ladybird-attach' gave
 none and those another program opened.  Such a page gets a buffer.  A
-page that a page opened is annotated with its opener, and with several
-servers each page with its host.  Any part of a title or URL completes,
-in the completion category `ladybird-page'."
+page that a program or a page opened is annotated with that, and with
+several servers each page with its host.  Any part of a title or URL
+completes, in the completion category `ladybird-page'."
   (interactive
    (let* ((candidates (or (ladybird--page-candidates)
                           (user-error "No page is open")))
@@ -2771,15 +2834,14 @@ in the completion category `ladybird-page'."
                           candidates)))
           (annotate
            (and (or (cdr hosts)
-                    (seq-some (lambda (candidate) (ladybird--opener-name (cdr candidate)))
+                    (seq-some (lambda (candidate) (ladybird--opened-by (cdr candidate)))
                               candidates))
                 (lambda (name)
                   (when-let* ((page (cdr (assoc name candidates))))
                     (concat (and (cdr hosts)
                                  (format "  [%s]" (ladybird--conn-name
                                                    (ladybird--page-conn page))))
-                            (and-let* ((opener (ladybird--opener-name page)))
-                              (format "  opened by %s" opener))))))))
+                            (ladybird--opened-by page)))))))
      (list (ladybird--read-page "Page: " candidates annotate))))
   (when (consp buffer)
     (setq buffer (car (ladybird--restore-kept (car buffer) (cdr buffer)))))
@@ -2797,16 +2859,17 @@ in the completion category `ladybird-page'."
 (defun ladybird-detach (&optional only-this ask)
   "Kill the page buffers of this buffer's server and leave their pages open.
 \\<ladybird-mode-map>The connection closes and is not dialled again.  The
-server keeps every page, and the next connection to it, such as one
-of `ladybird-connect', shows them again.  With ASK, as interactively,
-this asks first when more than one buffer would go.
+server keeps every page.  The next connection to it, such as one of
+`ladybird-connect', shows those again that no program opened, and
+`ladybird-attach' offers all of them.  With ASK, as interactively, this
+asks first when more than one buffer would go.
 
 With ONLY-THIS, interactively the prefix argument, only the current
 buffer is killed: its page stays open on the server, hidden, also
-when the connection is dialled again, until \\[ladybird-switch-to-page],
-\\[ladybird-attach] or `ladybird-connect' gives it a buffer again.  The
-connection stays open, unless this was its last page buffer, which
-detaches the connection.
+when the connection is dialled again, until \\[ladybird-switch-to-page] or
+\\[ladybird-attach] gives it a buffer again, or `ladybird-connect' if no
+program opened it.  The connection stays open, unless this was its last
+page buffer, which detaches the connection.
 
 A server over standard input and output, here or over ssh, ends its
 pages with the connection; detaching from it is a `user-error'.  So
@@ -2844,7 +2907,7 @@ meanwhile" (ladybird--conn-name conn) closing (if (= closing 1) "" "s")))
           (ladybird--disconnect conn)
           (mapc #'kill-buffer buffers)
           (message "ladybird: detached from %s, which keeps its pages; \
-`ladybird-attach' or `ladybird-connect' shows them again" (ladybird--conn-name conn)))))))
+C-u M-x ladybird-attach shows them again" (ladybird--conn-name conn)))))))
 
 (defun ladybird--attach-candidates (conn)
   "Return an alist of completion strings and the pages `ladybird-attach' offers.
@@ -2885,8 +2948,12 @@ ends, closes as one does with its last page buffer."
                          (user-error "%s is not connected" (ladybird--conn-name conn))))
                     (candidates (ladybird--attach-candidates conn)))
           (let* ((name (ladybird--conn-name conn))
+                 (annotate (lambda (candidate)
+                             (let ((page (cdr (assoc candidate candidates))))
+                               (and (integerp page)
+                                    (ladybird--opened-by (cons conn page))))))
                  (page (or (ladybird--read-page (format "Attach page of %s: " name)
-                                                candidates)
+                                                candidates annotate)
                            (user-error "No such page")))
                  (buffers (and (ladybird--ready-p conn)
                                (ladybird--restore-kept conn (unless (eq page t) page)))))
@@ -2940,7 +3007,8 @@ opens."
 The page is read with completion over the titles and URLs of the
 server's pages without a buffer in this Emacs, in the completion
 category `ladybird-page'; with more than one of them the last entry
-is all of them.  Its buffer is shown as `ladybird-new-page-display'
+is all of them.  A page that a program or a page opened is annotated
+with that.  Its buffer is shown as `ladybird-new-page-display'
 says, and of several the first.  Pages not chosen stay open on the
 server, hidden and without a buffer, also when the connection is
 dialled again.

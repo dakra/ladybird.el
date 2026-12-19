@@ -44,7 +44,7 @@ the other reads, a page in no window sending no frames and a full frame once it 
 again, where =ladybird-new-page-display= puts a new page, the limit, closing a page that
 is animating, and the pages a socket server kept coming back with =ladybird-connect=.  A
 server whose welcome names no number, or the number 1, holds one page: a command that
-opens a second page on it loads the URL in the page there is and says so.
+opens a second page on it loads the URL in the buffer of the page there is and says so.
 
 A page can open pages of its own (=window.open=, a link with a =target=, a middle click),
 which get buffers in the background (see Several pages).  The live matrix tries them on
@@ -176,8 +176,8 @@ they are missing, and then "No Ladybird server is running.  Start one?".  =y= st
 this machine's server in the background, on the default socket, and opens the page there;
 =M-x ladybird-start-server= starts it without opening a page, and
 =M-x ladybird-stop-server= stops it with all its pages.  That server outlives
-Emacs: quit Emacs, start it again, and =M-x ladybird-connect= gives every page it kept a
-buffer again, =M-x ladybird-attach= only the page picked.  In a page buffer =C-c C-d=
+Emacs: quit Emacs, start it again, and =M-x ladybird-connect= gives every page you opened
+a buffer again, =M-x ladybird-attach= only the page picked.  In a page buffer =C-c C-d=
 detaches, killing the page buffers of the server and leaving their pages there, and
 =M-x ladybird-attach= (=C-c C-a= in a page buffer) attaches them again; killing a page
 buffer closes its page.  A server on another machine keeps its pages the same way, reached
@@ -211,11 +211,11 @@ between page buffers by title and URL.
 
 A server keeps its pages for as long as it runs.  One that listens on a socket keeps
 running when its connection ends, by a detach, a lost connection, quitting Emacs or a
-crash of Emacs, and the next connection to it gives its pages buffers again.  The usual
-one is this machine's server on the default socket, started in the background; a server
-on another machine is reached through its socket over ssh.  A server over standard input
-and output, here or over ssh, lives as long as its connection, so its pages end with Emacs
-or with the ssh session: the throwaway option.
+crash of Emacs, and the next connection to it gives the pages you opened buffers again.
+The usual one is this machine's server on the default socket, started in the background; a
+server on another machine is reached through its socket over ssh.  A server over standard
+input and output, here or over ssh, lives as long as its connection, so its pages end with
+Emacs or with the ssh session: the throwaway option.
 
 ** The local server
 
@@ -241,8 +241,8 @@ lists only the hosts of =ladybird-hosts= then, if there are any.
 A server on the default socket is found without configuration, with shared memory, and is
 dialled again like any socket when its connection is lost.  Quit Emacs and it keeps
 running with its pages; in the next Emacs =M-x ladybird-connect= or =M-x ladybird= gives
-them buffers again, and =M-x ladybird-attach= gives one to the page picked.  It also keeps
-running once its last page is closed, which the echo area says.
+those you opened buffers again, and =M-x ladybird-attach= gives one to the page picked.
+It also keeps running once its last page is closed, which the echo area says.
 
 =M-x ladybird-stop-server= stops the server on the default socket, whether this Emacs is
 connected to it or not.  It asks first and says how many pages close: they close for
@@ -363,8 +363,8 @@ cp -R Ladybird/Profiles/default zweipunkt/Profiles/default
 server: it kills the server's page buffers without closing their pages and closes the
 connection, which is not dialled again; with more than one buffer it asks first.  With
 =C-u= it kills only the current buffer: its page stays open on the server, hidden, also
-when the connection is dialled again, until =C-c C-s=, =C-c C-a= or
-=M-x ladybird-connect= gives it a buffer again.  =C-u= in the connection's last page
+when the connection is dialled again, until =C-c C-s=, =C-c C-a= or, if no program opened
+it, =M-x ladybird-connect= gives it a buffer again.  =C-u= in the connection's last page
 buffer detaches the whole connection.  Detaching from a server over standard input and
 output is refused, since its pages end with the connection, and so is detaching a
 connection that is down while pages whose buffers were killed meanwhile wait to be closed:
@@ -388,9 +388,20 @@ listens on, it says "No server on ...", and for a socket reached by ssh "cannot 
 A server whose pages all have buffers, or one without pages, is only reported.
 
 =M-x ladybird-connect= reads a host and connects without opening a page.  It gives every
-page the server has open a buffer, also on a connection that is open already, and shows
-one of them: the page buffer used last if it is one, else the first; the echo area says
-how many there are.
+page the server has open a buffer, but for those of other programs (below), also on a
+connection that is open already, and shows one of them: the page buffer used last if it is
+one, else the first; the echo area says how many there are.
+
+A page that another program opened, such as an agent (see
+[[*Pages for agents and shell scripts]]), gets a buffer when you pick it with =C-c C-a= or
+=C-c C-s=, or with =All N pages=, and none from a new connection or
+=M-x ladybird-connect=.  The echo area says how many such pages a connection found.  Both
+commands show the name of the program beside the page, and the header line of its buffer
+has it in brackets, where there is room: the program may act on the page while you look at
+it.  A program that gave no name is =a program=.  A window that such a page opens, also
+after a click of yours, is the program's too: it gets a buffer if the page has one, and
+none from the next connection.  Release 0.1.0 of zweipunkt does not name the program, and
+there a connection gives these pages buffers like your own.
 
 ** Other hosts
 
@@ -511,10 +522,11 @@ A connection that is lost is dialled again after 1, 2, 4 and up to 30 seconds wh
 has page buffers (=ladybird-reconnect=); the header line says so.  The buffers keep their
 last frame and re-attach to their pages; a page the server no longer has is opened again
 with its URL, and so is every page when another server process answers.  A page that had
-no buffer stays without one, hidden; a page the server opened meanwhile gets one.  A page
-whose buffer was killed meanwhile is closed once the connection is back.  A question of a
-page that is open when the connection is lost stays open until it is back, then closes
-and is asked again if the page still waits for it; an answer given meanwhile is lost.
+no buffer stays without one, hidden; a page opened meanwhile gets one, unless a program
+opened it.  A page whose buffer was killed meanwhile is closed once the connection is
+back.  A question of a page that is open when the connection is lost stays open until it
+is back, then closes and is asked again if the page still waits for it; an answer given
+meanwhile is lost.
 The delays start at one second again after a connection has lasted ten seconds.  A
 server over standard input and output that exited by itself is reported with its exit
 status and started again only with =ladybird-reconnect= set to =always=.  When another
@@ -541,9 +553,9 @@ A server holds as many pages as its welcome's =max_views=: =zweipunkt= 16, or N
 with =--server-max-views=N= (=ladybird-program-arguments= for a server the package starts).
 Once it has that many, a further page is refused with a message saying so, before the
 server is asked; the message counts the pages there without a buffer here (see
-[[*Detach and attach]]).  =C-c C-s=, =C-c C-a= and =M-x ladybird-connect= give those pages
-buffers again, with their current titles and URLs.  A server whose welcome names no
-number, or the number 1, holds one page, and a further page loads the URL in it.
+[[*Detach and attach]]).  =C-c C-s= and =C-c C-a= give those pages buffers, with their
+current titles and URLs.  A server whose welcome names no number, or the number 1, holds
+one page: a further page loads the URL in its buffer, and is refused while it has none.
 
 A page that a page opens, after a click or key of the user in it, gets a buffer of its
 own on the same server, and the echo area names the page that opened it and says that
@@ -577,7 +589,8 @@ shown before send a whole frame at once, the others when a window shows them; ev
 is told whether a window shows it as soon as the reconnecting command has shown its
 page.  =C-c C-s=
 (=ladybird-switch-to-page=) reads a page by any part of its title or URL, from every
-server; with several servers each is annotated with its host.
+server; with several servers each is annotated with its host, and a page that a program or
+another page opened with that.
 
 There is no tab strip of its own.  Emacs's tab-line shows the page buffers of a window as
 tabs:
@@ -786,7 +799,8 @@ fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line or the li
 =C-u C-c C-o= and the menu load such a link in a page as any other.
 
 The header line shows the page's URL first, at least its scheme and host, then the
-title in the room that is left.
+title in the room that is left, and the program that opened the page, if one did (see
+[[*Detach and attach]]).
 
 * Visited pages
 
@@ -804,9 +818,10 @@ its profile there.  =about:settings=, opened in a page buffer, clears the histor
 rest of the browsing data; single entries cannot be removed, and =about:history= shows none.
 
 =M-x ladybird= connects to the host before it reads the URL, so that the prompt has the
-history.  The pages the server holds get buffers then, as with =M-x ladybird-connect=, also
-when the prompt is quit; a connection that no page then uses closes again.  A host that
-cannot be reached is an error before the prompt, with what the echo area said about it.
+history.  The pages you opened on the server get buffers then, as with
+=M-x ladybird-connect=, also when the prompt is quit; a connection that no page then uses
+closes again.  A host that cannot be reached is an error before the prompt, with what the
+echo area said about it.
 
 * Screenshots
 
@@ -1083,15 +1098,14 @@ does shows; =request_views= then gives the =owner= of a page that a name opened,
 =request_browsing_history= and =shut_down=, which ends the server, are answered.  This needs a server that lists the
 =control_own_views= feature: with an older one the tool works with =--all-views= only.
 
-A page it opens is hidden, and while Emacs is connected it gets no buffer:
-=M-x ladybird-attach= and =M-x ladybird-switch-to-page= offer it.  An Emacs that connects
-later gives it one, as it does every page it finds.  Pages stay open until something
-closes them.  Such a page, and one that it opens, is not told that it is hidden, in a
-window or not: its animations, observers and timers run as those of a page in a window
-do, and it goes on drawing until it is closed.  While no window shows it, it gets no
-passkey, and a permission for the camera or the microphone does not count for it,
-unless a window shows a page that it opened or that opened it and that has the
-permission.
+A page it opens is hidden and gets no buffer in Emacs: =M-x ladybird-attach= and
+=M-x ladybird-switch-to-page= offer it, with the name of the tool (see
+[[*Detach and attach]]).  Pages stay open until something closes them.  Such a page, and
+one that it opens, is not told that it is hidden, in a window or not: its animations,
+observers and timers run as those of a page in a window do, and it goes on drawing until
+it is closed.  While no window shows it, it gets no passkey, and a permission for the
+camera or the microphone does not count for it, unless a window shows a page that it
+opened or that opened it and that has the permission.
 
 =--start-server= starts a server for the tool alone, which has none of your pages, logins
 and history, and prints the path of its socket:

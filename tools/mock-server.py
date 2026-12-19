@@ -871,6 +871,10 @@ class Server:
     on_select_closed = on_file_picker_closed = on_color_picker_closed = on_picker_closed
     on_date_picker_closed = on_permission_closed = on_external_url_closed = on_picker_closed
 
+    def owner_of(self, view):
+        """Return the owner of VIEW as the messages have it that leave it out for a view without one."""
+        return {} if self.args.no_own_views or view.owner is None else {"owner": view.owner}
+
     def on_request_views(self, _client, m):
         if self.args.no_control:
             return
@@ -1602,7 +1606,7 @@ class Server:
         view.visible = shown
         self.tell({"type": "view_created" if shown else "view_added", "view": view.id, "opener": opener.id,
                    "url": view.url, "title": view.title, "width": view.width,
-                   "height": view.height, "dpr": view.dpr})
+                   "height": view.height, "dpr": view.dpr, **self.owner_of(view)})
         self.navigate(view, url)
         self.pump(view)
         return {"opened": [view.id]}
@@ -1641,7 +1645,7 @@ class Server:
             "downloads": [self.download_fields(d) for d in self.downloads.values()]}
         self.send(client, {
             **self.welcome(), "encoding": client.encoding, "shm": client.shm, **downloads,
-            "views": [view.describe() for view in self.views.values()]})
+            "views": [{**view.describe(), **self.owner_of(view)} for view in self.views.values()]})
         for view in list(self.views.values()):
             self.send_state(view)
             view.damage_all()
@@ -1675,10 +1679,10 @@ class Server:
         if isinstance(m.get("request"), ControlRequest):
             view.visible = False
             view.owner = m["request"].client.name
-            self.tell({"type": "view_added", **view.describe()})
+            self.tell({"type": "view_added", **view.describe(), **self.owner_of(view)})
         self.tell({"type": "view_created", "view": view.id, **request,
                    "url": view.url, "title": view.title, "width": view.width,
-                   "height": view.height, "dpr": view.dpr})
+                   "height": view.height, "dpr": view.dpr, **self.owner_of(view)})
         self.finish_load(view)
         self.pump(view)
         if url.startswith("mock://"):
@@ -3272,7 +3276,8 @@ def selftest_control(hello):
     assert "needs a request" in control.receive()["message"]
     # A view of its own is hidden, and the client hears of it.
     added = control.ask({"type": "create_view", "url": "mock://two", "width": 64, "height": 48})["view"]
-    assert next_of(client, "view_added")["view"] == added
+    announced = next_of(client, "view_added")
+    assert (announced["view"], announced["owner"]) == (added, "selftest"), announced
     assert next_of(client, "load_finished")["view"] == added
     # The console messages of a view are numbered, and an answer counts its errors.
     assert "console_messages" in control.welcome["features"]
@@ -3334,7 +3339,7 @@ def selftest_control(hello):
     assert opened["type"] == "done" and len(opened["opened"]) == 1 and "popup_blocked" not in opened, opened
     window = opened["opened"][0]
     told = next_of(client, "view_added")
-    assert (told["view"], told["opener"]) == (window, added), told
+    assert (told["view"], told["opener"], told["owner"]) == (window, added, "selftest"), told
     views = {v["view"]: v for v in control.ask({"type": "request_views"})["views"]}
     assert (views[window]["opener"], views[window]["visible"], views[added]["opener"]) == (added, False, None), views
     refused = control.ask({"type": "click", "view": view, "selector": "mock.window"})
@@ -3480,6 +3485,12 @@ def selftest_control(hello):
     client.sock.close()
     done = control.receive()
     assert (done["type"], done["view"], done["request"], done["url"]) == ("done", added, 50, "mock://three"), done
+    # The next client finds the views, each with its owner if it has one.
+    client = server.connect()
+    client.send(hello)
+    owners = [(v["view"], v.get("owner", "none")) for v in client.expect("welcome")["views"]]
+    assert owners == [(view, "none"), (added, "selftest")], owners
+    client.sock.close()
     assert control.ask({"type": "close_view", "view": view})["type"] == "done"
     # There is room for 16.
     others = [lp.ControlConnection(server.path, "selftest") for _ in range(15)]

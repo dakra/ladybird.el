@@ -41,17 +41,29 @@ assert "control_own_views" in everything.welcome["features"], everything.welcome
 before = set(views(everything))
 
 # A view that the client makes has no owner.
-client = socket.socket(socket.AF_UNIX)
+client, told = socket.socket(socket.AF_UNIX), []
 client.connect(path)
 client.settimeout(30)
+reader = proto.RecordReader()
+
+
+def next_told(*types):
+    """Return the next message of one of TYPES that the client gets."""
+    while True:
+        while told:
+            message = told.pop(0)
+            if message["type"] in types:
+                return message
+        told.extend(json.loads(payload) for kind, payload in reader.feed(client.recv(1 << 20))
+                    if kind == proto.KIND_CONTROL)
+
+
 client.sendall(proto.encode_control({"type": "hello", "protocol": proto.PROTOCOL_VERSION}))
 client.sendall(proto.encode_control({"type": "create_view", "request": 1, "url": "about:blank",
                                      "width": 200, "height": 100}))
-reader, users = proto.RecordReader(), None
-while users is None:
-    for kind, payload in reader.feed(client.recv(1 << 20)):
-        if kind == proto.KIND_CONTROL and json.loads(payload)["type"] == "view_created":
-            users = json.loads(payload)["view"]
+created = next_told("view_created")
+users = created["view"]
+assert "owner" not in created, created
 client.sendall(proto.encode_control({"type": "set_visibility", "view": users, "visible": False}))
 
 # One that a control connection makes has the name of that connection, also an empty one.
@@ -62,6 +74,10 @@ third = nameless.ask({"type": "create_view", "url": "about:blank", "width": 300,
 fourth = everything.ask({"type": "create_view", "url": "about:blank", "width": 300, "height": 200})["view"]
 owners = {view: description["owner"] for view, description in views(everything).items() if view not in before}
 assert owners == {users: None, first: "own-one", second: "own-two", third: "", fourth: "own-all"}, owners
+# The client is told whose each is.
+for view in (first, second, third, fourth):
+    added = next_told("view_added")
+    assert (added["view"], added["owner"]) == (view, owners[view]), added
 
 # The page of a view with an owner is in no background tab, which that of a view that the client has hidden is.
 for view in (first, users):

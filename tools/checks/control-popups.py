@@ -193,15 +193,18 @@ close(big, *fillers)
 assert list(views()) == [view], views()
 
 # A client hears of the window of a view that it is not shown as of a view that a control connection made, whether
-# or not it takes windows. One that comes later finds the window among the views, without its opener.
+# or not it takes windows. One that comes later finds the window among the views, without its opener. All of them name
+# the owner.
 for popups in (True, False):
     earlier = done("click", selector="#blank")["opened"]
     client = Client(popups)
-    assert [v for v in client.welcome["views"] if v["view"] == earlier[0] and "opener" not in v], client.welcome
+    found = [v for v in client.welcome["views"] if v["view"] == earlier[0]]
+    assert len(found) == 1 and "opener" not in found[0] and found[0]["owner"] == "control-popups.py", client.welcome
     close(earlier[0])
     hidden = done("click", selector="#blank")["opened"]
     added = client.next("view_added", "view_created", "popup_blocked")
     assert (added["type"], added["view"], added["opener"]) == ("view_added", hidden[0], view), added
+    assert added["owner"] == "control-popups.py", added
     assert views()[hidden[0]]["visible"] is False
     assert client.next("state")["view"] == hidden[0]
     close(hidden[0])
@@ -212,6 +215,7 @@ for popups in (True, False):
     told = client.next("view_added", "view_created", "popup_blocked")
     if popups:
         assert (told["type"], told["view"], told["opener"]) == ("view_created", shown["opened"][0], view), told
+        assert told["owner"] == "control-popups.py", told
         assert views()[shown["opened"][0]]["visible"] is True and "popup_blocked" not in shown
         close(shown["opened"][0])
     else:

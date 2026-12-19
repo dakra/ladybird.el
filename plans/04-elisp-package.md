@@ -93,7 +93,7 @@ of a canvas, and tests substitute the fake module.
 | --- | --- |
 | `ladybird` (autoload) | `(ladybird &optional URL HOST)`; resolves HOST (read with a prefix argument), connects to it and waits, then reads the URL as `ladybird-goto-url` does, with `ladybird-home-url` as default; opens a new buffer (new view) on HOST. A connection no page uses lingers and closes; one that cannot be made is a `user-error` before the prompt. |
 | `ladybird-browse-url` (autoload) | `(url &optional new-session)`; `browse-url` handler (section 6.9). Reuses the most recently used ladybird buffer unless NEW-SESSION. |
-| `ladybird-connect` | Dial a host without opening a view (shows existing views as buffers). |
+| `ladybird-connect` | Dial a host without opening a view (shows existing views without an `owner` as buffers). |
 | `ladybird-reconnect` | Redial this buffer's connection now (also after `replaced`). |
 | `ladybird-goto-url` (`C-c C-l`; `g` in command mode) | `completing-read` over the latest 1000 pages of the server's browsing history (`request_browsing_history`, protocol 6.5), latest first, category `url`, titles as annotations, `SPC` and `?` self-inserting; empty input, the default, is the current URL → `load`; with a prefix argument the URL opens in a new buffer on the same host. |
 | `ladybird-reload` (`C-c C-r`; `r`), `ladybird-reload-bypass-cache` (`R`), `ladybird-stop` (`C-c C-k`; `k`) | `ladybird-reload` bypasses the cache with a prefix argument; `revert-buffer` is `ladybird-reload`. |
@@ -491,7 +491,7 @@ old canvas stays; a window shrunk below the image shows a cropped image for ≤ 
 ladybird-buffer-name-format …))` only when the formatted name changed, `force-mode-line-update`.
 Header line (`ladybird-header-line`): `(:eval (ladybird--header-line))` → favicon image (if
 any, `(create-image (base64-decode-string png) 'png t :height (frame-char-height)
-:ascent 'center)`), title, `" — "`, URL, `[loading]`, `[taken over]`/`[reconnecting in Ns]`.
+:ascent 'center)`), title, `" — "`, URL, `[NAME]` of the program that opened the page, `[loading]`, `[taken over]`/`[reconnecting in Ns]`.
 `mode-line-process` carries the `:Page`/`:Command` tag and `:Loading` as `ghostel--mode-line-refresh`.
 
 `ime` handler: `ladybird--field-focused` is nil without a focused field, `user` once
@@ -547,14 +547,16 @@ the frames it painted and the full ones among them (`ladybird--frame-count`,
 `ladybird--full-frame-count`); the module's stats count frames per session only.
 
 A welcome gives every listed view that has neither a buffer nor a `kept` entry a new one,
-with its state, and says how many pages it found; a listed view in `kept` stays there
-with the welcome's state. When every function in the connection's `on-ready` is
+with its state, and says how many pages it found; a view with an `owner` (protocol 6.7)
+goes to `kept` instead, and the message counts those too; a listed view in `kept` stays
+there with the welcome's state. When every function in the connection's `on-ready` is
 `ladybird--attach-offer`, the new views go to `kept` instead. The welcome sends
-`set_visibility` false and `set_focus` false for every view in `kept`. `ladybird-connect` shows the page buffer used last if it is one
-of the connection's, else the one with the lowest view id (the welcome does not say which
-view was used last), and says how many pages the server has. Closing the last page of a
-socket connection says that the server keeps running, with how many pages it kept; the
-protocol has no message that stops a server.
+`set_visibility` false and `set_focus` false for every view in `kept`. `ladybird-connect`
+shows the page buffer used last if it is one of the connection's, else the one with the
+lowest view id (the welcome does not say which view was used last), and says how many
+pages the server has. Closing the last page of a socket connection says that the server
+keeps running, with how many pages it kept; the protocol has no message that stops a
+server.
 
 Views opened by pages (protocol §3.1): the hello says `"popups": true`. A `view_created`
 with `opener` answers no request; `ladybird--page-opened` makes a buffer for the view
@@ -584,12 +586,13 @@ one-page server, or nothing on a server that holds all its pages. One with a nul
 is reported and remembers nothing.
 
 A view kept for a killed buffer on a connection that stays up (`kept`, an alist of view
-and its last `state`) counts against the limit, and the refusal says how many of the
-pages are such. `state` messages for it update the kept state, `view_closed` drops it.
+and its last `state`) counts against the limit, and the refusal says how many of the pages
+are such. `state` messages for it update the kept state, `view_closed` drops it.
 `ladybird--restore-kept` gives such views buffers again: `ladybird-connect` on the open
-connection does it for all, `ladybird-switch-to-page` offers them among the pages and
-does it for the one chosen, and so does `ladybird-attach` (2.2). The buffer has the kept state and gets its frame once a
-window shows it (`set_visibility`, then a full frame).
+connection does it for all without an `owner`, `ladybird-switch-to-page` offers them among
+the pages and does it for the one chosen, and so does `ladybird-attach` (2.2). The buffer
+has the kept state and gets its frame once a window shows it (`set_visibility`, then a
+full frame).
 
 Page strings shown in Emacs pass `ladybird--clean`, which turns line breaks and tabs
 into spaces and drops other control characters and the bidirectional formatting
