@@ -1111,8 +1111,13 @@ answer: the server sends again those still open."
 
 (ladybird--defhandler "reject" (conn msg)
   "Close CONN, which the server refused."
-  (message "ladybird: %s refused the connection: %s"
-           (ladybird--conn-name conn) (alist-get 'reason msg))
+  (let ((reason (alist-get 'reason msg)))
+    (message "ladybird: %s refused the connection: %s%s"
+             (ladybird--conn-name conn) reason
+             (if (equal reason "unsupported protocol version")
+                 "; update the ladybird package or the server \
+(on this machine with M-x ladybird-install)"
+               "")))
   (setf (ladybird--conn-on-ready conn) nil
         (ladybird--conn-untried conn) nil
         (ladybird--conn-delay conn) nil)

@@ -875,6 +875,22 @@ session.  A canvas of the first frame's size is attached to view 1."
       (should-not (ladybird--conn-timer conn))
       (should-not (process-live-p (car ladybird-test-processes))))))
 
+(ert-deftest ladybird-conn-test-reject-message ()
+  ;; Only a refusal for the protocol says what to update.
+  (ladybird-test-with-env
+    (pcase-dolist (`(,reason . ,update) '(("unsupported protocol version" . t)
+                                          ("too many control connections")))
+      (let ((conn (ladybird--connect ladybird-test-host #'ignore))
+            (said nil))
+        (cl-letf (((symbol-function 'message)
+                   (lambda (format &rest arguments)
+                     (push (apply #'format format arguments) said))))
+          (ladybird-test-receive conn `((type . "reject") (reason . ,reason))))
+        (should (= (length said) 1))
+        (should (string-search reason (car said)))
+        (should (eq update (and (string-search "M-x ladybird-install" (car said))
+                                t)))))))
+
 (ert-deftest ladybird-conn-test-protocol-mismatch ()
   (ladybird-test-with-env
     (let ((conn (ladybird--connect ladybird-test-host #'ignore)))

@@ -126,6 +126,9 @@ from a deleted one, such as one of another Emacs or of an agent (see [[*Pages fo
 shell scripts]]), crashes with the next page it opens.  With =ladybird-program= set Emacs asks
 neither.
 
+A server refuses a package that speaks another version of the protocol, and Emacs then says
+to update the package or the server.
+
 On another machine, unpack the archive of a release anywhere; the program is
 =bin/zweipunkt= in it.  Where no release fits, build the fork on the machine that is to run
 the server, since an upstream Ladybird does not have the server the package talks to:
