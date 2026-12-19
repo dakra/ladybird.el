@@ -294,9 +294,8 @@ cannot name the default socket in =$TMPDIR=.
 ** Profiles
 
 The server keeps cookies, logins, history and settings in a profile of its own, apart from
-those of the Ladybird app.  The profile is named =default= in a release build and
-=developer= in others, such as the one =./Meta/ladybird.py build= makes; =--profile NAME=
-in =ladybird-program-arguments= names another, and =--profile-path DIR= puts all of a
+those of the Ladybird app.  The profile is named =default=; =--profile NAME= in
+=ladybird-program-arguments= names another, and =--profile-path DIR= puts all of a
 profile in DIR.  What it keeps is in these directories:
 
 | System | Directories, with =NAME= the profile                                                          |
@@ -312,7 +311,7 @@ example on macOS, for a server that has no profile yet:
 #+begin_src sh
 cd ~/Library/"Application Support"
 mkdir -p zweipunkt/Profiles
-cp -R Ladybird/Profiles/default zweipunkt/Profiles/developer
+cp -R Ladybird/Profiles/default zweipunkt/Profiles/default
 #+end_src
 
 ** Detach and attach

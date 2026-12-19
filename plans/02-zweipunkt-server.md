@@ -70,7 +70,8 @@ Changes to existing files:
 - `Libraries/LibWebView/Options.h`: add `Server` to `enum class HeadlessMode` (after `Terminal`);
   add to `BrowserOptions`: `Optional<ByteString> zweipunkt_socket_path {}; Optional<ByteString> zweipunkt_log_path {};`.
 - `Libraries/LibWebView/Profile.h/.cpp`: `ProfileRoots::directory`, the directory in each root that has the
-  profiles; `Application::create_profile` sets it to `zweipunkt` for the server.
+  profiles, and `ProfileRoots::default_name`; `Application::create_profile` sets them to `zweipunkt` and
+  `default` for the server.
 - `Libraries/LibWebView/Application.cpp`:
   - in the `--headless` `accept_value` lambda (line ~352), inside the existing `#if !defined(AK_OS_WINDOWS)`:
     `else if (value.equals_ignoring_ascii_case("server"sv)) headless_mode = HeadlessMode::Server;`
