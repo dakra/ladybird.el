@@ -81,7 +81,12 @@ It gets there only after its program has run."
             (write-region contents nil (concat new archive) nil 'silent)
             (ladybird--run-to-install "tar" "-xf" (concat new archive) "-C" new)
             (ladybird--run-to-install (concat new name "/bin/zweipunkt") "--version")
-            (rename-file (concat new name) directory))
+            (condition-case err
+                (rename-file (concat new name) directory)
+              ;; Another Emacs or an agent may have installed it meanwhile.
+              (file-error
+               (unless (file-executable-p (ladybird--installed-program version))
+                 (signal (car err) (cdr err))))))
         (delete-directory new t)))))
 
 (defun ladybird--install-server (version)
@@ -140,7 +145,7 @@ Emacs, this does nothing."
       (when (and (cdr versions)
                  (not (ladybird--server-in-use-p))
                  (y-or-n-p (format "Delete zweipunkt %s (a server still \
-running from there, such as one of another Emacs, crashes)? "
+running from there, as of another Emacs or an agent, crashes)? "
                                    (string-join (cdr versions) ", "))))
         (dolist (version (cdr versions))
           (delete-directory (expand-file-name version (ladybird--server-directory))

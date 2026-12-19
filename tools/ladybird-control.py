@@ -5,6 +5,7 @@
                       [MESSAGE...]
   ladybird-control.py --start-server
   ladybird-control.py --stop-server PATH
+  ladybird-control.py --install-server
 
 MESSAGE is a JSON object, a request of plans/01-protocol.md section 6.7;
 without any, they are read from standard input, one in a line.  Each is sent
@@ -40,7 +41,17 @@ and prints the path of its socket, which --socket takes.  The server runs on
 after the command, in a directory that it alone uses, until --stop-server with
 that path ends it and removes the directory.  What its pages download is in
 "downloads" in that directory, and goes with it.  The program is that of the
-environment variable LADYBIRD, or zweipunkt in PATH.
+environment variable LADYBIRD, else the newest installed one, else zweipunkt in
+PATH.
+
+--install-server downloads the server for this machine from
+https://github.com/dakra/zweipunkt/releases, 54 MB for macOS 14.4 or later on
+arm64 and 75 MB for Linux with glibc 2.39 or later on x86_64, checks it against
+the checksums of the release and prints the path of its program.  It is
+installed where the Emacs package has it, in a directory named after its version
+in ~/Library/Application Support/zweipunkt on macOS, and in zweipunkt in
+XDG_DATA_HOME, by default ~/.local/share, on Linux.  When that version or a newer
+one is there, nothing is downloaded.
 
 An answer about a page that is open has its "url" and "title", whether it is
 "loading", the "dialog" that is open in it or null, the "status" or
@@ -218,8 +229,13 @@ On standard input a message needs no quoting for the shell:
 """
 
 import argparse
+import hashlib
+import http.client
+import io
 import json
 import os
+import platform
+import re
 import shutil
 import signal
 import socket
@@ -227,8 +243,10 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
@@ -241,6 +259,9 @@ STRING_LIMIT = 2000
 LIST_LIMIT = 100
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
 VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error"}
+# The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
+SERVER_VERSION = "0.1.0"
+SERVER_RELEASES = "https://github.com/dakra/zweipunkt/releases/download"
 
 
 def cut(value, path, cuts):
@@ -357,11 +378,104 @@ def end(server):
     return left
 
 
+def server_platform():
+    """Return the name that releases of the server have for this machine, or None without a release for it."""
+    if sys.platform == "linux" and platform.libc_ver()[0] != "glibc":
+        return None
+    return {("darwin", "arm64"): "macos-arm64",
+            ("linux", "x86_64"): "linux-x86_64"}.get((sys.platform, platform.machine()))
+
+
+def servers_directory():
+    """Return the directory that has a directory for each installed version of the server."""
+    if sys.platform == "darwin":
+        data = os.path.expanduser("~/Library/Application Support")
+    else:
+        data = os.environ.get("XDG_DATA_HOME", "")
+        if not data.startswith("/"):
+            data = os.path.expanduser("~/.local/share")
+    return os.path.join(data, "zweipunkt")
+
+
+def installed_program(version):
+    """Return the path of the program of the installed server VERSION."""
+    return os.path.join(servers_directory(), version, "bin", "zweipunkt")
+
+
+def version_key(version):
+    """Return what VERSION is compared by."""
+    return [int(number) for number in version.split(".")]
+
+
+def newest_installed():
+    """Return the newest installed version of the server, or None."""
+    try:
+        names = os.listdir(servers_directory())
+    except OSError:
+        return None
+    return max((name for name in names
+                if re.fullmatch(r"[0-9]+(\.[0-9]+)*", name) and os.access(installed_program(name), os.X_OK)),
+               key=version_key, default=None)
+
+
+def fetch(name):
+    """Return the contents of the file NAME of the release of SERVER_VERSION."""
+    with urllib.request.urlopen(f"{SERVER_RELEASES}/v{SERVER_VERSION}/{name}", timeout=30) as answer:
+        return answer.read()
+
+
+def install_server():
+    """Install the server of SERVER_VERSION unless it or a newer one is, and print the path of its program."""
+    installed = newest_installed()
+    if installed and version_key(installed) >= version_key(SERVER_VERSION):
+        print(installed_program(installed))
+        return
+    if not server_platform():
+        sys.exit("ladybird-control.py: there is no release of zweipunkt for this machine; "
+                 "it has to be built from source, https://github.com/dakra/zweipunkt")
+    directory = os.path.join(servers_directory(), SERVER_VERSION)
+    if os.path.lexists(directory):
+        sys.exit(f"ladybird-control.py: {directory} has no program; delete it and try again")
+    name = f"zweipunkt-{SERVER_VERSION}-{server_platform()}"
+    print(f"ladybird-control.py: downloading {name}", file=sys.stderr)
+    try:
+        sums, archive = fetch("SHA256SUMS").decode(errors="replace"), fetch(f"{name}.tar.xz")
+        if not re.search(rf"^{hashlib.sha256(archive).hexdigest()} [ *]{re.escape(name)}\.tar\.xz$", sums, re.M):
+            sys.exit(f"ladybird-control.py: the checksum of {name}.tar.xz is not that of the release")
+        # The server keeps its profiles there too.
+        os.makedirs(servers_directory(), mode=0o700, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="new-", dir=servers_directory()) as new:
+            with tarfile.open(fileobj=io.BytesIO(archive), mode="r:xz") as tar:
+                # NB: Python 3.11 has filters since 3.11.4, whose `data_filter' refuses the link bin/zweipunkt.
+                tar.extraction_filter = getattr(tarfile, "tar_filter", None)
+                tar.extractall(new)
+            ran = subprocess.run([os.path.join(new, name, "bin", "zweipunkt"), "--version"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                                 timeout=60)
+            if ran.returncode:
+                sys.exit(f"ladybird-control.py: {name} does not run here: "
+                         f"{ran.stderr.strip() or f'status {ran.returncode}'}")
+            try:
+                os.rename(os.path.join(new, name), directory)
+            except OSError:
+                # Emacs or another run of the tool may have installed it meanwhile.
+                if not os.access(installed_program(SERVER_VERSION), os.X_OK):
+                    raise
+    except (OSError, http.client.HTTPException, tarfile.TarError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"ladybird-control.py: cannot install {name}: {error}")
+    print(installed_program(SERVER_VERSION))
+
+
 def start_server():
     """Start a server in a directory of its own and print the path of its socket."""
-    program = os.environ.get("LADYBIRD") or shutil.which("zweipunkt")
+    installed = newest_installed()
+    program = (os.environ.get("LADYBIRD") or installed and installed_program(installed)
+               or shutil.which("zweipunkt"))
     if not program:
-        sys.exit("ladybird-control.py: no server to start: set LADYBIRD to the program, or have zweipunkt in PATH")
+        sys.exit("ladybird-control.py: no server to start: "
+                 + ("--install-server installs zweipunkt, and LADYBIRD names a program that is elsewhere"
+                    if server_platform() else "there is no release of zweipunkt for this machine; set LADYBIRD to a "
+                    "program built from source, or have it in PATH"))
     directory = tempfile.mkdtemp(prefix=SERVER_DIRECTORY)
     path = os.path.join(directory, SERVER_SOCKET)
     server = None
@@ -440,15 +554,19 @@ def main():
     parser.add_argument("--full", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--start-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stop-server", metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument("--install-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("messages", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_intermixed_args()
     # NB: An empty path, as of a variable that was to have one, is not the default socket.
     if args.socket == "" or args.stop_server == "":
         parser.error("the path of the socket is empty")
-    if args.start_server or args.stop_server:
+    servers = [args.start_server, args.stop_server, args.install_server]
+    if any(servers):
         if (args.messages or args.socket or args.name is not None or args.all_views or args.full
-                or args.start_server and args.stop_server):
-            parser.error("--start-server and --stop-server go alone")
+                or len([option for option in servers if option]) > 1):
+            parser.error("--start-server, --stop-server and --install-server go alone")
+        if args.install_server:
+            return install_server()
         # NB: `listener' knows how these two systems tell which process listens on a socket.
         if sys.platform not in ("darwin", "linux"):
             parser.error("--start-server and --stop-server are for macOS and Linux")

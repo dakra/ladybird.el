@@ -24,10 +24,22 @@ python3 -I DIR/ladybird-control.py --start-server
 
 It prints the path of the server's socket.  Every command of yours is a process of its
 own, so write the path down and give it to each run of the tool as `--socket PATH`.  The
-program is that of `LADYBIRD`, or `zweipunkt` in `PATH`.  When the tool finds none, ask
-the user where it is; on macOS it is `Ladybird.app/Contents/MacOS/zweipunkt`.  "cannot
+program is that of `LADYBIRD`, else an installed one, else `zweipunkt` in `PATH`.  "cannot
 connect to the server" with "No such file or directory" or "Connection refused" means
 that no server listens on the socket.
+
+When the tool finds no program and names `--install-server`, ask the user whether to
+install the server, and do so only after a yes: it downloads 54 to 75 MB from GitHub into
+the user's data directory, which can take minutes.  It needs macOS 14.4 or later on
+arm64, or Linux with glibc 2.39 or later on x86_64.
+
+```sh
+python3 -I DIR/ladybird-control.py --install-server
+```
+
+When the tool says that there is no release for the machine, or that the release does not
+run there, ask the user for the path of a `zweipunkt` built from source and give it to the
+tool in `LADYBIRD`.
 
 When the task is done, copy out what the user is to keep and stop the server, which
 removes the directory of its socket:

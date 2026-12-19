@@ -4,21 +4,31 @@
   control-tool.py
 """
 
+import contextlib
 import glob
+import hashlib
+import importlib.util
+import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import unittest.mock
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 work = tempfile.TemporaryDirectory()
 # NB: Where the tool makes the directories of its servers; short, for the socket paths in it.
 servers = tempfile.mkdtemp(dir="/tmp")
+# A home directory without an installed server.
+home = os.path.join(work.name, "home")
+os.mkdir(home)
 socket_path, log_path = os.path.join(work.name, "mock.sock"), os.path.join(work.name, "mock.log")
 server = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, "mock-server.py"), "--socket", socket_path,
                            "--fps", "0", "--log", log_path])
@@ -34,7 +44,8 @@ def tool(*arguments, stdin=""):
 def serving(program, *arguments, cwd=None):
     """Run the tool with ARGUMENTS and return its status and what it printed.
     PROGRAM is the server's for it, or the one directory in which it looks for it."""
-    environment = {**{key: value for key, value in os.environ.items() if key != "LADYBIRD"}, "TMPDIR": servers}
+    environment = {**{key: value for key, value in os.environ.items() if key not in ("LADYBIRD", "XDG_DATA_HOME")},
+                   "TMPDIR": servers, "HOME": home}
     if os.path.isdir(program):
         environment["PATH"] = program
     else:
@@ -42,6 +53,34 @@ def serving(program, *arguments, cwd=None):
     run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), *arguments],
                          env=environment, cwd=cwd, capture_output=True, text=True, timeout=60)
     return run.returncode, run.stdout.strip(), run.stderr
+
+
+def release(directory, version, script):
+    """Make the release VERSION of the server in DIRECTORY, whose program is SCRIPT, and return its archive.
+    The program is a link, as in the releases for macOS."""
+    name = f"zweipunkt-{version}-linux-x86_64"
+    os.makedirs(os.path.join(directory, f"v{version}"), exist_ok=True)
+    archive = os.path.join(directory, f"v{version}", f"{name}.tar.xz")
+    with tarfile.open(archive, "w:xz") as tar:
+        link = tarfile.TarInfo(f"{name}/bin/zweipunkt")
+        link.type, link.linkname = tarfile.SYMTYPE, "../app/zweipunkt"
+        tar.addfile(link)
+        program = tarfile.TarInfo(f"{name}/app/zweipunkt")
+        program.mode, program.size = 0o755, len(script)
+        tar.addfile(program, io.BytesIO(script.encode()))
+    with open(archive, "rb") as file, open(os.path.join(directory, f"v{version}", "SHA256SUMS"), "w") as sums:
+        sums.write(f"{'0' * 64}  {name}-sources.tar\n{hashlib.sha256(file.read()).hexdigest()}  {name}.tar.xz\n")
+    return archive
+
+
+def installing(control):
+    """Run `install_server' of the module CONTROL and return the path that it printed, or its error."""
+    with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+        try:
+            control.install_server()
+        except SystemExit as error:
+            return f"error: {error}"
+    return said.getvalue().strip()
 
 
 def sent():
@@ -238,11 +277,99 @@ try:
         listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
         assert not os.path.exists(own) and own not in listed, [line for line in listed.splitlines() if own in line]
 
-    # Without a program the tool says what to set, and one that starts no server leaves no directory.
+    # Without a program the tool says what to do, and one that starts no server leaves no directory.
     empty = os.path.join(work.name, "empty")
     os.mkdir(empty)
     status, said, errors = serving(empty, "--start-server")
     assert status == 1 and not said and "LADYBIRD" in errors, (status, said, errors)
+
+    # A release is installed when its checksum is right and its program runs, and nothing is left of one that is not.
+    loaded = importlib.util.spec_from_file_location("ladybird_control", os.path.join(TOOLS, "ladybird-control.py"))
+    control = importlib.util.module_from_spec(loaded)
+    loaded.loader.exec_module(control)
+    with open(os.path.join(os.path.dirname(TOOLS), "lisp", "ladybird-install.el")) as file:
+        wanted = re.search(r'\(defconst ladybird--wanted-server-version "([^"]+)"', file.read())[1]
+    assert control.SERVER_VERSION == wanted, f"Emacs installs {wanted}, and the tool {control.SERVER_VERSION}"
+    for system, machine, libc, expected in (("darwin", "arm64", "", "macos-arm64"), ("darwin", "x86_64", "", None),
+                                            ("linux", "x86_64", "glibc", "linux-x86_64"),
+                                            ("linux", "x86_64", "musl", None), ("linux", "aarch64", "glibc", None)):
+        with (unittest.mock.patch.object(sys, "platform", system),
+              unittest.mock.patch.object(control.platform, "machine", lambda: machine),
+              unittest.mock.patch.object(control.platform, "libc_ver", lambda: (libc, ""))):
+            assert control.server_platform() == expected, (system, machine, libc, control.server_platform())
+    releases = os.path.join(work.name, "releases")
+    control.SERVER_RELEASES, control.server_platform = f"file://{releases}", lambda: "linux-x86_64"
+    outside = {key: os.environ.pop(key, None) for key in ("HOME", "XDG_DATA_HOME")}
+    os.environ["HOME"] = home
+    try:
+        for system, data, expected in (("darwin", "/data", f"{home}/Library/Application Support/zweipunkt"),
+                                       ("linux", "/data", "/data/zweipunkt"),
+                                       ("linux", "data", f"{home}/.local/share/zweipunkt"),
+                                       ("linux", "", f"{home}/.local/share/zweipunkt")):
+            with (unittest.mock.patch.object(sys, "platform", system),
+                  unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": data})):
+                assert control.servers_directory() == expected, (system, data, control.servers_directory())
+        directory = control.servers_directory()
+        assert directory.startswith(home) and directory.endswith("/zweipunkt"), directory
+        assert "cannot install" in installing(control) and not os.path.exists(directory)
+        release(releases, wanted, "#!/bin/sh\necho too old a system >&2\nexit 1\n")
+        assert "does not run here: too old a system" in installing(control) and os.listdir(directory) == []
+        archive = release(releases, wanted, "#!/bin/sh\nexit 0\n")
+        with open(archive, "ab") as file:
+            file.write(b"more")
+        assert "checksum" in installing(control) and os.listdir(directory) == []
+        with open(mock) as script:
+            release(releases, wanted, script.read().replace("exec ", '[ "$1" = --version ] && exit 0\nexec '))
+        program = os.path.join(directory, wanted, "bin", "zweipunkt")
+        assert installing(control) == program and os.listdir(directory) == [wanted]
+        assert os.stat(directory).st_mode & 0o777 == 0o700
+        # One that is installed while this one downloads is as good, and an older one stays.
+        os.rename(os.path.join(directory, wanted), os.path.join(directory, "0.0.1"))
+        fetch = control.fetch
+
+        def slow_fetch(name):
+            if name != "SHA256SUMS":
+                shutil.copytree(os.path.join(directory, "0.0.1"), os.path.join(directory, wanted), symlinks=True)
+            return fetch(name)
+
+        control.fetch = slow_fetch
+        assert installing(control) == program and sorted(os.listdir(directory)) == ["0.0.1", wanted]
+        # But not one without a program.
+        shutil.rmtree(os.path.join(directory, wanted))
+        shutil.move(os.path.join(directory, "0.0.1", "bin"), os.path.join(work.name, "bin"))
+        assert "cannot install" in installing(control)
+        shutil.move(os.path.join(work.name, "bin"), os.path.join(directory, "0.0.1", "bin"))
+        control.fetch = fetch
+        shutil.rmtree(os.path.join(directory, wanted))
+        assert installing(control) == program and sorted(os.listdir(directory)) == ["0.0.1", wanted]
+        # What is installed is not downloaded again, and comes before the one in PATH, but after LADYBIRD.
+        shutil.rmtree(releases)
+        assert serving(empty, "--install-server") == (0, program, "")
+        with open(os.path.join(empty, "zweipunkt"), "w") as file:
+            file.write("#!/bin/sh\nexit 1\n")
+        os.chmod(file.name, 0o755)
+        status, path, errors = serving(empty, "--start-server")
+        assert status == 0 and serving(empty, "--stop-server", path)[0] == 0, (path, errors)
+        assert "/usr/bin/false started no server" in serving("/usr/bin/false", "--start-server")[2]
+        # The newest is the one with the highest number; what is no version or has no program does not count.
+        for name in ("0.0.9", "999.9", "999.10", "Profiles", "new-1"):
+            shutil.copytree(os.path.join(directory, wanted), os.path.join(directory, name))
+        os.mkdir(os.path.join(directory, "1000"))
+        assert control.newest_installed() == "999.10"
+        assert installing(control) == control.installed_program("999.10")
+        # A directory without a program is not replaced.
+        shutil.rmtree(directory)
+        os.makedirs(os.path.join(directory, wanted))
+        assert "delete it" in installing(control)
+        shutil.rmtree(directory)
+        control.server_platform = lambda: None
+        assert "no release" in installing(control) and not os.path.exists(directory)
+    finally:
+        for key, value in outside.items():
+            os.environ.pop(key, None)
+            if value is not None:
+                os.environ[key] = value
+
     for program in ("/usr/bin/false", "/usr/bin/true", os.path.join(work.name, "none")):
         status, said, errors = serving(program, "--start-server")
         assert status == 1 and not said and "started no server" in errors, (status, said, errors)
@@ -300,10 +427,11 @@ try:
         other.wait()
     shutil.rmtree(os.path.dirname(path))
 
-    # The two options go alone, and an empty path is not the default socket.
+    # The options for a server go alone, and an empty path is not the default socket.
     for arguments in (("--start-server", '{"type":"request_views"}'), ("--start-server", "--socket", path),
                       ("--start-server", "--name", "one"), ("--start-server", "--all-views"),
                       ("--start-server", "--stop-server", path), ("--stop-server", ""),
+                      ("--install-server", "--start-server"), ("--install-server", '{"type":"request_views"}'),
                       ("--socket", "", '{"type":"request_views"}')):
         status, said, errors = serving(mock, *arguments)
         assert status == 2 and not said, (arguments, status, said, errors)

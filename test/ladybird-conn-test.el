@@ -1988,6 +1988,17 @@ or a function of the question."
         (delete-directory (expand-file-name version directory) t)
         (should-error (ladybird-install) :type 'user-error))
       (should-not fetched)
+      ;; One that something else installs during the download is as good.
+      (cl-letf* ((run (symbol-function 'ladybird--run-to-install))
+                 ((symbol-function 'ladybird--run-to-install)
+                  (lambda (program &rest arguments)
+                    (apply run program arguments)
+                    (when (equal arguments '("--version"))
+                      (funcall install version)))))
+        (ladybird-install)
+        (should (equal (funcall files) (list version))))
+      (delete-directory (expand-file-name version directory) t)
+      (setq fetched nil)
       ;; Nor does a directory without a program get in the way silently.
       (make-directory (expand-file-name version directory))
       (should (string-match-p "delete it" (cadr (should-error (ladybird-install)
