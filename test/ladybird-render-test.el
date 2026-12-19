@@ -8180,6 +8180,9 @@ returns the messages of a type in it."
            (answer nil))
       (ladybird-test-wait conn (lambda ()
                                  (buffer-local-value 'ladybird--canvas buffer)))
+      ;; NB: Batch Emacs dies of SIGPIPE when the update writes to the
+      ;; connection of a server that has ended.
+      (ladybird-render-test-update)
       (cl-letf (((symbol-function 'y-or-n-p)
                  (lambda (prompt) (push prompt asked) answer)))
         ;; The server has a page that this Emacs shows no buffer of.
