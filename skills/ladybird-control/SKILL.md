@@ -62,11 +62,12 @@ and for no other.
   open a page as wide as the user would see it.
 - `request_snapshot` shows what is in the page, with a `ref` for each element.  Click,
   fill and press with those refs, and take a new snapshot when the page has changed.
-  The outline of a long page ends before the page does: the answer then has `next`, the
-  `offset` of a `request_snapshot` for the rest.  With a `selector` or a `ref` the
-  outline is that of one element, and its first line is the element that was found,
-  with its ref.  A `canvas` and a `video` are one line each: a `screenshot` shows what
-  is in them.
+  The outline of a long page ends before the page does: the answer then has `next`,
+  the `offset` of a `request_snapshot` for the rest.  To search a long one, give the
+  message a `"limit":1000000` and send the output of the run to a file.  With a
+  `selector` or a `ref` the outline is that of one element, and its first line is the
+  element that was found, with its ref.  A `canvas` and a `video` are one line each: a
+  `screenshot` shows what is in them.
 - When the answer to `request_snapshot` has `covered_by`, something lies over the page, as
   a cookie or consent message: it has the role, the name and the `ref` of that element,
   and what is behind it cannot be clicked.  Take a snapshot of that `ref` and click the
@@ -82,10 +83,11 @@ and for no other.
   only under the pointer, as the button that deletes a row, is in the outline after a
   `hover` over the row.
 - `fill` puts the text in a field without keys.  A field that a script of the page
-  runs, as that of a date picker, an editor or a search with suggestions, may not take
-  that: its value is gone in the next snapshot, or the page did not react.  Fill it
-  again with `"keys":true`, which types the text key by key and waits as a `press`
-  does; a line break in the text is then Return, which sends a form.
+  runs, as that of a date picker or an editor, may not take that: its value is gone in
+  the next snapshot, or the page did not react.  Fill it again with `"keys":true`, which
+  types the text key by key; a line break in the text is then Return, which sends a
+  form.  Many pages put the request for suggestions off until the typing is over: when
+  those for the text are not in the next snapshot, take it again.
 - The page in a frame is listed under the line of its `iframe`, and its refs work as the
   others do.  An `iframe` line with nothing under it is an empty frame or one that
   gave no answer in time: take the snapshot again.  A selector finds an element in a frame or
@@ -95,14 +97,17 @@ and for no other.
 - Every answer says how the page is: `url`, `title`, `loading`, `dialog`, `status` and
   `errors`.  A click is answered when the page that it leads to has loaded, so no
   `wait_for_load` follows it.
+- `wait_for_load` ends when the page has loaded.  What its scripts fetch after that, as
+  the rows of a table or a consent message, is not in a snapshot taken at once:
+  `wait_for` it with a selector.
 - A site that changes the page without a load, as a single-page app does, is waited for
-  too: the answer to a click comes when what the page asked the network for since the
-  click has arrived and the page has had a moment for it, so `url` in the answer says
-  where the click led.  An answer with `"settled":false` says that the page was not
-  done after three seconds, or after the `timeout`, as one that is still asking: then,
-  and for what a script does later, as after a timer, `wait_for` an element that it
-  adds, as `{"type":"wait_for","selector":"#result"}`, or look again with another
-  snapshot.
+  too: the answer to a click, a `fill` or a `press` comes when what the page asked the
+  network for since the click has arrived and the page has had a moment for it, so `url`
+  in the answer says where the click led.  An answer with `"settled":false` says that
+  the page was not done after three seconds, or after the `timeout`, as one that is
+  still asking: then, and for what a script does later, as after a timer, `wait_for` an
+  element that it adds, as `{"type":"wait_for","selector":"#result"}`, or look again
+  with another snapshot.
 - `errors` counts the errors in the console of the view so far, with those of the pages
   that it showed before and the requests that failed.  When it is more than in the
   answer before, there is a new one, and `request_console` shows them.
@@ -137,6 +142,9 @@ and for no other.
 - A screenshot is a file on the machine of the server, which the answer names.  Give
   it an absolute `path` where the file is to stay, as in your working directory, and
   read the file to see the page.  A file beside the socket goes when the server stops.
+  Nothing waits for a transition or an animation, so a screenshot right after a click
+  can show a state in between.  `eval` waits for a promise, and so for half a second:
+  `{"type":"eval","source":"new Promise(done => setTimeout(done, 500))"}`.
 - `eval` reaches what no message does, as the page in a frame of the same origin,
   through `contentDocument`.  The scripts that `eval` runs in a page share one scope: a
   `const` or a `let` of one is there in the next, and declaring it again is an error.

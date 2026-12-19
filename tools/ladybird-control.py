@@ -142,7 +142,8 @@ Messages ("view" may be left out for the view of the answer before):
                                               show; also "dpr"
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed
-                                              to.  The scripts that it runs in
+                                              to.  A promise is waited for.
+                                              The scripts that it runs in
                                               a page share a scope: a const or
                                               let of one is there in the next
   {"type":"request_source"}                   the page's HTML as it was received
