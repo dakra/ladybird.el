@@ -673,9 +673,9 @@ Rules:
   has `"settled":false` and is no `error`, since a request need not end. Not waited
   for are a request that began before the click, and what the page does after that
   run of its tasks, as at a later frame or from a timer. Once the view shows another
-  document, its load is waited for in place of all this. A `press`, a `history` with a
-  `request`, an answer to what else a page asks (§6.7) and a `dialog_closed` that goes
-  on with a wait that its dialog ended (§6.7) wait so too.
+  document, its load is waited for in place of all this. A `fill`, a `press`, a `history`
+  with a `request`, an answer to what else a page asks (§6.7) and a `dialog_closed` that
+  goes on with a wait that its dialog ended (§6.7) wait so too.
 - A dialog (§7) that is open for 300 ms holds the page up, and with it what is left of
   the click: `done` comes then, and the `dialog_closed` of a control connection waits for
   the rest (§6.7). A dialog that is answered sooner, as an alert that the client shows
@@ -687,6 +687,12 @@ Rules:
   label or else by its value, and a disabled one is not chosen; a choice that changes what
   is selected fires `input` and `change`. A field keeps what the page makes of the text,
   which can be something else. Both give the page user activation, as a click does.
+- The `done` of a `fill` comes as that of a `click`: when the page has had the events and
+  the tasks that they queued have run, and then when what they began in the view has
+  ended, as the suggestions that a page fetches for the text, or the load that the
+  choice of an option begins. What the page begins later is not waited for, as a
+  request that it puts off with a timer until the typing is over. When `timeout` is
+  over while the view loads, the `error` says that the field was filled.
 - An `input` for a date, a month, a week, a time, a local date and time, a colour or a
   range has a value that a user picks. `fill` gives it the focus and the value that
   `text` is, written as a script reads the value: `2026-12-18`, `2026-12`, `2026-W51`,
@@ -941,10 +947,10 @@ Rules:
   under any name.
 - The client hears of what a control connection does only through the messages it gets
   anyway, such as `state`.
-- With `"control_popups"` (§2) the `done` of a `click`, a `press`, a `history` and a
-  `dialog_closed` tells of the windows that the page asked for (§3.1) between the
-  click, the key, the step or the answer to the dialog, and the `done`: `opened` has
-  the views that it opened, in their order,
+- With `"control_popups"` (§2) the `done` of a `click`, a `fill`, a `press`, a `history`
+  and a `dialog_closed` tells of the windows that the page asked for (§3.1) between the
+  click, the fill, the key, the step or the answer to the dialog, and the `done`:
+  `opened` has the views that it opened, in their order,
   and `popup_blocked` says why the last window that got no view got none: the client
   takes no windows, the server has `max_views` views, or the viewports leave no room.
   Neither is there when the page asked for none, and an `error` has neither. A window
@@ -997,11 +1003,11 @@ Rules:
   download that is refused or cannot be saved (§6.4) is an `error` for the client, and
   a control connection is told nothing of it.
 
-  A `click`, a `press`, a `history`, a `dialog_closed`, an answer to what else a page
-  asks (above) and a `wait_for_load`, when a control connection sent them, also wait
-  for the downloads that began in the view since the click, the key, the step or the
-  answer, or since the `wait_for_load` came, while those are in progress: nothing waits
-  for a paused one. Their `done` so has in `downloads` how each ended, and with
+  A `click`, a `fill`, a `press`, a `history`, a `dialog_closed`, an answer to what else a
+  page asks (above) and a `wait_for_load`, when a control connection sent them, also
+  wait for the downloads that began in the view since the click, the fill, the key, the
+  step or the answer, or since the `wait_for_load` came, while those are in progress:
+  nothing waits for a paused one. Their `done` so has in `downloads` how each ended, and with
   `"completed"` the file is at `path`. It has not when a dialog that holds the page up
   ended the wait (§6.3), which leaves the download in progress, and when another
   answer told first how the download ended. A dialog does not end a wait that is for
@@ -1043,11 +1049,11 @@ Rules:
   not be fetched, as with no connection, an unknown host, a missing file or a
   certificate that is not trusted, or its server answered an error status without a
   body. A `wait_for_load` is then an `error` whose `message` ends with the reason, also
-  later, for as long as the view shows that page, and so is a `click`, a `press`, a
-  `history` or a `dialog_closed` that waited for the load. `request_views` has the reason as
-  `load_error`. Any other page was made from a response, and its `status` is the HTTP
-  status of that, 200 where the scheme has none, as for a file and for the page of a
-  `load_html`: a page with the status 404 that the server gave a body is a page that
+  later, for as long as the view shows that page, and so is a `click`, a `fill`, a
+  `press`, a `history` or a `dialog_closed` that waited for the load. `request_views` has
+  the reason as `load_error`. Any other page was made from a response, and its `status`
+  is the HTTP status of that, 200 where the scheme has none, as for a file and for the
+  page of a `load_html`: a page with the status 404 that the server gave a body is a page that
   loaded. A view that has loaded nothing has neither, and neither has the page that a
   `javascript:` URL made. Both are those of the page that the view shows: a load that
   makes no page, as a download, an answer with the status 204 or a load that was
@@ -1077,22 +1083,24 @@ Rules:
   {"type":"error","view":1,"request":8,"message":"a dialog holds the page up; dialog_closed answers it",
    "url":"https://…","title":"…","loading":false,"dialog":{…},"status":200,"errors":0}
   ```
-- A dialog of the view that holds its page up (§6.3) is in the way of what needs a
-  script of the page or a new picture of it: an `eval`, a `click`, a `fill`, a
-  `press`, a `hover`, a `wait_for`, a `request_snapshot`, and a `screenshot` other than a `visible` one of a
-  view that the client shows. With `"answer_state"` they are an `error` whose `message` names
-  `dialog_closed`, in place of the wait: at once for one that comes while the dialog
-  holds the page up, and for one that still waits when the dialog comes to hold the
-  page up, 300 ms after it opened, then. So it is for the `eval` whose script opened
-  the dialog: the script goes on when the dialog is answered, and its value is dropped.
-  A `fill` or a `hover` whose handlers opened it goes on then too, and a `press` that
-  opened it when its element got the focus sends no key.
-  A `click` that the page has had and a `press` whose key went down are answered `done`
-  instead (§6.3), and a dialog that is answered within the 300 ms is in the way of nothing. `request_source`,
-  `request_selection`, `request_console`, `request_network` and the messages of the
-  first rows of the table are answered as ever. What the client sends waits for the dialog as §6.2 and
-  §6.3 say, since its user answers it. A dialog of another view whose page is in the same process holds the page
-  up as well (§6.3), and what it is in the way of waits as it does for the client.
+- A dialog of the view that holds its page up (§6.3) is in the way of what needs a script
+  of the page or a new picture of it: an `eval`, a `click`, a `fill`, a `press`, a
+  `hover`, a `wait_for`, a `request_snapshot`, and a `screenshot` other than a `visible`
+  one of a view that the client shows. With `"answer_state"` they are an `error` whose
+  `message` names `dialog_closed`, in place of the wait: at once for one that comes while
+  the dialog holds the page up, and for one that still waits when the dialog comes to hold
+  the page up, 300 ms after it opened, then. So it is for the `eval` whose script opened
+  the dialog: the script goes on when the dialog is answered, and its value is dropped. A
+  `fill` or a `hover` whose handlers opened it goes on then too, where the `dialog_closed`
+  waits for what the `fill` begins, and a `press` or a `fill` with keys that opened it
+  when its element got the focus sends no key. A `click` that the page has had, a `press`
+  whose key went down and a `fill` whose events the page has handled are answered `done`
+  instead (§6.3), and a dialog that is answered within the 300 ms is in the way of
+  nothing. `request_source`, `request_selection`, `request_console`, `request_network` and
+  the messages of the first rows of the table are answered as ever. What the client sends
+  waits for the dialog as §6.2 and §6.3 say, since its user answers it. A dialog of
+  another view whose page is in the same process holds the page up as well (§6.3), and
+  what it is in the way of waits as it does for the client.
 - A `shut_down` ends the server as a signal to its process does: its views close, the
   stream of the client and of every control connection ends, and it listens no more. A
   socket that systemd or launchd made for the server (§1) is still there, and the next

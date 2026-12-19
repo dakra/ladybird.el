@@ -118,6 +118,7 @@ Messages ("view" may be left out for the view of the answer before):
                                               "2026-12-18", "09:30",
                                               "2026-12-18T09:30", "#ff0000" or
                                               "7".  A checkbox takes a "click".
+                                              Answered as a click is.
                                               With "keys":true the text is
                                               typed key by key, for a field
                                               that a script of the page
@@ -197,8 +198,9 @@ The messages that wait take a "timeout" in milliseconds.  Without one, a
 message with a "selector" or a "ref" waits for 5000, so that a selector that
 finds nothing costs 5 seconds at most, and the others for 30000.  A click on a
 link to a page that takes longer to load needs a "timeout".  After an error
-that says that the click was made or the key was pressed, "wait_for_load" waits
-for the page: the same message again would click or press twice.
+that says that the click was made, the field was filled, the text was typed or
+the key was pressed, "wait_for_load" waits for the page: the same message again
+would do it twice.
 
   ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
       '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'

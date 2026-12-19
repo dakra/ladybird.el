@@ -1,5 +1,5 @@
-"""What the answer to a click, a press and a step through the history waits for in a page that asks the network
-and shows the answer without a load (protocol section 6.3).
+"""What the answer to a click, a press, a fill and a step through the history waits for in a page that asks the
+network and shows the answer without a load (protocol section 6.3).
 
 Usage: control-settles.py SOCKET, with no client connected to the server on SOCKET.
 """
@@ -27,6 +27,8 @@ PAGE = b"""<!DOCTYPE html><title>one</title>
 <button id=hang>hang</button>
 <button id=plain>plain</button>
 <form id=search><input id=q></form>
+<input id=suggest> <input id=plainly> <input id=hangs> <input id=day type=date>
+<select id=pick><option>none<option>fetch<option>leave<option>ask<option>save</select>
 <main id=main>part one</main>
 <script>
 const frame = () => new Promise(requestAnimationFrame);
@@ -66,6 +68,19 @@ search.addEventListener("submit", event => {
     event.preventDefault();
     show("/found", true);
 });
+suggest.oninput = () => show("/" + suggest.value, false);
+plainly.oninput = () => { main.textContent = plainly.value; };
+hangs.oninput = () => { fetch("/hang"); };
+day.oninput = () => show("/day", false);
+pick.onchange = () => {
+    if (pick.value == "save") {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(new Blob(["saved"]));
+        link.download = "saved.txt";
+        link.click();
+    } else if (pick.value != "ask" || confirm("ask"))
+        show(pick.value == "leave" ? "/leave" : "/picked", false);
+};
 hang.onclick = () => { fetch("/hang"); };
 plain.onclick = () => { main.textContent = "plain"; };
 </script>
@@ -162,6 +177,34 @@ answer, took = timed("press", selector="#q", key="Return")
 settled(answer, "/found", "found")
 assert shown() == "part found", shown()
 
+# A fill of a field for which the page fetches something, as suggestions, with and without keys, and one that the page
+# shows at once.
+for text, keys in (("first", False), ("2", True)):
+    answer, took = timed("fill", selector="#suggest", text=text, keys=keys)
+    settled(answer, "/found", text)
+    assert shown() == f"part {text}" and took >= 0.3, (shown(), took)
+answer, took = timed("fill", selector="#plainly", text="at once")
+settled(answer, "/found", "2")
+assert shown() == "at once" and took < 1, (shown(), took)
+# So is the choice of an option and of a date.
+answer, took = timed("fill", selector="#pick", text="fetch")
+settled(answer, "/found", "picked")
+assert shown() == "part picked", shown()
+# A dialog that its handler opens is in the way, and the answer to the dialog waits for the rest.
+answer, took = timed("fill", selector="#pick", text="ask")
+assert answer["message"] == "a dialog holds the page up; dialog_closed answers it", answer
+assert answer["dialog"]["message"] == "ask", answer
+answer, took = timed("dialog_closed", id=answer["dialog"]["id"], accepted=True)
+settled(answer, "/found", "picked")
+assert took >= 0.3, took
+# A download that its handler begins is in the answer.
+answer, took = timed("fill", selector="#pick", text="save")
+assert [download["status"] for download in answer["downloads"]] == ["completed"], answer
+os.remove(answer["downloads"][0]["path"])
+answer, took = timed("fill", selector="#day", text="2026-12-18")
+settled(answer, "/found", "day")
+assert shown() == "part day", shown()
+
 # A dialog that the page opens with what it got holds the click up, and its answer waits for the rest.
 answer, took = timed("click", selector="#told")
 assert answer["type"] == "done" and "settled" not in answer and answer["url"] == site + "/found", answer
@@ -188,6 +231,9 @@ assert answer["type"] == "done" and answer["settled"] is False and 2.5 <= took <
 # The time that the message gives ends the wait sooner, and is no error.
 answer, took = timed("click", selector="#hang", timeout=1000)
 assert answer["type"] == "done" and answer["settled"] is False and 0.8 <= took < 2.5, (answer, took)
+# So does one that a fill sets off.
+answer, took = timed("fill", selector="#hangs", text="x", timeout=1000)
+assert answer["type"] == "done" and answer["settled"] is False and 0.8 <= took < 2.5, (answer, took)
 # A request from before the click is none of it.
 answer, took = timed("click", selector="#plain")
 settled(answer, "/asked", "asked")
@@ -195,6 +241,9 @@ assert shown() == "plain" and took < 1, took
 
 # A load that the page begins with what it got is waited for.
 answer, took = timed("click", selector="#leave")
+settled(answer, "/other", "other")
+control.ask({"type": "history", "view": view, "delta": -1})
+answer, took = timed("fill", selector="#pick", text="leave")
 settled(answer, "/other", "other")
 
 control.ask({"type": "close_view", "view": view})

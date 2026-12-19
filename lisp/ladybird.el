@@ -3393,7 +3393,8 @@ is TEXT, else the one whose value is.  An input for a date, a time, a
 colour or a range takes TEXT as its value, written as a script reads
 it: \"2026-12-18\", \"09:30\", \"#ff0000\", \"7\".  Another element, a select
 without that option, or a TEXT that is no value of such an input is an
-error at once.  CALLBACK and TIMEOUT are those of `ladybird-click'.
+error at once.  It is done when what the page began with the text has
+ended, as `ladybird-click' is.  CALLBACK and TIMEOUT are those of that.
 
 Interactively, read SELECTOR and TEXT and do not wait."
   (interactive (list (read-string "Fill: " nil 'ladybird-selector-history)

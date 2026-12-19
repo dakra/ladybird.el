@@ -890,6 +890,9 @@ option with the label TEXT, or else with the value TEXT.  An input for a date, a
 week, a time, a local date and time, a colour or a range takes TEXT as its value, written
 as a script reads it, such as =2026-12-18=, =09:30=, =#ff0000= or =7=, with the =input= and
 =change= events of a choice of the user; a TEXT that is no value of the input is an error.
+It is done when what the page began with the text has ended, as a click is: the page that
+the choice of an option leads to has loaded, and what the page fetched for a text at once
+is there.
 =M-x ladybird-click= reads a selector and =M-x ladybird-fill= a selector and a text; they do
 not wait.  These need a server whose welcome lists the =elements= feature.
 
@@ -1158,8 +1161,8 @@ seconds, and no longer than the =timeout=: an answer with ="settled":false= says
 the page was not done then, as one with a request that never ends is not.  A request
 from before the click is not waited for, and neither is what the page does later, as
 from a timer: =wait_for= or another look tells when it has changed.  The answers to
-=press= and =history= wait so too, and so does that to a =dialog_closed= for a dialog
-that held one of them up.
+=fill=, =press= and =history= wait so too, and so does that to a =dialog_closed= for a
+dialog that held one of them up.
 
 A click on a link that opens a new tab, and one whose script opens a window, makes a new
 page.  The answer to the click names it: =opened= has its =view=, and =request_views= gives
