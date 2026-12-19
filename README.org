@@ -59,7 +59,8 @@ the server's machine) and profiles.
 
 - Emacs 32 with canvas images and dynamic modules.
 - The native module, downloaded or built with Zig 0.17 (see [[*The native module][below]]).
-- A server: =zweipunkt=, built from [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see Building), or the mock server, which needs Python 3.11 or later.
+- A server: =zweipunkt=, from a [[https://github.com/dakra/zweipunkt/releases][release]] for macOS on arm64 or Linux on x86_64, or built from
+  [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see Building); or the mock server, which needs Python 3.11 or later.
 
 * Building
 
@@ -99,8 +100,9 @@ that the package manager does not delete with an old version of the package.
 
 ** The server
 
-An upstream Ladybird does not have the server the package talks to; build the fork on the
-machine that is to run it, this one or another:
+Unpack the archive of a [[https://github.com/dakra/zweipunkt/releases][release]] anywhere on the machine that is to run the server, this one or
+another; the program is =bin/zweipunkt= in it.  Where no release fits, build the fork on
+that machine, since an upstream Ladybird does not have the server the package talks to:
 
 #+begin_src sh
 git clone --branch zweipunkt https://github.com/dakra/zweipunkt
