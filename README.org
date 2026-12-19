@@ -59,8 +59,9 @@ the server's machine) and profiles.
 
 - Emacs 32 with canvas images and dynamic modules.
 - The native module, downloaded or built with Zig 0.17 (see [[*The native module][below]]).
-- A server: =zweipunkt=, from a [[https://github.com/dakra/zweipunkt/releases][release]] for macOS on arm64 or Linux on x86_64, or built from
-  [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see Building); or the mock server, which needs Python 3.11 or later.
+- A server: =zweipunkt=, which =M-x ladybird-install= installs on macOS on arm64 and on Linux
+  on x86_64, or built from [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see [[*The server][below]]); or the mock server, which
+  needs Python 3.11 or later.
 
 * Building
 
@@ -100,9 +101,33 @@ that the package manager does not delete with an old version of the package.
 
 ** The server
 
-Unpack the archive of a [[https://github.com/dakra/zweipunkt/releases][release]] anywhere on the machine that is to run the server, this one or
-another; the program is =bin/zweipunkt= in it.  Where no release fits, build the fork on
-that machine, since an upstream Ladybird does not have the server the package talks to:
+=M-x ladybird-install= installs the server for this machine, and the native module when it is
+missing.  It downloads the [[https://github.com/dakra/zweipunkt/releases][release]] the package is made for, compares it with the release's
+SHA-256 checksums and unpacks it, with a =tar= that reads xz, into a directory named after
+its version:
+
+| System | Directory                                                                          |
+|--------+------------------------------------------------------------------------------------|
+| Linux  | =$XDG_DATA_HOME/zweipunkt/VERSION=, by default =~/.local/share/zweipunkt/VERSION=      |
+| macOS  | =~/Library/Application Support/zweipunkt/VERSION=                                    |
+
+The newest version there is the local server, before a =zweipunkt= in =PATH=;
+=ladybird-program= names another program and comes before both.  Releases are for macOS 14.4
+or later on arm64 and for Linux with glibc 2.39 or later on x86_64, where pages over https
+need the certificates of the system (=ca-certificates= on Debian and Ubuntu).
+
+=M-x ladybird-update= looks for a newer release on GitHub and asks before it installs it.
+When Emacs connects to a server that is older than the package is made for, it says so, once
+for each host and version, and offers to update the local one.  After an installation a
+server that runs already goes on as it is: Emacs asks whether to stop an older one on the
+default socket, which closes its pages.  With none there, and Emacs connected to no server
+on this machine, it asks whether to delete the older versions.  A server that still runs
+from a deleted one, such as one of another Emacs, crashes with the next page it opens.  With
+=ladybird-program= set Emacs asks neither.
+
+On another machine, unpack the archive of a release anywhere; the program is
+=bin/zweipunkt= in it.  Where no release fits, build the fork on the machine that is to run
+the server, since an upstream Ladybird does not have the server the package talks to:
 
 #+begin_src sh
 git clone --branch zweipunkt https://github.com/dakra/zweipunkt
@@ -131,14 +156,16 @@ git fetch && git reset --hard origin/zweipunkt   # discards local changes
 
 * Quick start
 
-With =zweipunkt= in =PATH=, or its path in =ladybird-program=:
+An installed release and a =zweipunkt= in =PATH= are found without configuration, another
+server with its path in =ladybird-program=:
 
 #+begin_src emacs-lisp
 (setq ladybird-program "/path/to/zweipunkt/Build/release/bin/zweipunkt")
 ;; M-x ladybird RET https://ladybird.org RET
 #+end_src
 
-The first =M-x ladybird= asks "No Ladybird server is running.  Start one?".  =y= starts
+The first =M-x ladybird= asks whether to download the native module and the server when
+they are missing, and then "No Ladybird server is running.  Start one?".  =y= starts
 this machine's server in the background, on the default socket, and opens the page there;
 =M-x ladybird-start-server= starts it without opening a page, and
 =M-x ladybird-stop-server= stops it with all its pages.  That server outlives
@@ -189,14 +216,20 @@ The local server is the one on the default socket when something accepts connect
 there.  When nothing does and no connection to the local server is open, =M-x ladybird=,
 =ladybird-browse-url=, =M-x ladybird-connect= and the =local= entry of a host prompt ask
 "No Ladybird server is running.  Start one?".  Yes runs =M-x ladybird-start-server=,
-which starts =ladybird-program= with =--server-default-socket --server-background= and waits
+which starts the program with =--server-default-socket --server-background= and waits
 until the socket accepts connections; =C-g= stops only the waiting, and the echo area says
 how the start ended.  When the server cannot start and none accepts connections there
 afterwards, it fails with the last line the start wrote to standard error; with a server
 listening there already it says so and starts none.  =ladybird-autostart-server= set to
 =t= starts the server without asking; in batch Emacs =ask= counts as nil.  With it set to
 nil, or with no for an answer, the local server runs over standard input and output (see
-below).  Without =ladybird-program= or the native module no server is offered or started.
+below).  Without the native module no server is offered or started.
+
+When there is no program to start, these commands ask "No Ladybird server is installed.
+Download zweipunkt VERSION?" first (see [[*The server]]).  They do not ask in batch Emacs, with
+=ladybird-autostart-server= nil, with =ladybird-program= set or where no release fits: then
+it is an error, which names =M-x ladybird-install= where that helps.  A prompt for a host
+lists only the hosts of =ladybird-hosts= then, if there are any.
 
 A server on the default socket is found without configuration, with shared memory, and is
 dialled again like any socket when its connection is lost.  Quit Emacs and it keeps
@@ -255,7 +288,8 @@ With systemd, the user units in =contrib/systemd= listen on the default socket a
 the server on the first connection to it, so =M-x ladybird= finds a server without asking.
 =ExecStart= in =zweipunkt.service= runs =zweipunkt= from =/usr/local/bin=, =/usr/bin=
 or the like; when it is elsewhere, set its full path there before enabling the
-socket:
+socket.  The path of a server of =M-x ladybird-install= has its version, so it changes with
+an update:
 
 #+begin_src sh
 mkdir -p ~/.config/systemd/user
@@ -358,8 +392,8 @@ endpoints, tried in order:
 
 | Endpoint                               | Connection                                     |
 |----------------------------------------+------------------------------------------------|
-| ="local"=                              | =ladybird-program= as a local process            |
-| ="ssh:HOST"=, ="ssh://USER@HOST:PORT"= | =ladybird-program= on HOST, run by =ssh -T=      |
+| ="local"=                              | the local server's program as a local process  |
+| ="ssh:HOST"=, ="ssh://USER@HOST:PORT"= | =zweipunkt= on HOST, run by =ssh -T=             |
 | ="/PATH"=, ="unix:///PATH"=            | a Unix socket                                  |
 | ="/ssh:HOST:/PATH"=                    | a Unix socket on HOST, through =ssh -W=          |
 | ="/ssh:USER@HOST#PORT:/PATH"=          | the same with a user, a port or both           |
@@ -450,9 +484,9 @@ which ssh starts and which ends with the connection:
       '(("scratch" :ssh "devbox" :program "/opt/zweipunkt/bin/zweipunkt")))
 #+end_src
 
-Without =:program= it is =ladybird-program= that runs on the other machine, and without
-=:args= it gets =ladybird-program-arguments=; a =ladybird-program= that is a path on this
-machine seldom exists there.
+Without =:program= it is =ladybird-program= that runs on the other machine, or =zweipunkt= in
+=PATH= there when that is nil, and without =:args= it gets =ladybird-program-arguments=; a
+=ladybird-program= that is a path on this machine seldom exists there.
 
 While a connection to the local server over a socket is open or being dialled again, new
 pages go to that server, wherever it was found.  A server on the default socket comes
@@ -1365,7 +1399,7 @@ Elsewhere the default is nil.
 
 | Option                            | Default            | Meaning                                           |
 |-----------------------------------+--------------------+---------------------------------------------------|
-| =ladybird-program=                  | ="zweipunkt"=      | the local server's program                        |
+| =ladybird-program=                  | nil                | the local server's program; nil is the installed one, else =zweipunkt= in =PATH= |
 | =ladybird-program-arguments=        | nil                | further arguments for it                          |
 | =ladybird-ssh-program=              | ="ssh"=            | program that reaches a remote server              |
 | =ladybird-hosts=                    | nil                | other servers                                     |

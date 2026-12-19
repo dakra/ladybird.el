@@ -54,15 +54,20 @@
   :group 'web
   :prefix "ladybird-")
 
-(defcustom ladybird-program "zweipunkt"
+(defcustom ladybird-program nil
   "Program of the local server.
+With nil it is the newest zweipunkt that `ladybird-install' or
+`ladybird-update' installed, else the one in the variable `exec-path'.
+A host reached by ssh runs this program too, with nil the zweipunkt in
+its PATH.
+
 `ladybird-start-server' runs it with --server-default-socket and
 --server-background, as a server on the default socket that outlives
 Emacs, see `ladybird-default-socket'.  When nothing usable accepts
 connections there and `ladybird-autostart-server' leads to no such
 server, the local server is the program without these options, which
 talks over its standard input and output and ends with Emacs."
-  :type 'string)
+  :type '(choice (const :tag "Installed, else in the path" nil) string))
 
 (defcustom ladybird-program-arguments nil
   "Additional arguments for a server started locally or over ssh."
@@ -295,6 +300,38 @@ the real user id.  The server makes that directory with mode 0700."
                       (user-real-uid)))
           "/zweipunkt.sock"))
 
+(defun ladybird--server-directory ()
+  "Return the directory that has a directory for each installed server.
+The name of such a directory is the version of the server."
+  (expand-file-name "zweipunkt"
+                    (if (eq system-type 'darwin)
+                        "~/Library/Application Support"
+                      (or (ladybird--absolute-directory "XDG_DATA_HOME")
+                          "~/.local/share"))))
+
+(defun ladybird--installed-program (version)
+  "Return the file name of the program of the installed server VERSION."
+  (expand-file-name (concat version "/bin/zweipunkt")
+                    (ladybird--server-directory)))
+
+(defun ladybird--installed-servers ()
+  "Return the versions of the installed servers, the newest first."
+  (let ((directory (ladybird--server-directory)))
+    (when (file-directory-p directory)
+      (sort (seq-filter (lambda (version)
+                          (file-executable-p (ladybird--installed-program version)))
+                        (directory-files directory nil
+                                         "\\`[0-9]+\\(?:\\.[0-9]+\\)*\\'"))
+            (lambda (a b) (version< b a))))))
+
+(defun ladybird--local-program ()
+  "Return the file name of the program of the local server, or nil.
+See the option `ladybird-program'."
+  (if-let* (((null ladybird-program))
+            (version (car (ladybird--installed-servers))))
+      (ladybird--installed-program version)
+    (executable-find (or ladybird-program "zweipunkt"))))
+
 (defun ladybird--private-directory-p (directory)
   "Return non-nil if DIRECTORY is a directory only this user can use.
 It must be owned by this user and grant its group and others no
@@ -377,14 +414,14 @@ is not `ladybird--stdio-conn-p' comes first."
 They are those of `ladybird--local-conn' when it is not over standard
 input and output, else the default socket when `ladybird--socket-live-p'
 finds a server there, else those of the connection over standard input
-and output, else `ladybird-program' when it is found."
+and output, else that of `ladybird--local-program' when there is one."
   (let ((path (ladybird-default-socket))
         (conn (ladybird--local-conn)))
     (cond ((and conn (not (ladybird--stdio-conn-p conn)))
            (ladybird--conn-endpoints conn))
           ((ladybird--socket-live-p path) (list (list :kind 'unix :path path)))
           (conn (ladybird--conn-endpoints conn))
-          ((executable-find ladybird-program) (list (list :kind 'local))))))
+          ((ladybird--local-program) (list (list :kind 'local))))))
 
 (defun ladybird--hosts (&optional no-local)
   "Return the hosts as a list of (LABEL ENDPOINT...).
@@ -466,8 +503,9 @@ It runs the server, or connects to its socket when an ssh ENDPOINT has a :path."
     (pcase (plist-get endpoint :kind)
       ('local
        (or (plist-get endpoint :command)
-           (cons (or (executable-find ladybird-program)
-                     (error "Program %s not found" ladybird-program))
+           (cons (or (ladybird--local-program)
+                     (error "Program %s not found"
+                            (or ladybird-program "zweipunkt")))
                  arguments)))
       ('ssh
        `(,ladybird-ssh-program "-T"
@@ -479,7 +517,8 @@ It runs the server, or connects to its socket when an ssh ENDPOINT has a :path."
                      (plist-get endpoint :host))
              `(,(plist-get endpoint :host) "exec"
                ,@(mapcar #'shell-quote-argument
-                         (cons (or (plist-get endpoint :program) ladybird-program)
+                         (cons (or (plist-get endpoint :program)
+                                   ladybird-program "zweipunkt")
                                arguments)))))))))
 
 (defun ladybird--open-process (endpoint)

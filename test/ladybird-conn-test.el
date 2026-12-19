@@ -19,6 +19,11 @@
 (require 'ladybird-conn)
 
 (declare-function ladybird-load-module "ladybird-module-load")
+(declare-function ladybird-install "ladybird-install")
+(declare-function ladybird-update "ladybird-install")
+(declare-function ladybird--server-platform "ladybird-install")
+(defvar ladybird--wanted-server-version)
+(defvar ladybird--server-releases-url)
 (declare-function ladybird-module-attach-canvas "ext:ladybird-module")
 (declare-function ladybird-module-repaint "ext:ladybird-module")
 (declare-function ladybird-module-stats "ext:ladybird-module")
@@ -1810,6 +1815,270 @@ session.  A canvas of the first frame's size is attached to view 1."
           (should (equal built (list directory)))
           (should (= (length asked) 2)))
       (delete-directory directory t))))
+
+(defmacro ladybird-test-with-home (&rest body)
+  "Run BODY with a new home directory and without zweipunkt in the path.
+`install' is a function that makes a server of a version there whose
+program is a shell script; it returns the program."
+  (declare (indent 0) (debug t))
+  `(let* ((home (make-temp-file "ladybird-home" t))
+          (default-directory (file-name-as-directory home))
+          (process-environment
+           (append (list (concat "HOME=" home) "XDG_DATA_HOME"
+                         (concat "XDG_RUNTIME_DIR=" home))
+                   process-environment))
+          (exec-path (seq-remove (lambda (directory)
+                                   (file-exists-p
+                                    (expand-file-name "zweipunkt" directory)))
+                                 exec-path))
+          (ladybird-program nil)
+          (install (lambda (version)
+                     (let ((program (ladybird--installed-program version)))
+                       (make-directory (file-name-directory program) t)
+                       (write-region "#!/bin/sh\n" nil program nil 'silent)
+                       (set-file-modes program #o755)
+                       program))))
+     (ignore install)
+     (unwind-protect
+         (progn ,@body)
+       (delete-directory home t))))
+
+(ert-deftest ladybird-conn-test-installed-program ()
+  ;; The program is the one the user names, else the newest installed
+  ;; one, else the one in the path; a host reached by ssh has its own.
+  (ladybird-test-with-home
+    (should-not (ladybird--installed-servers))
+    (should-not (ladybird--local-program))
+    (should-error (ladybird--server-command '(:kind local)))
+    (let* ((bin (file-name-as-directory (expand-file-name "bin" home)))
+           (exec-path (cons bin exec-path)))
+      (make-directory bin)
+      (write-region "#!/bin/sh\n" nil (concat bin "zweipunkt") nil 'silent)
+      (set-file-modes (concat bin "zweipunkt") #o755)
+      (should (equal (ladybird--local-program) (concat bin "zweipunkt")))
+      (funcall install "0.9.1")
+      (let ((newest (funcall install "0.10.0")))
+        ;; What is no version, or has no program, does not count.
+        (make-directory (expand-file-name "Profiles" (ladybird--server-directory)))
+        (funcall install "new-abc")
+        (make-directory (expand-file-name "1.0" (ladybird--server-directory)))
+        (should (equal (ladybird--installed-servers) '("0.10.0" "0.9.1")))
+        (should (equal (ladybird--local-program) newest))
+        (should (equal (ladybird--server-command '(:kind local)) (list newest)))
+        (should (equal (ladybird--local-endpoints) '((:kind local))))
+        (should (equal (car (last (ladybird--server-command
+                                   '(:kind ssh :host "h"))))
+                       "zweipunkt"))
+        (let ((ladybird-program "zweipunkt"))
+          (should (equal (ladybird--local-program) (concat bin "zweipunkt"))))
+        (let ((ladybird-program "ladybird-no-such-program"))
+          (should-not (ladybird--local-program)))))))
+
+(ert-deftest ladybird-conn-test-server-directory ()
+  (ladybird-test-with-home
+    (let ((system-type 'darwin)
+          (process-environment (cons "XDG_DATA_HOME=/data" process-environment)))
+      (should (equal (ladybird--server-directory)
+                     (concat home "/Library/Application Support/zweipunkt"))))
+    (let ((system-type 'gnu/linux))
+      (should (equal (ladybird--server-directory)
+                     (concat home "/.local/share/zweipunkt")))
+      (let ((process-environment (cons "XDG_DATA_HOME=/data/" process-environment)))
+        (should (equal (ladybird--server-directory) "/data/zweipunkt"))))))
+
+(defun ladybird-test-server-archive (version platform script)
+  "Return the archive of a release VERSION of the server for PLATFORM.
+Its program is the shell SCRIPT.  The archive is not compressed, which
+tar finds out by itself."
+  (let* ((directory (file-name-as-directory (make-temp-file "ladybird-archive" t)))
+         (name (format "zweipunkt-%s-%s" version platform))
+         (program (concat directory name "/bin/zweipunkt")))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory program) t)
+          (write-region script nil program nil 'silent)
+          (set-file-modes program #o755)
+          (should (eql 0 (call-process "tar" nil nil nil "-cf"
+                                       (concat directory "archive")
+                                       "-C" directory name)))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally (concat directory "archive"))
+            (buffer-string)))
+      (delete-directory directory t))))
+
+(defmacro ladybird-test-with-server-releases (&rest body)
+  "Run BODY with stand-ins for the releases of the server on GitHub.
+`releases' is an alist of versions and their archives, the newest first;
+`broken' makes the checksums wrong, `fetched' has the files asked for,
+`asked' the questions of `y-or-n-p' and `answer' is the answer to them,
+or a function of the question."
+  (declare (indent 0) (debug t))
+  `(ladybird-test-with-home
+     (let ((releases nil) (broken nil) (fetched nil) (asked nil) (answer nil)
+           (noninteractive nil)
+           (inhibit-message t))
+       (cl-letf (((symbol-function 'ladybird-load-module) #'ignore)
+                 ((symbol-function 'ladybird--module-platform)
+                  (lambda () "x86_64-linux"))
+                 ((symbol-function 'y-or-n-p)
+                  (lambda (question)
+                    (push question asked)
+                    (if (functionp answer) (funcall answer question) answer)))
+                 ((symbol-function 'url-insert-file-contents)
+                  (lambda (url &rest _)
+                    (should (string-prefix-p ladybird--server-releases-url url))
+                    (let* ((file (string-remove-prefix ladybird--server-releases-url
+                                                       url))
+                           (version (if (string-prefix-p "latest/" file)
+                                        (caar releases)
+                                      (and (string-match "\\`download/v\\([^/]+\\)/" file)
+                                           (match-string 1 file))))
+                           (archive (or (cdr (assoc version releases))
+                                        (error "Not found: %s" url)))
+                           (name (format "zweipunkt-%s-linux-x86_64" version)))
+                      (push file fetched)
+                      (pcase (file-name-nondirectory file)
+                        ("SHA256SUMS"
+                         (insert (make-string 64 ?0) "  " name "-sources.tar\n"
+                                 (if broken
+                                     (make-string 64 ?1)
+                                   (secure-hash 'sha256 archive))
+                                 "  " name ".tar.xz\n"))
+                        ((pred (equal (concat name ".tar.xz"))) (insert archive))
+                        (_ (error "Not found: %s" url)))))))
+         ,@body))))
+
+(ert-deftest ladybird-conn-test-install-server ()
+  ;; A release gets into its directory when its checksum is right and its
+  ;; program runs, and what is installed is not downloaded again.
+  (require 'ladybird-install)
+  (skip-unless (executable-find "tar"))
+  (ladybird-test-with-server-releases
+    (let* ((version ladybird--wanted-server-version)
+           (directory (ladybird--server-directory))
+           (files (lambda ()
+                    (and (file-directory-p directory)
+                         (directory-files directory nil "\\`[^.]")))))
+      (setq releases `((,version . ,(ladybird-test-server-archive
+                                     version "linux-x86_64"
+                                     "#!/bin/sh\necho too old a system >&2\nexit 1\n"))))
+      (should (string-match-p "zweipunkt failed: too old a system"
+                              (cadr (should-error (ladybird-install)))))
+      (should-not (funcall files))
+      (setcdr (car releases) (ladybird-test-server-archive
+                              version "linux-x86_64" "#!/bin/sh\necho \"$@\"\n"))
+      (setq broken t)
+      (should-error (ladybird-install))
+      (should-not (funcall files))
+      (setq broken nil)
+      (ladybird-install)
+      (should (equal (funcall files) (list version)))
+      (should (= (file-modes directory) #o700))
+      (should (equal (process-lines (ladybird--local-program) "--x") '("--x")))
+      (setq fetched nil)
+      (ladybird-install)
+      (should-not fetched)
+      (should-not asked)
+      ;; There is no release for every system.
+      (cl-letf (((symbol-function 'ladybird--module-platform)
+                 (lambda () "x86_64-macos")))
+        (should-not (ladybird--server-platform))
+        (should-error (ladybird-update) :type 'user-error)
+        (delete-directory (expand-file-name version directory) t)
+        (should-error (ladybird-install) :type 'user-error))
+      (should-not fetched)
+      ;; Nor does a directory without a program get in the way silently.
+      (make-directory (expand-file-name version directory))
+      (should (string-match-p "delete it" (cadr (should-error (ladybird-install)
+                                                              :type 'user-error))))
+      (should-not fetched))))
+
+(ert-deftest ladybird-conn-test-update-server ()
+  ;; The newest release is installed after a yes, and the older versions
+  ;; are deleted after another one, but not under a running server.
+  (require 'ladybird-install)
+  (skip-unless (executable-find "tar"))
+  (ladybird-test-with-server-releases
+    (let ((archive (lambda (version)
+                     (cons version (ladybird-test-server-archive
+                                    version "linux-x86_64" "#!/bin/sh\n"))))
+          (running nil)
+          (stopped 0)
+          (discarded 0)
+          (typed nil)
+          (ladybird--conns nil))
+      (cl-letf (((symbol-function 'ladybird--socket-live-p)
+                 (lambda (_socket) running))
+                ((symbol-function 'ladybird--control-open)
+                 (lambda (_socket)
+                   (make-pipe-process :name "ladybird-test-control" :noquery t)))
+                ((symbol-function 'ladybird--control-read)
+                 (lambda (_control)
+                   `((type . "welcome")
+                     (server . ,(concat "zweipunkt " running " (Ladybird 1)")))))
+                ((symbol-function 'input-pending-p) (lambda (&rest _) typed))
+                ((symbol-function 'discard-input)
+                 (lambda () (setq typed nil) (cl-incf discarded)))
+                ((symbol-function 'ladybird-stop-server)
+                 (lambda (ask)
+                   (should ask)
+                   (cl-incf stopped)
+                   (when answer (setq running nil)))))
+        (setq releases (list (funcall archive "0.9.0")))
+        (ladybird-update)
+        (should (equal asked '("Version 0.9.0 of zweipunkt is released.  Install it? ")))
+        (should-not (ladybird--installed-servers))
+        (setq answer t)
+        (ladybird-update)
+        (should (equal (ladybird--installed-servers) '("0.9.0")))
+        ;; Nothing is newer.
+        (setq asked nil fetched nil)
+        (ladybird-update)
+        (should (equal fetched '("latest/download/SHA256SUMS")))
+        (should-not asked)
+        ;; A newer one, with the older one running: left running, it keeps
+        ;; its files.
+        (push (funcall archive "0.10.0") releases)
+        (setq running "0.9.0"
+              answer (lambda (question) (string-search "Install it" question)))
+        (cl-letf (((symbol-function 'ladybird-stop-server)
+                   (lambda (_ask) (cl-incf stopped))))
+          (ladybird-update))
+        (should (equal asked '("Version 0.10.0 of zweipunkt is released, 0.9.0 \
+is installed.  Install it? ")))
+        (should (= stopped 1))
+        (should (equal (ladybird--installed-servers) '("0.10.0" "0.9.0")))
+        ;; Neither batch Emacs nor one with a program of the user's asks.
+        (setq asked nil answer t discarded 0)
+        (let ((ladybird--wanted-server-version "0.9.0"))
+          (let ((noninteractive t))
+            (ladybird-install))
+          (let ((ladybird-program "sh"))
+            (ladybird-install))
+          (should (= stopped 1))
+          ;; The server stops, but this Emacs has another one that may run
+          ;; from the older version.
+          (let* ((conn (ladybird--make-conn :state 'ready))
+                 (ladybird--conns (list conn)))
+            (setq typed t)
+            (dolist (endpoint '((:kind local) (:kind unix :path "/x")))
+              (setf (ladybird--conn-dialed conn) endpoint)
+              (ladybird-install)
+              (should (= stopped 2))
+              (should-not asked))
+            (should (= discarded 1))
+            (setf (ladybird--conn-state conn) 'closed)
+            (setq running "0.9.0")
+            (ladybird-install)))
+        (should (= stopped 3))
+        (should (= (length asked) 1))
+        (should (string-prefix-p "Delete zweipunkt 0.9.0 " (car asked)))
+        (should (equal (ladybird--installed-servers) '("0.10.0")))
+        (should-not (seq-find (lambda (process)
+                                (string-prefix-p "ladybird-test-control"
+                                                 (process-name process)))
+                              (process-list)))))))
 
 (ert-deftest ladybird-conn-test-fake-views ()
   ;; The fake module follows the native one: frames of views nobody

@@ -121,15 +121,25 @@ Nil means that releases have no module for it."
                                 "linux")))))
     (and architecture system (concat architecture "-" system))))
 
-(defun ladybird--fetch-release-file (name)
-  "Return the contents of the file NAME of the release with the module."
+(defun ladybird--fetch (url)
+  "Return the contents of the file at URL, a unibyte string."
   (with-temp-buffer
     (set-buffer-multibyte nil)
     (let ((coding-system-for-read 'binary))
-      (url-insert-file-contents
-       (concat (format ladybird--module-release-url ladybird--minimum-module-version)
-               name)))
+      (url-insert-file-contents url))
     (buffer-string)))
+
+(defun ladybird--fetch-release-file (release name)
+  "Return the contents of the file NAME of a release.
+RELEASE is the URL of the directory with its files.  Signal an error
+unless the file has the checksum that SHA256SUMS there has for it."
+  (let ((sums (ladybird--fetch (concat release "SHA256SUMS")))
+        (contents (ladybird--fetch (concat release name))))
+    (unless (string-match-p (format "^%s [ *]%s$" (secure-hash 'sha256 contents)
+                                    (regexp-quote name))
+                            sums)
+      (error "The checksum of %s is not that of the release" name))
+    contents))
 
 (defun ladybird--download-module (dir)
   "Download the native module for this platform into DIR."
@@ -137,15 +147,13 @@ Nil means that releases have no module for it."
                        (error "There is no native module for %s to download"
                               system-configuration)))
          (asset (concat "ladybird-module-" platform module-file-suffix))
-         (sums (ladybird--fetch-release-file "SHA256SUMS"))
-         (module (ladybird--fetch-release-file asset))
+         (module (ladybird--fetch-release-file
+                  (format ladybird--module-release-url
+                          ladybird--minimum-module-version)
+                  asset))
          (file (expand-file-name (ladybird--module-file-name) dir))
          (sidecar (expand-file-name "ladybird-module.version" dir))
          (new (concat file ".new")))
-    (unless (string-match-p (format "^%s [ *]%s$" (secure-hash 'sha256 module)
-                                    (regexp-quote asset))
-                            sums)
-      (error "The checksum of %s is not that of the release" asset))
     (make-directory dir t)
     (let ((coding-system-for-write 'binary))
       (write-region module nil new nil 'silent))

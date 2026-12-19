@@ -46,10 +46,10 @@
 (require 'url-parse)
 (require 'url-util)
 (require 'ladybird-conn)
+(require 'ladybird-install)
 (require 'ladybird-keys)
-(require 'ladybird-module-load nil t)
+(require 'ladybird-module-load)
 
-(declare-function ladybird-load-module "ladybird-module-load")
 (declare-function ladybird-module-attach-canvas "ext:ladybird-module"
                   (session view canvas))
 (declare-function ladybird-module-register-view "ext:ladybird-module"
@@ -90,7 +90,10 @@ found.  t runs `ladybird-start-server', whose server outlives Emacs;
 `ask' asks first, and is nil in batch Emacs; nil, or the answer no,
 runs `ladybird-program' over its standard input and output instead,
 and its pages end with Emacs.  Without the native module nothing is
-asked or started.  Hosts of `ladybird-hosts' are used as they are."
+asked or started.  Hosts of `ladybird-hosts' are used as they are.
+
+Without any program to run, these commands ask whether to install the
+server as `ladybird-install' does, also with t; with nil they do not."
   :type '(choice (const :tag "Ask first" ask)
                  (const :tag "Always" t)
                  (const :tag "Never" nil))
@@ -305,8 +308,7 @@ A module that is missing is installed first as
 `ladybird-module-auto-install' says.  Signal a `user-error' when there
 is none afterwards."
   (unless (or (ladybird--module-available-p)
-              (and (fboundp 'ladybird-load-module)
-                   (ladybird-load-module t)))
+              (ladybird-load-module t))
     (user-error "The ladybird-module is not loaded")))
 
 
@@ -923,6 +925,7 @@ lingers, see `ladybird--linger', unless `ladybird-attach' waits for it."
                (ladybird--conn-name conn)))
     (ladybird--welcome-downloads conn msg)
     (ladybird--downloads-changed)
+    (ladybird--check-server-version conn msg)
     ;; From a timer, so that what waits for the connection shows its
     ;; page first and every view is told its visibility once.
     (ladybird--schedule-update)
@@ -2369,12 +2372,31 @@ module is not loaded."
 
 (defun ladybird--no-server ()
   "Signal that there is no server to open pages on."
-  (user-error "No local server: none usable on %s and %s is not installed%s"
-              (ladybird-default-socket) ladybird-program
+  (user-error "No local server: none usable on %s and %s is not installed%s%s"
+              (ladybird-default-socket) (or ladybird-program "zweipunkt")
+              (if (ladybird--server-installable-p)
+                  (substitute-command-keys "; \\[ladybird-install] installs it")
+                "")
               (if (ladybird--hosts t)
                   "; a prefix argument or `ladybird-default-host' picks \
 another host"
                 "")))
+
+(defun ladybird--offer-server ()
+  "Offer to install the server and return the local host it makes.
+Signal an error when nothing is installed.  This asks only when the
+installed server would be the local one and `ladybird-autostart-server'
+is non-nil, not in batch Emacs, and not without the native module."
+  (unless (and (ladybird--server-installable-p)
+               ladybird-autostart-server
+               (not noninteractive)
+               (progn
+                 (ladybird--ensure-module)
+                 (y-or-n-p (format "No Ladybird server is installed.  \
+Download zweipunkt %s? " ladybird--wanted-server-version))))
+    (ladybird--no-server))
+  (ladybird--install-server ladybird--wanted-server-version)
+  (car (ladybird--hosts)))
 
 (defun ladybird--host (label &optional quiet)
   "Return the host with LABEL, a (LABEL ENDPOINT...) list.
@@ -2390,17 +2412,16 @@ is passed through `ladybird--local-host', with QUIET."
        ((and (eq ladybird-default-host 'ask)
              (or (cdr hosts) (caar hosts)))
         (ladybird--read-host hosts quiet))
-       ((or (not hosts) (caar hosts)) (ladybird--no-server))
+       ((or (not hosts) (caar hosts))
+        (ladybird--local-host (ladybird--offer-server) quiet))
        (t (ladybird--local-host (car hosts) quiet))))))
 
 (defun ladybird--read-host (&optional hosts quiet)
   "Read one of HOSTS, by default all hosts, and return it.
 The local server is passed through `ladybird--local-host', with QUIET."
-  (let* ((hosts (or hosts (ladybird--hosts)))
+  (let* ((hosts (or hosts (ladybird--hosts) (list (ladybird--offer-server))))
          (names (mapcar (lambda (host) (cons (or (car host) "local") host))
                         hosts)))
-    (unless hosts
-      (ladybird--no-server))
     (ladybird--local-host
      (cdr (assoc (completing-read "Host: " names nil t nil nil (caar names))
                  names))

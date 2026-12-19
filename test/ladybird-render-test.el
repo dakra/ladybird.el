@@ -4001,6 +4001,138 @@ and `answer' is its answer."
     (should-not asked)
     (should (= started 0))))
 
+(ert-deftest ladybird-render-test-offer-server ()
+  ;; Without a program the commands that open pages offer to install the
+  ;; server and then go on as with one.
+  (ladybird-render-test-autostart
+    (let ((ladybird-program nil)
+          (platform "linux-x86_64")
+          (installed nil)
+          (socket (list nil (list :kind 'unix :path (ladybird-default-socket)))))
+      (cl-letf (((symbol-function 'ladybird--server-platform) (lambda () platform))
+                ((symbol-function 'ladybird--local-program)
+                 (lambda () (and installed "/zweipunkt")))
+                ((symbol-function 'ladybird--install-server)
+                 (lambda (version) (push version installed)))
+                ((symbol-function 'completing-read) (lambda (&rest _) "local")))
+        (let ((refused (lambda (&optional function)
+                         (cadr (should-error (funcall (or function #'ladybird--host) nil)
+                                             :type 'user-error)))))
+          (should (string-match-p "zweipunkt is not installed; M-x ladybird-install"
+                                  (funcall refused)))
+          (should (= (length asked) 1))
+          (should (string-prefix-p "No Ladybird server is installed." (car asked)))
+          ;; Nothing is asked where the answer could not help, nor by
+          ;; `ladybird-attach', which needs a server with pages.
+          (setq asked nil answer t)
+          (let ((noninteractive t))
+            (funcall refused))
+          (let ((ladybird-autostart-server nil))
+            (funcall refused))
+          (funcall refused #'ladybird-attach)
+          (let ((ladybird-program "ladybird-no-such-program"))
+            (should-not (string-search "ladybird-install" (funcall refused))))
+          (setq platform nil)
+          (should-not (string-search "ladybird-install" (funcall refused)))
+          (setq platform "linux-x86_64")
+          (cl-letf (((symbol-function 'ladybird--module-available-p) #'ignore)
+                    ((symbol-function 'ladybird-load-module) #'ignore))
+            (should (string-search "module" (funcall refused))))
+          (should-not asked)
+          (should-not installed))
+        ;; A yes installs, and the next question is about the start.
+        (should (equal (ladybird--host nil) socket))
+        (should (equal installed (list ladybird--wanted-server-version)))
+        (should (= (length asked) 2))
+        (should (= started 1))
+        ;; So does reading the host, and a server is then started as
+        ;; `ladybird-autostart-server' says.
+        (setq asked nil installed nil)
+        (let ((ladybird-autostart-server t))
+          (should (equal (ladybird--read-host) socket)))
+        (should (= (length asked) 1))
+        (should (= started 2))))))
+
+(ert-deftest ladybird-render-test-old-server ()
+  ;; A server older than the package is made for is reported once; the
+  ;; local one is offered to be updated.
+  (ladybird-test-with-env
+    (let* ((ladybird--welcome-function #'ladybird--on-welcome)
+           (ladybird--old-servers-reported nil)
+           (ladybird--wanted-server-version "0.2.0")
+           (ladybird-program nil)
+           (noninteractive nil)
+           (asked nil)
+           (installs 0)
+           (local '(nil (:kind local)))
+           (connect
+            (lambda (host server)
+              (setq asked nil)
+              (let ((messages
+                     (ladybird-render-test-messages
+                       (ladybird-render-test-prompting
+                         (let ((conn (ladybird--connect host #'ignore)))
+                           (ladybird-test-receive
+                            conn (cons (cons 'server server)
+                                       (ladybird-test-welcome)))
+                           (should (ladybird--ready-p conn))
+                           (ladybird--disconnect conn))))))
+                (append asked messages)))))
+      (cl-letf (((symbol-function 'ladybird--server-platform)
+                 (lambda () "linux-x86_64"))
+                ((symbol-function 'y-or-n-p)
+                 (lambda (prompt)
+                   ;; As a prompt of `ladybird--later'.
+                   (should ladybird--prompts)
+                   (push prompt asked)
+                   t))
+                ((symbol-function 'ladybird-install) (lambda () (cl-incf installs)))
+                ((symbol-function 'run-with-idle-timer)
+                 (lambda (_seconds _repeat function &rest arguments)
+                   (apply function arguments))))
+        (dolist (server '("zweipunkt 0.2.0 (Ladybird 3056c211b1f, 2026-12-19)"
+                          "zweipunkt 0.10.0" "test" "zweipunkt"))
+          (should-not (funcall connect local server)))
+        (let ((noninteractive t))
+          (should-not (funcall connect local "zweipunkt 0.1.0 (Ladybird 1, 2026)")))
+        (should (equal (funcall connect local "zweipunkt 0.1.0 (Ladybird 1, 2026)")
+                       '("local runs zweipunkt 0.1.0, older than the 0.2.0 this \
+package is made for.  Update it? ")))
+        (should (= installs 1))
+        (should-not (funcall connect local "zweipunkt 0.1.0 (Ladybird 1, 2026)"))
+        (should (equal (length (funcall connect
+                                        (list nil (list :kind 'unix :path
+                                                        (ladybird-default-socket)))
+                                        "zweipunkt 0.1.1"))
+                       1))
+        (should (= installs 2))
+        ;; What this Emacs cannot replace is only reported.
+        (should (equal (funcall connect '("one" (:kind ssh :host "one"))
+                                "zweipunkt 0.1.0")
+                       '("ladybird: one runs zweipunkt 0.1.0, older than the \
+0.2.0 this package is made for")))
+        (let ((ladybird-program "sh"))
+          (should (string-prefix-p "ladybird: local runs zweipunkt 0.1.2"
+                                   (car (funcall connect local "zweipunkt 0.1.2")))))
+        (should (= installs 2))
+        ;; While a minibuffer is open it waits, and not by running again
+        ;; at once.
+        (let ((depth 1) (waiting nil))
+          (setq asked nil)
+          (cl-letf (((symbol-function 'minibuffer-depth) (lambda () depth))
+                    ((symbol-function 'run-at-time)
+                     (lambda (seconds _repeat function &rest arguments)
+                       (should (> seconds 0))
+                       (push (cons function arguments) waiting))))
+            (ladybird-render-test-prompting
+              (ladybird--report-old-server "old" t)
+              (should-not asked)
+              (should (= (length waiting) 1))
+              (setq depth 0)
+              (apply (pop waiting))
+              (should (equal asked '("old.  Update it? ")))
+              (should-not waiting))))))))
+
 (ert-deftest ladybird-render-test-autostart-pages ()
   ;; M-x ladybird with the server over stdio says once that its pages
   ;; end with Emacs; started, the server on the default socket gets them.

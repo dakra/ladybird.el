@@ -40,6 +40,7 @@ Repo `/Users/daniel/src/dakra/ladybird`, Elisp under `lisp/`:
 | `lisp/ladybird.el` | header (`Package-Requires: ((emacs "32.1"))`, Version 0.1.0), customization, module loading, `ladybird-mode`, `ladybird-command-mode`, buffers/views, rendering, input commands, page UI, `browse-url`. Requires the two files below. |
 | `lisp/ladybird-conn.el` | hosts/endpoints, record framing, connection struct and state machine, send/dispatch, keepalive, redial. No buffer knowledge beyond a view-id → buffer table and a handler table. |
 | `lisp/ladybird-keys.el` | pure functions: Emacs event → protocol key/mouse/wheel message fields, CSS cursor → pointer symbol. No process or buffer state; fully ERT-testable. |
+| `lisp/ladybird-install.el` | `ladybird-install`, `ladybird-update`: the server from the releases of `dakra/zweipunkt`, one directory per version (3.1); the report of a server older than `ladybird--wanted-server-version`. |
 | `tools/mock-server.py` | protocol mock (section 7). |
 | `test/ladybird-keys-test.el`, `test/ladybird-conn-test.el`, `test/ladybird-render-test.el`, `test/ladybird-fake-module.el` | ERT. |
 | `test/elate/lib/ladybird-setup.el`, `test/elate/matrix/*.json`, `test/elate/run.sh` | elate scenarios, same layout as `/Users/daniel/.emacs.d/lib/rexel/test/elate/`. |
@@ -58,7 +59,7 @@ of a canvas, and tests substitute the fake module.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `ladybird-program` | `"zweipunkt"` | Binary for the local server (`executable-find`), run as `PROGRAM` (stdio), or by `ladybird-start-server` with `--server-default-socket --server-background`. |
+| `ladybird-program` | `nil` | Binary for the local server (`executable-find`); `nil` = the newest version installed by `ladybird-install`, else `zweipunkt` in `exec-path` (`ladybird--local-program`), and `zweipunkt` in the PATH of an ssh host. Run as `PROGRAM` (stdio), or by `ladybird-start-server` with `--server-default-socket --server-background`. |
 | `ladybird-program-arguments` | `nil` | Extra arguments for the local and ssh servers. |
 | `ladybird-hosts` | `nil` | Alist `(LABEL . ENDPOINT)` or `(LABEL ENDPOINT...)` tried in order; see 3.1 for the endpoint syntax. The local server has label `nil` and is always offered. |
 | `ladybird-default-host` | `nil` | Label used without prompting; `nil` = local, an error without a local server; `ask` = prompt unless the local server is the only host. |
@@ -182,7 +183,7 @@ item 13): every character from `SPC` up → `ladybird-hint-add-char`, `DEL` and
 `ladybird--hosts` returns `((nil ENDPOINT...) (LABEL ENDPOINT...) ...)`; the local entry
 has the endpoints of an open (or redialing) connection to the local server over a socket,
 else the default socket when a server of this user listens there, else those of an open
-connection over stdio, else `local` when `(executable-find ladybird-program)` succeeds,
+connection over stdio, else `local` when `ladybird--local-program` finds a program,
 and is left out otherwise. So the pages that `ladybird`, `ladybird-browse-url` and
 `ladybird-connect` open go to a server that appeared on the default socket, while pages
 open on a stdio server stay there, and so do the pages opened from them (a new buffer,
@@ -201,7 +202,21 @@ in batch Emacs `ask` counts as `nil`. `shm` in `hello` is `t`
 only for kind `local` and `unix`; `ssh`, `tcp`, `tls` send `false`. A `unix` endpoint may
 be an `ssh -L` forward, so a failing `ladybird-module-set-shm` (or a mapped size below the
 `shm` message's `size`) is answered with `shm_failed` (protocol §4.3), not treated as an
-error; an endpoint plist with `:shm nil` skips the attempt. Note in the README: over `ssh` stdio the server dies with the ssh session, so
+error; an endpoint plist with `:shm nil` skips the attempt.
+
+Without a program, `ladybird--offer-server` asks whether to install one and the command goes
+on with it; not in batch Emacs, with `ladybird-autostart-server` nil (which `ladybird-attach`
+binds), with `ladybird-program` set or on a platform without a release. Installing: the
+archive is compared with the release's `SHA256SUMS`, unpacked in a temporary directory beside
+the versions, its program run with `--version`, and only then renamed to
+`ladybird--server-directory`/VERSION. `ladybird--check-server-version` reads the version in
+the welcome and reports an older server once per host and version, when Emacs is idle and no
+minibuffer is open: an update may stop the server that the command in progress has just
+connected to. A server whose directory is deleted aborts with the next page, so older
+versions are offered for deletion only while nothing accepts connections on the default
+socket and this Emacs has no connection of kind `local` or `unix`.
+
+Note in the README: over `ssh` stdio the server dies with the ssh session, so
 sessions that must survive Emacs need `--server-socket` on the remote host and
 `ssh -N -o StreamLocalBindUnlink=yes -L /tmp/devbox.sock:/run/user/1000/ladybird.sock devbox`
 (the pattern of rexel's README "ssh" section) or a `/ssh:HOST:/PATH` endpoint.

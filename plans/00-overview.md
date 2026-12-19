@@ -69,6 +69,7 @@ Repo layout (created by the first tasks of 03 and 04):
 /Users/daniel/src/dakra/ladybird/
   plans/                 these files
   lisp/                  ladybird.el ladybird-conn.el ladybird-keys.el ladybird-module-load.el
+                         ladybird-install.el
   src/                   Zig module (module.zig emacs.zig Parser.zig Frame.zig View.zig Session.zig …)
   vendor/                emacs-module.h, zstd amalgamation
   tools/                 ladybird_protocol.py (shared), ladybird-client.py, mock-server.py, checks/
