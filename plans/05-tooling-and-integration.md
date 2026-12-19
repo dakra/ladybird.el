@@ -144,4 +144,4 @@ GitHub Actions on the Emacs repo, macOS and Ubuntu runners: `zig build test`, `m
 test-native` under `emacs --batch` (canvas works in batch, 03 §1), `python3 -I
 tools/ladybird_protocol.py --selftest`, mock↔client conformance (§3), byte-compile with
 warnings as errors, checkdoc, package-lint. Ladybird is not built in CI (hours); S is
-checked by its own `TestEmacsProtocol` in the Ladybird tree and by I1 locally.
+checked by its own `TestZweipunktProtocol` in the Ladybird tree and by I1 locally.

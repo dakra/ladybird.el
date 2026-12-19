@@ -1,4 +1,4 @@
-# 02 — Ladybird side: `EmacsWebView`, stream transport, protocol server
+# 02 — Ladybird side: `ZweipunktWebView`, stream transport, protocol server
 
 Implements the server half of `/Users/daniel/src/dakra/ladybird/plans/01-protocol.md`
 (binding; message names below refer to it). Research was done against the Ladybird
@@ -11,7 +11,7 @@ says so.
 
 v1 delivers `zweipunkt`:
 
-- up to `--server-max-views` views (default 16), each an `EmacsWebView` with a WebContent
+- up to `--server-max-views` views (default 16), each a `ZweipunktWebView` with a WebContent
   process of its own (§2.10); `close_view` destroys one, and the server keeps running with
   zero views
 - transports: stdio (default) and `--server-socket=PATH` or `--server-default-socket` (Unix
@@ -49,18 +49,18 @@ in-process, with no IPC to add: that is why the server lives in `LibWebView`.
 What headless cannot do: there is no tab strip, so `Application::open_blank_new_tab`
 returns `{}` (`Libraries/LibWebView/Application.h:284`; `Hub::Application` falls back to it
 without a UI, `Services/Hub/Application.cpp:108-112`). Consequences: `get_source()` shows
-nothing (8.4), and windows that pages open get an `EmacsWebView` of their own or, when
+nothing (8.4), and windows that pages open get a `ZweipunktWebView` of their own or, when
 there is none for them, a hidden `HeadlessWebView::create_child` (2.11).
 
 ### 2.2 Files to add
 
 | File | Content |
 | --- | --- |
-| `Libraries/LibWebView/EmacsProtocol.h/.cpp` | Record framing (`u32 LE length, u8 kind, payload`), `FrameHeader` struct + serializer, `RecordReader` (incremental parser over a `ByteBuffer`), JSON helpers (`JsonObject` builders for `state`, `welcome`, …), key/modifier/button/cursor mapping tables. No I/O, unit-testable. |
-| `Libraries/LibWebView/EmacsTransport.h/.cpp` | `EmacsTransport` base (one connected client: non-blocking fd, read notifier, write queue with write notifier), `EmacsStdioTransport`, `EmacsSocketTransport` (`Core::LocalServer`), `take_over_stdio()` (stderr/stdout redirect). |
-| `Libraries/LibWebView/EmacsFrameEncoder.h/.cpp` | Pixel copy from `Gfx::Bitmap` (BGRA swizzle if needed), zstd compression (`ZSTD_CCtx` reuse, level 1), `EmacsSharedFrameBuffer` (POSIX shm object: create, grow-by-replace, unlink). |
-| `Libraries/LibWebView/EmacsWebView.h/.cpp` | `class EmacsWebView final : public HeadlessWebView`: one view, with everything that is per view (frames and their flow control, shared memory, state, input, requests, find, hints, screenshots, console). |
-| `Libraries/LibWebView/EmacsServer.h/.cpp` | `EmacsServer`: the transport, the handshake, the views and the dispatch of client messages to them, and the turns the views take on the connection (§2.10). |
+| `Libraries/LibWebView/ZweipunktProtocol.h/.cpp` | Record framing (`u32 LE length, u8 kind, payload`), `FrameHeader` struct + serializer, `RecordReader` (incremental parser over a `ByteBuffer`), JSON helpers (`JsonObject` builders for `state`, `welcome`, …), key/modifier/button/cursor mapping tables. No I/O, unit-testable. |
+| `Libraries/LibWebView/ZweipunktTransport.h/.cpp` | `ZweipunktTransport` (one connected client on the standard streams or a Unix socket: non-blocking fd, read notifier, write queue with write notifier), `take_over_stdio()` (stderr/stdout redirect). |
+| `Libraries/LibWebView/ZweipunktFrameEncoder.h/.cpp` | Pixel copy from `Gfx::Bitmap` (BGRA swizzle if needed), zstd compression (`ZSTD_CCtx` reuse, level 1), `ZweipunktSharedFrameBuffer` (POSIX shm object: create, grow-by-replace, unlink). |
+| `Libraries/LibWebView/ZweipunktWebView.h/.cpp` | `class ZweipunktWebView final : public HeadlessWebView`: one view, with everything that is per view (frames and their flow control, shared memory, state, input, requests, find, hints, screenshots, console). |
+| `Libraries/LibWebView/ZweipunktServer.h/.cpp` | `ZweipunktServer`: the transport, the handshake, the views and the dispatch of client messages to them, and the turns the views take on the connection (§2.10). |
 | `Libraries/LibWebView/ZweipunktVersion.h` | The version of the server and the commit of Ladybird it is based on: `--version` and `welcome.server`. |
 | `UI/Zweipunkt/main.cpp`, `CMakeLists.txt` | The program `zweipunkt`: finds the hub, also when it is started through a symbolic link, and `execv`s it in the server mode. It answers `--version` and refuses another `--headless` mode. |
 | `tools/ladybird-client.py` (in `/Users/daniel/src/dakra/ladybird/tools/`) | Python test client, section 5.9. |
@@ -68,7 +68,7 @@ there is none for them, a hidden `HeadlessWebView::create_child` (2.11).
 Changes to existing files:
 
 - `Libraries/LibWebView/Options.h`: add `Server` to `enum class HeadlessMode` (after `Terminal`);
-  add to `BrowserOptions`: `Optional<ByteString> emacs_socket_path {}; Optional<ByteString> emacs_log_path {};`.
+  add to `BrowserOptions`: `Optional<ByteString> zweipunkt_socket_path {}; Optional<ByteString> zweipunkt_log_path {};`.
 - `Libraries/LibWebView/Profile.h/.cpp`: `ProfileRoots::directory`, the directory in each root that has the
   profiles; `Application::create_profile` sets it to `zweipunkt` for the server.
 - `Libraries/LibWebView/Application.cpp`:
@@ -77,12 +77,11 @@ Changes to existing files:
     and extend the help string.
   - add options `--server-socket=PATH` and `--server-log=PATH` next to `--device-pixel-ratio` (line ~379).
   - next to `TerminalWebView::take_over_terminal()` (line ~573, after option parsing, before
-    `launch_services()` at ~706): `if (headless_mode == HeadlessMode::Server) TRY(EmacsTransport::take_over_stdio(emacs_socket_path.has_value() ? EmacsTransport::Kind::Socket : EmacsTransport::Kind::Stdio, emacs_socket_path, emacs_log_path));`
+    `launch_services()` at ~706): `if (headless_mode == HeadlessMode::Server) TRY(ZweipunktTransport::take_over_stdio(zweipunkt_socket_path.has_value() ? ZweipunktTransport::Kind::Socket : ZweipunktTransport::Kind::Stdio, zweipunkt_socket_path, zweipunkt_log_path));`
   - in `execute()` (line ~2103): the `Server` branch does **not** create a view up front and
-    does **not** enforce "exactly one URL": `if (mode == Server) { m_emacs_server = TRY(EmacsServer::create(move(theme), m_browser_options)); return m_event_loop->exec(); }`
+    does **not** enforce "exactly one URL": `if (mode == Server) { auto zweipunkt_server = TRY(ZweipunktServer::create(move(theme), m_browser_options)); return m_event_loop->exec(); }`
     placed before the `urls.size() != 1` check. With a URL on the command line the
     server creates the view at startup and loads it (so `ssh host zweipunkt URL` works).
-  - `Application.h`: `OwnPtr<EmacsServer> m_emacs_server;` (forward-declared in `Forward.h`).
   - options `--server-default-socket` and `--server-background` (§2.12), and
     `--server-socket-activation` (§2.13);
     `Application::background_start_exit_status()`, which `Services/Hub/main.cpp` returns
@@ -91,11 +90,10 @@ Changes to existing files:
 - `Libraries/LibCore/Process.h/.cpp`: `ProcessSpawnOptions::new_session` (`setsid()` in the
   child on Linux, `POSIX_SPAWN_SETSID` elsewhere) for the background start.
 - `Libraries/LibWebView/CMakeLists.txt`: inside the existing `if (NOT WIN32)` block
-  (line 114): `list(APPEND SOURCES EmacsProtocol.cpp EmacsTransport.cpp EmacsFrameEncoder.cpp EmacsWebView.cpp)`;
+  (line 114): `list(APPEND SOURCES ZweipunktProtocol.cpp ZweipunktTransport.cpp ZweipunktFrameEncoder.cpp ZweipunktWebView.cpp)`;
   after line 173: `target_link_libraries(LibWebView PRIVATE $<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,zstd::libzstd_static>)`.
 - `Meta/CMake/check_for_dependencies.cmake`: `find_package(zstd CONFIG REQUIRED)` next to `find_package(ZLIB REQUIRED)` (line 78).
 - `vcpkg.json`: add `"zstd"` as a top-level dependency (today it is only a `curl` feature, line 29, so no `zstd.h` is installed for us). Header: `#include <zstd.h>`.
-- `Libraries/LibWebView/Forward.h`: `class EmacsWebView; class EmacsServer;`.
 
 ### 2.3 Callback → message table
 
@@ -128,12 +126,12 @@ All callbacks are members of `WebView::ViewImplementation` (`Libraries/LibWebVie
 | page clipboard writes (copy, `navigator.clipboard.writeText`): headless keeps them in `Application`'s in-process `m_clipboard`; find the hook in T5 (`Application::insert_clipboard_item` or the view's clipboard callback) | `clipboard {view, text}` for `text/plain` representations |
 | `on_request_screenshot`, `on_request_dictionary_lookup`, `on_activate_tab`, `on_theme_color_change`, DOM/devtools callbacks | ignored |
 
-Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
+Client → server dispatch (`ZweipunktServer::handle_control(JsonObject const&)`):
 
 | Message | Call |
 | --- | --- |
 | `hello` | validate `protocol == 1`, pick encoding (first of client list in {zstd, raw} that we support; raw always), shm only if `shm:true` and transport is stdio or socket on the same host (we cannot tell; trust the client), reply `welcome`, then `state` + full frame for the view if any |
-| `create_view` | `EmacsWebView::create(theme, {width,height}, dpr)`; `view_created {view:1, url, title, width, height, dpr}`, `state`, full frame; `url` → `load` |
+| `create_view` | `ZweipunktWebView::create(theme, {width,height}, dpr)`; `view_created {view:1, url, title, width, height, dpr}`, `state`, full frame; `url` → `load` |
 | `close_view` | `view = nullptr` (destructor runs; `HeadlessWebView` has no explicit close for the root), `view_closed {reason:"client"}` |
 | `set_viewport` | `m_device_pixel_ratio = dpr; reset_viewport_size({width, height})` (`HeadlessWebView::reset_viewport_size` → `set_window_size` + `handle_resize()` which sends `async_set_viewport(viewport_size(), m_device_pixel_ratio, …)`); mark next frame `full` |
 | `set_visibility` | `set_system_visibility_state(visible ? Web::HTML::VisibilityState::Visible : Hidden)` |
@@ -152,13 +150,13 @@ Client → server dispatch (`EmacsServer::handle_control(JsonObject const&)`):
 | `request_selection` | `selected_text()->when_resolved(...)` → `selection` |
 | `request_source` | IPC `get_document_source` → `Document::source()` of the active top-level document, which the HTML and XML parsers keep; `did_get_document_source` → `source` or `error`. It waits as `eval` does, with a timer |
 | `screenshot` | `visible` of a view the client shows: the `displayed_frame()` bitmap. `full`, and `visible` of any other view: IPC `take_document_screenshot`, with the view rendering until the picture is there (`update_visibility`), cut to the viewport for `visible`. `PNGWriter` writes it to `path` |
-| `eval` | IPC `evaluate_script` → `Web::evaluate_script` (`Libraries/LibWeb/Page/ScriptEvaluation.cpp`) in a queued global task of the active document; `did_evaluate_script` → `eval_result` or `error`. `EmacsWebView` keeps the requests that wait, with a timer each, and answers them itself at the timeout, on another document, a crash and `close_view` |
+| `eval` | IPC `evaluate_script` → `Web::evaluate_script` (`Libraries/LibWeb/Page/ScriptEvaluation.cpp`) in a queued global task of the active document; `did_evaluate_script` → `eval_result` or `error`. `ZweipunktWebView` keeps the requests that wait, with a timer each, and answers them itself at the timeout, on another document, a crash and `close_view` |
 | `complete` | `complete_js_console_input` → `completions`; a timer answers with an error at the timeout |
-| `click`, `fill`, `wait_for`, `screenshot` of kind `element` | IPC `act_on_element` → `PageElements::act` (`Services/WebContent/PageElements.cpp`), which finds the element in the top-level document and says what keeps it from being used; `EmacsWebView` asks again every 100 ms until the timeout, also of the next document's process, clicks with the guarded click of hints (`click_guarded`) and takes the screenshot with `take_dom_node_screenshot` |
-| `pause_download`, `resume_download`, `cancel_download`, `clear_downloads` | `FileDownloader::pause_download`, `resume_download`, `cancel_download` once `EmacsServer` has checked the status, `prune_inactive_downloads`; the downloader's observer methods of `EmacsServer` send what changes as `download` and `download_removed` |
-| `control_hello` (protocol §6.7) | `EmacsTransport` keeps the connection in `m_control_connections` beside `m_client`. `EmacsServer::handle_control_connection_message` puts an object that names the connection in the place of the message's `request` and hands it to the handlers of the client's messages; `EmacsServer::send` finds it in the answer, puts the `request` back and sends it there. A command that has no answer for the client is confirmed with `done` (`EmacsWebView::confirm_command`; `close_view` in `EmacsServer::handle_close_view`) |
+| `click`, `fill`, `wait_for`, `screenshot` of kind `element` | IPC `act_on_element` → `PageElements::act` (`Services/WebContent/PageElements.cpp`), which finds the element in the top-level document and says what keeps it from being used; `ZweipunktWebView` asks again every 100 ms until the timeout, also of the next document's process, clicks with the guarded click of hints (`click_guarded`) and takes the screenshot with `take_dom_node_screenshot` |
+| `pause_download`, `resume_download`, `cancel_download`, `clear_downloads` | `FileDownloader::pause_download`, `resume_download`, `cancel_download` once `ZweipunktServer` has checked the status, `prune_inactive_downloads`; the downloader's observer methods of `ZweipunktServer` send what changes as `download` and `download_removed` |
+| `control_hello` (protocol §6.7) | `ZweipunktTransport` keeps the connection in `m_control_connections` beside `m_client`. `ZweipunktServer::handle_control_connection_message` puts an object that names the connection in the place of the message's `request` and hands it to the handlers of the client's messages; `ZweipunktServer::send` finds it in the answer, puts the `request` back and sends it there. A command that has no answer for the client is confirmed with `done` (`ZweipunktWebView::confirm_command`; `close_view` in `ZweipunktServer::handle_close_view`) |
 | `wait_for_load` | an element request without an element: asked every 100 ms whether the view still loads |
-| `request_browsing_history` | `HistoryStore::list_entries` of the store `EmacsServer` opens on the profile's History database, as the Qt app opens it; `browsing_history` |
+| `request_browsing_history` | `HistoryStore::list_entries` of the store `ZweipunktServer` opens on the profile's History database, as the Qt app opens it; `browsing_history` |
 | `set_console` | `start_sending_console_output(enabled, enabled)` |
 | `frame_ack` | 2.4 |
 | `shm_failed` | drop the segment (unlink), disable shm for this client, `m_frame_in_flight = false`, `m_frame_needs_full = true`, flush |
@@ -206,7 +204,7 @@ Encoding choice per frame: shm if negotiated and the segment can hold the frame;
 
 `Core::AnonymousBuffer`/`Core::System::anon_create` are unusable here: on Linux they use
 `memfd_create` and on macOS they `shm_unlink` the name immediately (`Libraries/LibCore/System.cpp:245-258`),
-so no foreign process can map them. `EmacsSharedFrameBuffer` does it by hand:
+so no foreign process can map them. `ZweipunktSharedFrameBuffer` does it by hand:
 
 - name `/ladybird-<pid>-<generation>` (macOS `PSHMNAMLEN` is 31 bytes, this fits);
   `shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600)` **without** `O_CLOEXEC` (rejected on macOS 26.4+,
@@ -220,7 +218,7 @@ so no foreign process can map them. `EmacsSharedFrameBuffer` does it by hand:
 ### 2.6 stdio transport and stderr redirection
 
 Nothing but records may reach fd 1. Follow `TerminalWebView::take_over_terminal()`
-(`TerminalWebView.cpp:70-90`) in `EmacsTransport::take_over_stdio()`:
+(`TerminalWebView.cpp:70-90`) in `ZweipunktTransport::take_over_stdio()`:
 
 1. `s_stream_out = dup(STDOUT_FILENO)`, `s_stream_in = dup(STDIN_FILENO)`, both `FD_CLOEXEC` (helpers must not inherit the stream).
 2. log path: `--server-log` (`open(O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600)`), else `zweipunkt-<pid>.log` in the directory of the default socket (§2.12) with `--server-default-socket`, else in an absolute `XDG_RUNTIME_DIR` (both: `unlink`, then `open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600)`), and where there is neither or that open fails, `mkstemps("/tmp/zweipunkt-<pid>-XXXXXX.log")`, whose name nobody can tell beforehand. A log that cannot be opened fails the start with `Unable to open the log PATH: REASON` on stderr and to a waiting starter; `dup2(log, STDOUT_FILENO)`; `dup2(log, STDERR_FILENO)`; `dup2(open("/dev/null"), STDIN_FILENO)`.
@@ -234,7 +232,7 @@ runs. The log path is sent in `welcome` as `log` (8.12).
 
 ### 2.7 Reading and writing the stream
 
-`EmacsTransport::Client { int in_fd; int out_fd; ByteBuffer inbox; Vector<ByteBuffer> outbox; size_t outbox_offset; RefPtr<Core::Notifier> read_notifier, write_notifier; }`
+`ZweipunktTransport::Client { int in_fd; int out_fd; ByteBuffer inbox; Vector<ByteBuffer> outbox; size_t outbox_offset; RefPtr<Core::Notifier> read_notifier, write_notifier; }`
 
 - Read: `Core::Notifier::construct(in_fd, Core::Notifier::Type::Read)`, `on_activation` reads up to 64 KiB with `Core::System::read`; `0` bytes or error other than `EINTR/EAGAIN` → disconnect. Append to `inbox`, loop: need 5 bytes for header (`length` counts the kind byte, so the payload is `length - 1` bytes); `length == 0` or `length > 64 MiB` → `reject`+disconnect; when complete, dispatch (kind 1 → `JsonParser::parse(StringView)`, must be object, else `error`; kind 2 is never sent by the client, ignore).
 - Write: `send_record(kind, payload)` builds `length|kind|payload` (`length = 1 + payload size`) in one `ByteBuffer` (frame header + pixels assembled directly into it to avoid a second copy), tries `Core::System::write` immediately while `outbox` is empty; on `EAGAIN`/partial write, queue and enable a `Type::Write` notifier that drains. `EPIPE`/`ECONNRESET` → disconnect.
@@ -244,7 +242,7 @@ runs. The log path is sent in `welcome` as `log` (8.12).
 
 ### 2.8 Lifecycle
 
-- Startup: `EmacsServer::create(theme, options)` builds the transport; stdio starts in "connected, awaiting hello"; socket starts listening. If `options.urls` is non-empty, the view is created at once with `window_width/height` and `device_pixel_ratio` from the options and `load(urls.first())`.
+- Startup: `ZweipunktServer::create(theme, options)` builds the transport; stdio starts in "connected, awaiting hello"; socket starts listening. If `options.urls` is non-empty, the view is created at once with `window_width/height` and `device_pixel_ratio` from the options and `load(urls.first())`.
 - One server per socket path. A path that does not fit `sockaddr_un.sun_path` (103 bytes
   and the terminating NUL on macOS, 107 on Linux) or is empty is refused while the options
   are parsed: `Runtime error: The socket path is longer than a Unix socket address
@@ -259,20 +257,20 @@ runs. The log path is sent in `welcome` as `log` (8.12).
   file, so none is left next to a running server. A server that gets the lock on a file
   that was removed meanwhile (its inode is no longer the path's) opens the path again.
   Waiting for the lock gives up after 10 s with `Another server is still starting on the
-  Emacs socket path`. A lock file that cannot be opened or a socket that cannot be bound
+  socket path`. A lock file that cannot be opened or a socket that cannot be bound
   fails the start with `Unable to open the lock file PATH.lock: REASON` or `Unable to bind
   the socket PATH: REASON`, on stderr and to a waiting starter. A server that cannot open
   its log after it listens removes its socket again. Connections made before
-  `EmacsServer::create` wait in the backlog.
+  `ZweipunktServer::create` wait in the backlog.
 - Hello timeout: none in v1 (ssh startup can be slow). Any non-`hello` first message → `reject`.
 - Client disconnect: drop notifiers and fds, reset in-flight state, keep the view, keep listening (socket) or, for stdio, quit the event loop with `Core::EventLoop::current().quit(0)` — once stdin is at EOF nobody can ever reconnect.
 - Page closes itself (`on_close`): `view_closed`, destroy view; the process stays up until the client goes away or sends nothing (stdio EOF ends it).
-- Signals: headless runs do not register the SIGINT/SIGTERM handlers (`m_persists_sessions` is false, `Application.cpp:1764`), so register with `Core::EventLoop::register_signal(signo, handler)` for `SIGINT, SIGTERM, SIGHUP` as `TerminalWebView::enter_terminal_modes` does: handler closes the client, unlinks the socket path and shm segment, then `Core::EventLoop::current().quit(0)`. The `EmacsServer` destructor repeats the unlinking (idempotent). Helpers are torn down by `Application`'s destructor as today.
+- Signals: headless runs do not register the SIGINT/SIGTERM handlers (`m_persists_sessions` is false, `Application.cpp:1764`), so register with `Core::EventLoop::register_signal(signo, handler)` for `SIGINT, SIGTERM, SIGHUP` as `TerminalWebView::enter_terminal_modes` does: handler closes the client, unlinks the socket path and shm segment, then `Core::EventLoop::current().quit(0)`. The `ZweipunktServer` destructor repeats the unlinking (idempotent). Helpers are torn down by `Application`'s destructor as today.
 
 ### 2.9 Hints
 
-Protocol §6.1. The work is split between the UI process (`EmacsWebView.cpp`, with the
-parts without I/O in `EmacsProtocol.cpp`, unit-tested: validation, labels, parsing the
+Protocol §6.1. The work is split between the UI process (`ZweipunktWebView.cpp`, with the
+parts without I/O in `ZweipunktProtocol.cpp`, unit-tested: validation, labels, parsing the
 processes' answers and merging them with `merge_hint_answers`) and every WebContent process
 that hosts a document of the tab (`Services/WebContent/PageHints.cpp`, and the guarded
 click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
@@ -371,10 +369,10 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
 
 ### 2.10 Views
 
-`EmacsServer` holds up to `--server-max-views=N` views (1 to 64, default 16; another
+`ZweipunktServer` holds up to `--server-max-views=N` views (1 to 64, default 16; another
 number stops the server from starting), announced as `welcome.max_views`. `create_view`
 beyond that is answered with `error` echoing `request`. View ids count up from 1 and are
-never reused. Each `EmacsWebView` is a `HeadlessWebView` of its own tab, so it has its own
+never reused. Each `ZweipunktWebView` is a `HeadlessWebView` of its own tab, so it has its own
 WebContent process (Ladybird also keeps one spare process around), and its own frame
 sequence, one frame in flight, shared memory segment, viewport, zoom, focus, state,
 requests, find, hint session, console and crash handling. Request ids and the names of
@@ -398,8 +396,8 @@ announces a new one to the next client.
   frame. A view that becomes visible sends a whole frame first; a hidden one sends no
   frames. Hiding a view ends a frame it was sending in bands, and drops its segment and
   compression buffer once the client has acknowledged the frame in flight.
-- **Turns on the connection** (`EmacsFrameTurns`, unit-tested in `TestEmacsProtocol`). A
-  view asks `EmacsServer::begin_frame_turn` before it sends a frame record and ends every
+- **Turns on the connection** (`ZweipunktFrameTurns`, unit-tested in `TestZweipunktProtocol`). A
+  view asks `ZweipunktServer::begin_frame_turn` before it sends a frame record and ends every
   turn it was given with `end_frame_turn`, whether it sent a record or not. It does not
   get a turn while another view is between the bands of a frame (so bands are
   contiguous), while the transport holds 64 MiB or more that the client has yet to read
@@ -421,13 +419,13 @@ announces a new one to the next client.
   `close_view` for a view that was closed already gets no answer; one for an id that was
   never a view's gets `error`.
 - **Downloads.** `Application::default_path_for_downloaded_file` asks
-  `EmacsServer::download_directory` for the directory, the hello's or the user's
+  `ZweipunktServer::download_directory` for the directory, the hello's or the user's
   Downloads folder, with the view whose page or user asked for the download, and takes a
   free name in it. The `download` of a download names that view; one of a window
   without a view of its own (2.11) names the only view, or none when there are several.
   A directory that is not there is an `error` for that view, and nothing is saved, and
-  so is a download of a window that is not shown (`EmacsWebView::has_hidden_window`),
-  for its opener. `EmacsServer` is a `FileDownloaderObserver` and lists the downloader's
+  so is a download of a window that is not shown (`ZweipunktWebView::has_hidden_window`),
+  for its opener. `ZweipunktServer` is a `FileDownloaderObserver` and lists the downloader's
   downloads in the welcome, their URLs cut to 4 KiB (`wire_text` with a limit), so that
   the welcome stays within a record however many there are.
 - **Check:** `tools/checks/downloads.sh` (run.sh name `downloads`), on a socket server
@@ -438,13 +436,13 @@ announces a new one to the next client.
   `downloads-second.txt` (the next client finds the downloads, a directory that is not
   there, `clear_downloads`) and `downloads-third.txt` (none left); `popups-off.txt` has
   the download of a window that is not shown.
-- **Browsing history.** `EmacsServer` opens the History database of the profile as the
+- **Browsing history.** `ZweipunktServer` opens the History database of the profile as the
   Qt app does: it applies the schemas of `FaviconStore` and `HistoryStore`, whose list
   joins the favicons, after checking both; a database that cannot be opened or is from a
   newer Ladybird leaves it a store in memory, and `--disable-sql-database` a disabled
   one. `Application::clear_browsing_data` clears it through
-  `EmacsServer::remove_history_since`, as the Qt app clears its own. `EmacsWebView` overrides
-  `did_visit_page` and `did_change_visited_page_title`, which `WebContentPage` calls for
+  `ZweipunktServer::remove_history_since`, as the Qt app clears its own.
+  `ZweipunktWebView` overrides `did_visit_page` and `did_change_visited_page_title`, which `WebContentPage` calls for
   the page that shows a tab, so a window without a view of its own records nothing.
   `request_browsing_history` lists `list_entries`, leaving out URLs over 4 KiB and
   cutting titles to 1 KiB, and takes at most 2000, which keeps the answer within a
@@ -477,7 +475,7 @@ delivered again, and `on_new_web_view` gets the traversable. A link the user mid
 ctrl-clicks opens through `create_view_for_new_tab_or_window`, without a traversable and
 without needing the activation, so a handler of that click that calls `window.open` gives
 a second view. Both call
-`EmacsServer::open_view(opener, traversable)`, which makes the view through
+`ZweipunktServer::open_view(opener, traversable)`, which makes the view through
 `create_view` like `create_view` from the client, on the engine's traversable, so
 `window.opener`, the `WindowProxy` that `window.open` returns, `noopener`, named targets
 and `window.close()` are the engine's. It has the opener's viewport and `dpr`, and is
@@ -523,7 +521,7 @@ together. The default path is `$XDG_RUNTIME_DIR/zweipunkt.sock` when
 `XDG_RUNTIME_DIR` starts with `/`, and `$TMPDIR/zweipunkt-<uid>/zweipunkt.sock`
 otherwise, with `/tmp` for a `TMPDIR` that does not start with `/` (unset, empty or
 relative) and `<uid>` the numeric real user id. Trailing slashes of `XDG_RUNTIME_DIR` and
-`TMPDIR` are dropped (`EmacsTransport::default_socket_path()`).
+`TMPDIR` are dropped (`ZweipunktTransport::default_socket_path()`).
 
 Anyone may create names in `TMPDIR` or `/tmp`, so outside `XDG_RUNTIME_DIR` the socket is
 in a directory only the user can enter, in a directory where nobody else can rename it.
@@ -564,8 +562,8 @@ caller's process group:
    makes the descriptor close-on-exec and `F_SETNOSIGPIPE` where there is one, and goes on
    as a socket server in the foreground would. Its messages on the pipe end in a NUL,
    which no path or error message contains: `log PATH` once it listens and has opened the
-   log, then `ready` after `EmacsServer::create` returned, or `error Unable to start the
-   server: REASON` for an error from `initialize` or `EmacsServer::create`; then it
+   log, then `ready` after `ZweipunktServer::create` returned, or `error Unable to start the
+   server: REASON` for an error from `initialize` or `ZweipunktServer::create`; then it
    closes the pipe.
 3. The starting process exits 0 after `ready`, with `zweipunkt logs to PATH` on stderr and
    nothing on stdout. After `error` it prints the reason on stderr and exits 1. At end of
@@ -630,7 +628,7 @@ socket unit listens on `%t/zweipunkt.sock`, which is the default socket
 `SocketMode=0600`.
 
 `take_over_stdio` takes the socket where a socket server would bind
-(`EmacsTransport::take_activated_socket()`), so a server that cannot have the socket opens
+(`ZweipunktTransport::take_activated_socket()`), so a server that cannot have the socket opens
 no log:
 
 1. It reads `LISTEN_PID` and `LISTEN_FDS` and takes them, `LISTEN_FDNAMES` and
@@ -662,7 +660,7 @@ whoever made the socket, so the server neither changes its mode nor removes it o
 after the server ends systemd listens on it again. The server goes on as a socket server
 does: `zweipunkt logs to PATH` on stderr (the journal under systemd), and without
 `--server-log` the log is `zweipunkt-<pid>.log` in an absolute `XDG_RUNTIME_DIR`, else
-the one in `/tmp` (§2.6). Connections made before `EmacsServer::create` wait in the backlog,
+the one in `/tmp` (§2.6). Connections made before `ZweipunktServer::create` wait in the backlog,
 including the one that had the server started.
 
 No LaunchAgent is shipped: launchd cannot expand `$TMPDIR` in `SockPathName` and does not
@@ -697,7 +695,7 @@ responsible process for the macOS privacy checks: at startup
 `Libraries/LibWebCommon/UIEvents/KeyCode.h:17` defines `ENUMERATE_KEY_CODES` as
 `__ENUMERATE_KEY_CODE(name, ui_name, code)` (138 entries). The protocol's `key` is the
 enumerator *without* `Key_` — i.e. `#name`, not `ui_name` (which is `"!"`, `")"`, … for
-punctuation). Generate the table in `EmacsProtocol.cpp`:
+punctuation). Generate the table in `ZweipunktProtocol.cpp`:
 
 ```cpp
 static Optional<Web::UIEvents::KeyCode> key_code_from_name(StringView name)
@@ -780,16 +778,16 @@ Build with `./Meta/ladybird.py build Hub` (section 5) unless a unit test is name
 
 Files: `vcpkg.json`, `Meta/CMake/check_for_dependencies.cmake`, `Libraries/LibWebView/CMakeLists.txt`,
 `Options.h`, `Application.cpp`, `Forward.h`. Add `HeadlessMode::Server`, `--server-socket`,
-`--server-log`, the zstd dependency, empty `Emacs*.cpp` files compiled in.
+`--server-log`, the zstd dependency, empty `Zweipunkt*.cpp` files compiled in.
 Check: `./Meta/ladybird.py build` succeeds; `zweipunkt about:blank` (§5 says where it is)
 exits with a clear "not implemented" error rather than the "exactly one URL" error; `--headless=bogus` still fails as before.
 
-### T2 — `EmacsProtocol` framing, JSON, tables (medium)
+### T2 — `ZweipunktProtocol` framing, JSON, tables (medium)
 
-Files: `EmacsProtocol.h/.cpp`, plus `Tests/LibWebView/TestEmacsProtocol.cpp` (register in `Tests/LibWebView/CMakeLists.txt`, pattern of the existing tests there).
+Files: `ZweipunktProtocol.h/.cpp`, plus `Tests/LibWebView/TestZweipunktProtocol.cpp` (register in `Tests/LibWebView/CMakeLists.txt`, pattern of the existing tests there).
 
 ```cpp
-namespace WebView::EmacsProtocol {
+namespace WebView::ZweipunktProtocol {
 enum class RecordKind : u8 { Control = 1, Frame = 2 };
 struct FrameHeader { u32 seq; u32 view; u32 width; u32 height; double dpr; u32 damage_x, damage_y, damage_width, damage_height; u8 encoding; u8 flags; u16 reserved; };
 constexpr size_t frame_header_size = 44;
@@ -804,25 +802,25 @@ StringView css_cursor_name(Gfx::Cursor const&);
 ```
 
 Check: the unit test round-trips a record split across arbitrary feed boundaries, rejects
-`length == 0` and `length > 64 MiB`, maps `"Return"`→`Key_Return`, `"Bogus"`→none, modifiers `1|2|4|8`→`Mod_Shift|Mod_Ctrl|Mod_Alt|Mod_Super`, `16`→`Mod_Keypad`. Run `./Meta/ladybird.py test TestEmacsProtocol` (or `ninja -C Build/release TestEmacsProtocol && Build/release/bin/TestEmacsProtocol`).
+`length == 0` and `length > 64 MiB`, maps `"Return"`→`Key_Return`, `"Bogus"`→none, modifiers `1|2|4|8`→`Mod_Shift|Mod_Ctrl|Mod_Alt|Mod_Super`, `16`→`Mod_Keypad`. Run `ninja -C Build/release TestLibWebView && Build/release/bin/TestLibWebView --suite TestZweipunktProtocol`.
 
-### T3 — `EmacsTransport` (medium)
+### T3 — `ZweipunktTransport` (medium)
 
-Files: `EmacsTransport.h/.cpp`.
+Files: `ZweipunktTransport.h/.cpp`.
 
 ```cpp
-class EmacsTransport {
+class ZweipunktTransport {
 public:
     enum class Kind { Stdio, Socket };
     static ErrorOr<void> take_over_stdio(Kind, Optional<ByteString> const& log_path);  // 2.6
     static ByteString const& log_path();
-    static ErrorOr<NonnullOwnPtr<EmacsTransport>> create(Kind, Optional<ByteString> socket_path);
+    static ErrorOr<NonnullOwnPtr<ZweipunktTransport>> create(Kind, Optional<ByteString> socket_path);
     Function<void(JsonObject const&)> on_control;
     Function<void()> on_client_connected;   // a new (or replacing) client; server resets handshake state
     Function<void()> on_client_disconnected;
     bool has_client() const;
     void send_control(JsonObject const&);
-    void send_record(EmacsProtocol::RecordKind, ReadonlyBytes payload);
+    void send_record(ZweipunktProtocol::RecordKind, ReadonlyBytes payload);
     void send_frame(ByteBuffer&& record_already_framed);  // avoids copying pixels twice
     void disconnect_client();
     void shutdown();  // close everything, unlink socket
@@ -835,23 +833,23 @@ T4's stub that answers `hello` with `welcome{views:[]}` and `ping` with `pong`:
 `printf` a hand-built record from Python (`struct.pack('<IB', len(p) + 1, 1) + p`) into the
 process and see `welcome` come back on stdout while the log file receives Ladybird's stderr.
 
-### T4 — `EmacsServer` handshake and view-less commands (medium)
+### T4 — `ZweipunktServer` handshake and view-less commands (medium)
 
-Files: `EmacsWebView.h/.cpp` (server part), `Application.cpp/h` execute branch.
+Files: `ZweipunktWebView.h/.cpp` (server part), `Application.cpp/h` execute branch.
 
 ```cpp
-class EmacsServer {
+class ZweipunktServer {
 public:
-    static ErrorOr<NonnullOwnPtr<EmacsServer>> create(Core::AnonymousBuffer theme, BrowserOptions const&);
-    ~EmacsServer();  // unlink socket + shm
+    static ErrorOr<NonnullOwnPtr<ZweipunktServer>> create(Core::AnonymousBuffer theme, BrowserOptions const&);
+    ~ZweipunktServer();  // unlink socket + shm
 private:
     void handle_control(JsonObject const&);
     void handle_hello(JsonObject const&);
     void send_welcome();  // protocol, server string from Application version, host {hostname via ::gethostname, platform}, log path
     void send_error(u32 view, String message);
     void create_view(Web::DevicePixelSize, double dpr, Optional<URL::URL>);
-    NonnullOwnPtr<EmacsTransport> m_transport;
-    OwnPtr<EmacsWebView> m_view;
+    NonnullOwnPtr<ZweipunktTransport> m_transport;
+    OwnPtr<ZweipunktWebView> m_view;
     Core::AnonymousBuffer m_theme;
     struct ClientState { bool hello_done; bool wants_zstd; bool wants_shm; Web::DevicePixelSize viewport; double dpr; } m_client;
     Vector<int> m_signal_handler_ids;
@@ -862,14 +860,14 @@ Check: Python client (T9, `--no-view`) connects over stdio and over `--server-so
 gets `welcome` with `views:[]`, `ping`→`pong`; a second socket client gets `welcome` and the
 first reads `replaced` then EOF; `kill -TERM` removes `/tmp/l.sock`; `ls -l` shows mode 0600.
 
-### T5 — `EmacsWebView`: view creation, state, frames raw (large)
+### T5 — `ZweipunktWebView`: view creation, state, frames raw (large)
 
-Files: `EmacsWebView.h/.cpp`, `EmacsFrameEncoder.h/.cpp` (raw path only).
+Files: `ZweipunktWebView.h/.cpp`, `ZweipunktFrameEncoder.h/.cpp` (raw path only).
 
 ```cpp
-class WEBVIEW_API EmacsWebView final : public HeadlessWebView {
+class WEBVIEW_API ZweipunktWebView final : public HeadlessWebView {
 public:
-    static NonnullOwnPtr<EmacsWebView> create(Core::AnonymousBuffer theme, Web::DevicePixelSize, double dpr, EmacsServer&);
+    static NonnullOwnPtr<ZweipunktWebView> create(Core::AnonymousBuffer theme, Web::DevicePixelSize, double dpr, ZweipunktServer&);
     void set_viewport(Web::DevicePixelSize, double dpr);
     void client_changed();            // reset in-flight, force full frame
     void handle_frame_ack(u32 seq);
@@ -878,7 +876,7 @@ public:
     void handle_mouse(JsonObject const&); void handle_key(JsonObject const&); void handle_text(JsonObject const&);
     void handle_dialog_closed(JsonObject const&); /* …one per *_closed… */
 private:
-    EmacsWebView(Core::AnonymousBuffer, Web::DevicePixelSize, double dpr, EmacsServer&);
+    ZweipunktWebView(Core::AnonymousBuffer, Web::DevicePixelSize, double dpr, ZweipunktServer&);
     virtual void did_accept_presented_backing_store(i32, Gfx::IntRect) override;
     virtual void did_change_state() override { send_state(); }
     virtual void update_zoom() override { HeadlessWebView::update_zoom(); send_state(); }
@@ -900,7 +898,7 @@ shows the page. `--viewport 800x600@1` then `--resize 1200x800@2` yields a frame
 
 ### T6 — Input (medium)
 
-Files: `EmacsWebView.cpp`. Section 3.
+Files: `ZweipunktWebView.cpp`. Section 3.
 
 Check: load `data:text/html,<input id=i autofocus><script>i.oninput=()=>document.title=i.value</script>`,
 send `key` down/up for `H`, `I` with code points → `state.title == "hi"`; `text "é"` appends;
@@ -910,13 +908,13 @@ send `key` down/up for `H`, `I` with code points → `state.title == "hi"`; `tex
 
 ### T7 — zstd and shm encodings (medium)
 
-Files: `EmacsFrameEncoder.cpp` (zstd: one `ZSTD_CCtx*` per encoder, `ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, 1)`, `ZSTD_compress2` into a buffer of `ZSTD_compressBound(n)`), `EmacsSharedFrameBuffer` (2.5), negotiation in `EmacsServer::handle_hello`.
+Files: `ZweipunktFrameEncoder.cpp` (zstd: one `ZSTD_CCtx*` per encoder, `ZSTD_CCtx_setParameter(ctx, ZSTD_c_compressionLevel, 1)`, `ZSTD_compress2` into a buffer of `ZSTD_compressBound(n)`), `ZweipunktSharedFrameBuffer` (2.5), negotiation in `ZweipunktServer::handle_hello`.
 
 Check: client with `--encodings zstd,raw` decodes every frame to identical pixels as `--encodings raw` (compare two PNGs of the same `data:` page). Client with `--shm` on the same machine maps `/dev/shm/<name>` (Linux) or `shm_open` via `posix_ipc`/ctypes (macOS) and produces the same PNG; after `--resize` to a larger viewport a `shm` control message arrives before the next frame.
 
 ### T8 — Dialogs, pickers, context menu, permissions, external URLs (medium)
 
-Files: `EmacsWebView.cpp`.
+Files: `ZweipunktWebView.cpp`.
 
 Check with `data:` pages: `alert(1)` → `dialog kind=alert`, `dialog_closed` unblocks (title changes afterwards); `confirm()`/`prompt()` return the client's values (reflect them in `document.title`); `<select>` clicked → `select` message, `select_closed` changes the value; `<input type=file>` click → `file_picker`, `file_picker_closed {paths:[...]}` sets `files.length`; right click → `context_menu`; `navigator.geolocation.getCurrentPosition` → `permission`, `permission_closed` with `outcome:"deny"` → error callback in page; `window.onbeforeunload` + `load` → `dialog kind=beforeunload`.
 
@@ -961,7 +959,7 @@ plus `clang lld zstd rustup patchelf python3-pip`, `rustup toolchain install 1.9
 ./Meta/ladybird.py build            # everything, first time (vcpkg bootstraps, long)
 ./Meta/ladybird.py build Hub        # the headless process (links LibWebView)
 ninja -C Build/release Hub ladybird # equivalent
-Build/release/bin/TestLibWebView --suite TestEmacsProtocol
+Build/release/bin/TestLibWebView --suite TestZweipunktProtocol
 ```
 
 Run (`zweipunkt`, `UI/Zweipunkt/main.cpp`, `execv`s the hub, `ladybird-hub`, with `--headless=server` before its own arguments):
@@ -1044,7 +1042,7 @@ should be resolved in the protocol file.
 6. **Permissions** (§7): Ladybird distinguishes `AllowAlways`/`AllowOnce`/`Block`/`Dismissed`; `"granted"` should become `"granted_once"` and `"granted_always"` (or add `persist:bool`). Add server → client `permission_cancelled {view,id}` for `on_cancel_permission_prompt` (page navigated away). The `name` values are `geolocation`, `microphone`, `notifications` (`Web::Permissions::to_string`).
 7. **Prompt default text updates** (§7): `on_request_set_prompt_text` can change the default while a prompt is open (WebDriver). Either add `dialog_update {view,id,default}` or state that it is ignored.
 8. **`edit` op `cut`** (§6): `cut_selected_text()` returns the cut text through a promise; since Emacs owns the clipboard the server must hand it back. Reuse `selection {view, request:null, text}` or add `cut_text`.
-9. **Popups / `view_created` with `opener`** (§3): `on_new_web_view` must return a window handle synchronously, and `HeadlessWebView` creates a hidden child view for it. v1 cannot show it; specify that the server may send `error {message:"popup not shown"}` and that `view_created` for popups is v2 (requires an `EmacsWebView` child factory).
+9. **Popups / `view_created` with `opener`** (§3): `on_new_web_view` must return a window handle synchronously, and `HeadlessWebView` creates a hidden child view for it. v1 cannot show it; specify that the server may send `error {message:"popup not shown"}` and that `view_created` for popups is v2 (requires a `ZweipunktWebView` child factory).
 10. **shm segment lifetime** (§2, §4): the name is only in `welcome`, but macOS cannot grow a POSIX shm object (`ftruncate` once) and limits names to 31 bytes, so a bigger viewport needs a new segment. Add server → client `{"type":"shm","name":"/ladybird-123-2","size":N}` (client remaps, acks nothing) and state that a frame with encoding 2 refers to the most recent `shm` message. Also say that `shm:true` in `hello` is only honoured for stdio/socket transports.
 11. **Record size limit vs. raw frames** (§1, §4): a raw 8K frame (132 MiB) exceeds 64 MiB. Specify that the server splits a damage rect into horizontal bands, each a frame record with its own `seq`, and that the client acks each.
 12. **Additive `welcome` fields**: `log` (server log path) and `version` of the engine are useful; `views[].dpr` and `views[].width/height` too, so a reconnecting client can size its canvas before the first frame.

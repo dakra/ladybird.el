@@ -14,8 +14,8 @@ replacement for `xwidget-webkit`. Three processes/components:
  ┌──────────────────────────────┐   stdio /     ┌───────────────────────────────────┐
  │ ladybird.el  (mode, UI, keys)  │  unix socket  │ ladybird-hub --headless=server    │
  │ ladybird-conn.el (transport)   │◄────────────►│  Hub in-process (headless mode)    │
- │ ladybird-module (Zig, native)  │   records     │  EmacsWebView : HeadlessWebView   │
- │   parses records, zstd,      │               │  EmacsTransport / EmacsProtocol   │
+ │ ladybird-module (Zig, native)  │   records     │  ZweipunktWebView                 │
+ │   parses records, zstd,      │               │  ZweipunktTransport, *Protocol    │
  │   writes canvas_data pixels  │   (shm when   │  → Compositor, WebContent, …      │
  └──────────────────────────────┘    local)     └───────────────────────────────────┘
 ```
@@ -76,14 +76,14 @@ Repo layout (created by the first tasks of 03 and 04):
   build.zig build.zig.zon Makefile README.org
 ```
 
-Ladybird changes stay in the Ladybird tree (`Libraries/LibWebView/Emacs*.{h,cpp}`,
+Ladybird changes stay in the Ladybird tree (`Libraries/LibWebView/Zweipunkt*.{h,cpp}`,
 `Options.h`, `Application.cpp`, CMake, `vcpkg.json`), on the `zweipunkt` branch.
 
 ## 4. Work packages
 
 | WP | Plan | Scope | Estimate (from the plan) |
 | --- | --- | --- | --- |
-| **S** server | `02` | `EmacsWebView`, `EmacsProtocol`, `EmacsTransport` (stdio + Unix socket), raw/zstd/shm frames with one-in-flight flow control, input mapping, state events, dialogs, Python test client | ~2.9 k lines C++/Python, ~10 days |
+| **S** server | `02` | `ZweipunktWebView`, `ZweipunktProtocol`, `ZweipunktTransport` (stdio + Unix socket), raw/zstd/shm frames with one-in-flight flow control, input mapping, state events, dialogs, Python test client | ~2.9 k lines C++/Python, ~10 days |
 | **M** module | `03` | Zig module reusing ghostel's `emacs.zig`: record parser, frame header, per-view backing store, raw/zstd/shm decode, canvas paint, coalesced `canvas-refresh`, test accessors, fixture generator | ~1.5 k Zig + 0.6 k Elisp tests, ~8.5 days incl. the NS HiDPI check |
 | **E** elisp | `04` | transports and redial, major mode with one canvas per buffer, viewport sizing, mouse/wheel/key translation, insert mode, dialogs/pickers/context menu, find, history, zoom, `browse-url`, mock server, elate scenarios, README | ~2.6 k Elisp + 450 Python + 1 k tests |
 | **T** tooling | `05` | the shared Python protocol module, fixture formula, integration checkpoints, CI | small, mostly folded into S/M/E tasks |
@@ -177,7 +177,7 @@ then does I3–I5 with all three components, or the owner does.
 | --- | --- | --- |
 | NS ignores `:scale` on a canvas (confirmed, 03 §7 T0 result) | blurry Retina rendering until Emacs is patched | `plans/emacs-canvas-ns-transform.patch` (`nsimage.m`; works in emacs-plus@32, 03 §7); an unpatched Emacs gets dpr 1 |
 | NS canvas refresh costs 34 ms at 1600×1000 and 84 ms at 3200×2000 (03 §7) | 12 fps at Retina size even with the patch | throttle refreshes from Lisp; an Emacs patch that writes the NS bitmap planes directly |
-| Ladybird internals move weekly (`TerminalWebView` is one day old) | rebases of the `zweipunkt` branch | keep `Emacs*` files self-contained, touch `Application.cpp` minimally; consider upstreaming the mode |
+| Ladybird internals move weekly (`TerminalWebView` is one day old) | rebases of the `zweipunkt` branch | keep `Zweipunkt*` files self-contained, touch `Application.cpp` minimally; consider upstreaming the mode |
 | Bandwidth on remote links while scrolling | a few fps over WAN | damage rects + zstd + one-in-flight already in v1; video codec is v2 |
 | Unix-socket 8 KiB reads on macOS | slow local frames over `--server-socket` | stdio or shm locally; socket only for detach/attach and ssh |
 | Emacs key model (no key-up, modifiers) | pages that rely on key-up timing | synthesized up after down, as the terminal frontend does |
