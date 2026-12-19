@@ -456,9 +456,14 @@ Mirror ghostel-module-install.el (`/Users/daniel/.emacs.d/lib/ghostel/lisp/ghost
 file, resolved via `locate-library`), `defconst ladybird--minimum-module-version`, sidecar
 `ladybird-module.version` read **before** `module-load` (refuse a stale module without mapping
 it), `(concat "ladybird-module" module-file-suffix)`, `(module-load path)`, then
-`(ladybird-module-version)` compared with `version<`. Loader never prompts or downloads at load
-time; `ladybird-module-compile` (interactive) runs `zig build --prefix DIR …` with
-`compilation-start` — download of prebuilt binaries is out of scope for v1. Platforms:
+`(ladybird-module-version)` compared with `version<`. Loading the package never prompts,
+downloads or builds. A command that needs the module does as `ladybird-module-auto-install`
+(`ask`, `download`, `build`, nil) says: `ladybird-download-module` fetches
+`ladybird-module-ARCH-OS` with the module suffix and `SHA256SUMS` from the release `vVERSION`
+of `dakra/ladybird.el`, VERSION being `ladybird--minimum-module-version`;
+`ladybird-build-module` runs `zig build --prefix DIR …`. The job `release` of
+`.github/workflows/ci.yml` makes the release for a tag, which must be the version of the
+package and of the module. Platforms:
 macOS arm64/x86_64 (`-Dtarget=x86_64-macos` for the cross build), Linux x86_64/aarch64
 (`-Dtarget=x86_64-linux-gnu.2.35`, `aarch64-linux-gnu.2.35`, as ghostel CI
 `.github/workflows/ci.yml:191-207`). Windows: not in v1 (no shm; stdio works but untested).
@@ -563,8 +568,8 @@ feed `shm.ladybird`, status `painted`, pixels correct; feed again after `set-shm
 `-Dcpu=baseline` vs native, `ZSTD_DISABLE_ASM` on x86_64, scratch reuse, `should_quit`
 frequency (every 8 records). Record numbers in this file (§6).
 
-**T8 — Loader polish and docs (½ day).** `ladybird-module-compile`, version mismatch warning,
-README section "Building the native module" (Zig 0.17.1, `make build`, `EMACS_INCLUDE_DIR`),
+**T8 — Loader polish and docs (½ day).** `ladybird-build-module`, version mismatch warning,
+README section "The native module" (Zig 0.17.1, `make build`, `EMACS_INCLUDE_DIR`),
 `.github/workflows` job matrix for the four targets producing `ladybird-module-<arch>-<os>.*`
 + sidecar (copy ghostel's `build-native` job, drop Android/Windows/FreeBSD).
 

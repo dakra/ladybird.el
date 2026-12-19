@@ -62,7 +62,7 @@
 ;;; Module and sessions
 
 (ert-deftest ladybird-test-version ()
-  (should (equal (ladybird-module-version) "0.2.0"))
+  (should (equal (ladybird-module-version) ladybird--minimum-module-version))
   (should (equal (ladybird-module-version)
                  (ladybird--module-sidecar-version (ladybird--module-directory)))))
 

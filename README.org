@@ -58,7 +58,7 @@ the server's machine) and profiles.
 * Requirements
 
 - Emacs 32 with canvas images and dynamic modules.
-- The native module, built with Zig 0.17 (=make build=).
+- The native module, downloaded or built with Zig 0.17 (see [[*The native module][below]]).
 - A server: =zweipunkt=, built from [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see Building), or the mock server, which needs Python 3.11 or later.
 
 * Building
@@ -67,18 +67,35 @@ the server's machine) and profiles.
 
 #+begin_src sh
 git clone https://github.com/dakra/ladybird.el
-cd ladybird.el
-make build      # ladybird-module.dylib or .so next to the Makefile
-make test       # Zig tests, module tests in Emacs, ERT tests of the package
 #+end_src
 
-Put =lisp/= on the =load-path=.  The module is looked for next to the Lisp files and in
-the directory above them; =ladybird-module-directory= names another place.
+Put =lisp/= on the =load-path=.
 
 #+begin_src emacs-lisp
 (add-to-list 'load-path "/path/to/ladybird.el/lisp")
 (require 'ladybird)
 #+end_src
+
+** The native module
+
+The first command that needs the module asks whether to download or to build it when it is
+missing or older than the package needs; =ladybird-module-auto-install= set to =download=
+or =build= does it without asking, nil leaves it to you.  Loading the package and batch
+Emacs never ask.  Two commands do it at any time:
+
+- =M-x ladybird-download-module= takes the module from the [[https://github.com/dakra/ladybird.el/releases][release]] of the package and compares
+  it with the release's SHA-256 checksums.  There are modules for macOS 15 or later and for
+  Linux with glibc 2.35 or later, on x86_64 and aarch64.  =gh attestation verify FILE --repo
+  dakra/ladybird.el= tells whether a module comes from the workflow of this repository.
+- =M-x ladybird-build-module= builds it with Zig 0.17, as =make build= does in the checkout.
+  Emacs waits for the build.
+
+A module that is loaded already stays in use until Emacs starts again.
+
+The module is looked for next to the Lisp files and in the directory above them.  The
+commands put it where one is already, else next to its source, =build.zig=, and without
+that next to the Lisp files.  =ladybird-module-directory= names another place, such as one
+that the package manager does not delete with an old version of the package.
 
 ** The server
 
@@ -177,7 +194,7 @@ afterwards, it fails with the last line the start wrote to standard error; with 
 listening there already it says so and starts none.  =ladybird-autostart-server= set to
 =t= starts the server without asking; in batch Emacs =ask= counts as nil.  With it set to
 nil, or with no for an answer, the local server runs over standard input and output (see
-below).  Without =ladybird-program= or the native module nothing is asked or started.
+below).  Without =ladybird-program= or the native module no server is offered or started.
 
 A server on the default socket is found without configuration, with shared memory, and is
 dialled again like any socket when its connection is lost.  Quit Emacs and it keeps
@@ -1355,6 +1372,7 @@ Elsewhere the default is nil.
 | =ladybird-autostart-server=         | =ask=              | start a server on the default socket: t, =ask=, nil |
 | =ladybird-home-url=                 | ="about:blank"=    | URL of =ladybird= without one                       |
 | =ladybird-module-directory=         | nil                | where the native module is                        |
+| =ladybird-module-auto-install=      | =ask=              | how a command installs the missing module: =ask=, =download=, =build=, nil |
 | =ladybird-device-pixel-ratio=       | 1.0 on macOS, else nil | see above                                     |
 | =ladybird-resize-delay=             | 0.05               | seconds a window change waits before the resize   |
 | =ladybird-track-hover=              | t                  | send mouse movement with no button held           |

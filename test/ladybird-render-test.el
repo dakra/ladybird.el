@@ -4033,15 +4033,23 @@ with Emacs" (ladybird-default-socket)))))
           (mapc #'kill-buffer (ladybird--buffers)))))))
 
 (ert-deftest ladybird-render-test-autostart-no-module ()
-  ;; Without the module nothing is asked or started.
+  ;; Without the module, which a command offers to install once, nothing
+  ;; is asked or started.
   (ladybird-render-test-autostart
     (setq answer t)
-    (cl-letf (((symbol-function 'ladybird--module-available-p) #'ignore)
-              ((symbol-function 'ladybird--ensure-module) #'ignore)
-              ((symbol-function 'completing-read) (lambda (&rest _) "local")))
-      (should (equal (cadr (should-error (ladybird "mock://one") :type 'user-error))
-                     "The ladybird-module is not loaded"))
-      (should-error (call-interactively #'ladybird-connect) :type 'user-error))
+    (let ((offers nil))
+      (cl-letf (((symbol-function 'ladybird--module-available-p) #'ignore)
+                ((symbol-function 'ladybird-load-module)
+                 (lambda (&optional install) (push install offers) nil))
+                ((symbol-function 'completing-read) (lambda (&rest _) "local")))
+        (dolist (command (list (lambda () (ladybird "mock://one"))
+                               (lambda () (call-interactively #'ladybird))
+                               (lambda () (call-interactively #'ladybird-connect))
+                               (lambda () (call-interactively #'ladybird-attach))))
+          (should (equal (should-error (funcall command) :type 'user-error)
+                         '(user-error "The ladybird-module is not loaded")))
+          (should (equal offers '(t)))
+          (setq offers nil))))
     (should-not asked)
     (should (= started 0))))
 

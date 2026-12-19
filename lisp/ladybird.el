@@ -300,10 +300,14 @@ has them set for a selected page window or a drag; else nil.")
 ;;; Module
 
 (defun ladybird--ensure-module ()
-  "Load the native module unless its functions are defined."
-  (unless (ladybird--module-available-p)
-    (when (fboundp 'ladybird-load-module)
-      (ladybird-load-module))))
+  "Load the native module unless its functions are defined.
+A module that is missing is installed first as
+`ladybird-module-auto-install' says.  Signal a `user-error' when there
+is none afterwards."
+  (unless (or (ladybird--module-available-p)
+              (and (fboundp 'ladybird-load-module)
+                   (ladybird-load-module t)))
+    (user-error "The ladybird-module is not loaded")))
 
 
 ;;; Buffers and views
@@ -2347,20 +2351,18 @@ such as a host of `ladybird-hosts' with the endpoint \"local\", is open."
 HOST is a (LABEL ENDPOINT...) list.  HOST of `ladybird--new-stdio-host-p'
 is replaced as `ladybird-autostart-server' says; when it is not, the
 echo area says that its pages end with Emacs, unless QUIET is non-nil.
-Signal an error, before asking or starting anything, when the native
+Signal an error, before offering or starting a server, when the native
 module is not loaded."
-  (cond
-   ((not (ladybird--new-stdio-host-p host)) host)
-   ((progn (ladybird--ensure-module)
-           (not (ladybird--module-available-p)))
-    (user-error "The ladybird-module is not loaded"))
-   ((and ladybird-autostart-server
-         (or (eq ladybird-autostart-server t)
-             ;; Batch Emacs has nobody to answer.
-             (and (not noninteractive)
-                  (y-or-n-p "No Ladybird server is running.  Start one? "))))
-    (list nil (list :kind 'unix :path (ladybird-start-server))))
-   (t (unless quiet
+  (if (not (ladybird--new-stdio-host-p host))
+      host
+    (ladybird--ensure-module)
+    (if (and ladybird-autostart-server
+             (or (eq ladybird-autostart-server t)
+                 ;; Batch Emacs has nobody to answer.
+                 (and (not noninteractive)
+                      (y-or-n-p "No Ladybird server is running.  Start one? "))))
+        (list nil (list :kind 'unix :path (ladybird-start-server)))
+      (unless quiet
         (message "ladybird: no server on %s; pages end with Emacs"
                  (ladybird-default-socket)))
       host)))
@@ -2424,8 +2426,6 @@ HOST is a (LABEL ENDPOINT...) list.  The buffer is shown as
 many pages as it can and holds only one loads URL in it; one that
 holds more is refused with a `user-error'."
   (ladybird--ensure-module)
-  (unless (ladybird--module-available-p)
-    (user-error "The ladybird-module is not loaded"))
   (let* ((conn (ladybird--find-conn host))
          (full (and (ladybird--ready-p conn)
                     (>= (ladybird--view-count conn) (ladybird--max-views conn))))
@@ -2939,8 +2939,6 @@ attach, closes again unless it had page buffers before."
                           (let ((ladybird-autostart-server nil))
                             (ladybird--read-host nil t)))))
   (ladybird--ensure-module)
-  (unless (ladybird--module-available-p)
-    (user-error "The ladybird-module is not loaded"))
   (let* ((host (cond ((consp host) host)
                      (host (ladybird--host host t))
                      ((and (derived-mode-p 'ladybird-mode) ladybird--host))

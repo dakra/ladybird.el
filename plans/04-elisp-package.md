@@ -196,7 +196,7 @@ started by `ladybird-start-server` (an async process waited on with
 sentinel deletes the stderr pipe and reports the outcome; an exit status other than 0 is
 an error with the last line of the stderr this start wrote, collected by its own filter,
 unless a server accepts connections on the socket afterwards) replaces it with the default
-socket. Without the native module it signals an error before asking or starting anything;
+socket. Without the native module it signals an error before offering or starting a server;
 in batch Emacs `ask` counts as `nil`. `shm` in `hello` is `t`
 only for kind `local` and `unix`; `ssh`, `tcp`, `tls` send `false`. A `unix` endpoint may
 be an `ssh -L` forward, so a failing `ladybird-module-set-shm` (or a mapped size below the
