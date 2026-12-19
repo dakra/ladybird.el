@@ -229,6 +229,7 @@ On standard input a message needs no quoting for the shell:
 """
 
 import argparse
+import glob
 import hashlib
 import http.client
 import io
@@ -424,8 +425,21 @@ def fetch(name):
         return answer.read()
 
 
+def delete_killed_installations():
+    """Delete what installations left that were killed while they unpacked.
+    One that runs needs its directory for seconds, so those older than an hour are deleted."""
+    for directory in glob.glob(os.path.join(glob.escape(servers_directory()), "new-*")):
+        try:
+            age = time.time() - os.path.getmtime(directory)
+        except OSError:
+            continue
+        if age > 3600:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
 def install_server():
     """Install the server of SERVER_VERSION unless it or a newer one is, and print the path of its program."""
+    delete_killed_installations()
     installed = newest_installed()
     if installed and version_key(installed) >= version_key(SERVER_VERSION):
         print(installed_program(installed))

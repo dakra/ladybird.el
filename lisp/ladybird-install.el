@@ -89,9 +89,22 @@ It gets there only after its program has run."
                  (signal (car err) (cdr err))))))
         (delete-directory new t)))))
 
+(defun ladybird--delete-killed-installations ()
+  "Delete what installations left that were killed while they unpacked.
+One that runs needs its directory for seconds, so those older than an
+hour are deleted."
+  (let ((parent (ladybird--server-directory)))
+    (when (file-directory-p parent)
+      (dolist (directory (directory-files parent t "\\`new-"))
+        (when (time-less-p 3600 (time-since (file-attribute-modification-time
+                                             (file-attributes directory))))
+          (ignore-errors
+            (delete-directory directory t)))))))
+
 (defun ladybird--install-server (version)
   "Install VERSION of the server unless it or a newer one is installed.
 Then do as `ladybird--retire-servers' does."
+  (ladybird--delete-killed-installations)
   (let* ((installed (car (ladybird--installed-servers)))
          (new (or (null installed) (version< installed version))))
     (when new

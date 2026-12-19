@@ -321,7 +321,11 @@ try:
         with open(mock) as script:
             release(releases, wanted, script.read().replace("exec ", '[ "$1" = --version ] && exit 0\nexec '))
         program = os.path.join(directory, wanted, "bin", "zweipunkt")
-        assert installing(control) == program and os.listdir(directory) == [wanted]
+        run, during = subprocess.run, []
+        with unittest.mock.patch.object(subprocess, "run", side_effect=lambda *arguments, **options: (
+                during.extend(os.listdir(directory)) or run(*arguments, **options))):
+            assert installing(control) == program and os.listdir(directory) == [wanted]
+        assert len(during) == 1 and during[0].startswith("new-"), during
         assert os.stat(directory).st_mode & 0o777 == 0o700
         # One that is installed while this one downloads is as good, and an older one stays.
         os.rename(os.path.join(directory, wanted), os.path.join(directory, "0.0.1"))
@@ -345,6 +349,14 @@ try:
         # What is installed is not downloaded again, and comes before the one in PATH, but after LADYBIRD.
         shutil.rmtree(releases)
         assert serving(empty, "--install-server") == (0, program, "")
+        # What a killed installation left goes, and what a running one has stays, as do the profiles of the server.
+        for name, minutes in (("new-old", 70), ("new-young", 50), ("Profiles", 70)):
+            os.makedirs(os.path.join(directory, name, "bin"))
+            os.utime(os.path.join(directory, name), (time.time() - 60 * minutes,) * 2)
+        assert installing(control) == program
+        assert sorted(os.listdir(directory)) == ["0.0.1", wanted, "Profiles", "new-young"], os.listdir(directory)
+        for name in ("Profiles", "new-young"):
+            shutil.rmtree(os.path.join(directory, name))
         with open(os.path.join(empty, "zweipunkt"), "w") as file:
             file.write("#!/bin/sh\nexit 1\n")
         os.chmod(file.name, 0o755)

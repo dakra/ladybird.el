@@ -1996,6 +1996,17 @@ or a function of the question."
       (ladybird-install)
       (should-not fetched)
       (should-not asked)
+      ;; What a killed installation left goes, and what a running one has
+      ;; stays, as do the profiles of the server.
+      (pcase-dolist (`(,name . ,minutes) '(("new-old" . 70) ("new-young" . 50)
+                                           ("Profiles" . 70)))
+        (let ((new (expand-file-name name directory)))
+          (make-directory (expand-file-name "bin" new) t)
+          (set-file-times new (time-subtract nil (* 60 minutes)))))
+      (ladybird-install)
+      (should (equal (funcall files) (list version "Profiles" "new-young")))
+      (dolist (name '("Profiles" "new-young"))
+        (delete-directory (expand-file-name name directory) t))
       ;; There is no release for every system.
       (cl-letf (((symbol-function 'ladybird--module-platform)
                  (lambda () "x86_64-macos")))
@@ -2010,6 +2021,7 @@ or a function of the question."
                   (lambda (program &rest arguments)
                     (apply run program arguments)
                     (when (equal arguments '("--version"))
+                      (should (string-prefix-p "new-" (car (funcall files))))
                       (funcall install version)))))
         (ladybird-install)
         (should (equal (funcall files) (list version))))

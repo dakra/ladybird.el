@@ -116,6 +116,9 @@ The newest version there is the local server, before a =zweipunkt= in =PATH=;
 or later on arm64 and for Linux with glibc 2.39 or later on x86_64, where pages over https
 need the certificates of the system (=ca-certificates= on Debian and Ubuntu).
 
+An installation that is killed can leave a directory =new-...= there.  The next installation
+that runs an hour or more later deletes it.
+
 =M-x ladybird-update= looks for a newer release on GitHub and asks before it installs it.
 When Emacs connects to a server that is older than the package is made for, it says so, once
 for each host and version, and offers to update the local one.  After an installation a
