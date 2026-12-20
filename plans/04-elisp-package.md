@@ -561,6 +561,14 @@ pages the server has. Closing the last page of a socket connection says that the
 keeps running, with how many pages it kept; the protocol has no message that stops a
 server.
 
+A view to close is in the connection's `closing` from the `close_view` until its
+`view_closed`; after a welcome that still lists it the `close_view` is sent again. A
+socket connection without page buffers lingers (`ladybird--linger`) for a second, or
+until the `view_closed` that leaves `closing` and `creating` empty, so that the server
+hears of every page of several killed at once; a view made for a buffer killed meanwhile
+is closed as it arrives. Only views, live buffers in `creating` and `closing` keep a lost
+connection dialling.
+
 Views opened by pages (protocol §3.1): the hello says `"popups": true`. A `view_created`
 with `opener` answers no request; `ladybird--page-opened` makes a buffer for the view
 on the opener's connection and host (`ladybird--make-view-buffer`), records the opener's

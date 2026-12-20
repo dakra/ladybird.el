@@ -6944,11 +6944,11 @@ running until it is stopped where it runs")))
       (should (equal (ladybird-test-sent "close_view")
                      '(((type . "close_view") (view . 2)))))
       (should (equal (ladybird--buffers conn) (list buffer)))
-      (should-not (ladybird--conn-closing conn))
       (should-not (gethash 2 (ladybird--conn-views conn)))
-      ;; The server's confirmation changes nothing.
+      (should (equal (ladybird--conn-closing conn) '(2)))
       (ladybird-test-receive conn '((type . "view_closed") (view . 2)
                                     (reason . "client")))
+      (should-not (ladybird--conn-closing conn))
       (should (buffer-live-p buffer))
       (should (ladybird--ready-p conn))
       ;; The last buffer killed while down: the connection is dialled
@@ -7012,11 +7012,184 @@ running until it is stopped where it runs")))
            (page (ladybird--make-view-buffer other 1 "mock://o")))
       (cl-letf (((symbol-function 'process-type) (lambda (_) 'network)))
         (kill-buffer page))
+      ;; Each thing written gets its second.
+      (let ((timer (ladybird--conn-lingering other)))
+        (ladybird--linger other)
+        (should-not (memq timer timer-list)))
       (let ((timer (ladybird--conn-lingering other))
             (again (ladybird--make-view-buffer other 2 "mock://again")))
         (timer-event-handler timer)
         (should (memq other ladybird--conns))
         (kill-buffer again)))))
+
+(ert-deftest ladybird-render-test-linger-for-every-view ()
+  ;; The connection waits until the server has closed the last page of
+  ;; several killed at once, also when the last one killed stays open.
+  (dolist (ladybird-test-keep '(nil t))
+    (ladybird-render-test-with-view
+      (let ((second (ladybird--make-view-buffer conn 2 "mock://2"))
+            (third (ladybird--make-view-buffer conn 3 "mock://3")))
+        (cl-letf (((symbol-function 'process-type) (lambda (_) 'network)))
+          (kill-buffer second)
+          (kill-buffer third)
+          (let ((ladybird-keep-view-on-kill ladybird-test-keep))
+            (kill-buffer buffer))
+          (ladybird-test-receive conn '((type . "view_closed") (view . 2)
+                                        (reason . "client")))
+          (should (memq conn ladybird--conns))
+          (should (timerp (ladybird--conn-lingering conn)))
+          (unless ladybird-test-keep
+            (ladybird-test-receive conn '((type . "view_closed") (view . 1)
+                                          (reason . "client")))
+            (should (memq conn ladybird--conns)))
+          (ladybird-test-receive conn '((type . "view_closed") (view . 3)
+                                        (reason . "client")))
+          (should-not ladybird--conns))))))
+
+(ert-deftest ladybird-render-test-kill-while-creating ()
+  ;; A page whose buffer is killed before its view is there is closed
+  ;; once it is, and the connection waits for that.
+  (ladybird-render-test-with-view
+    (let ((new (ladybird--make-view-buffer conn nil "mock://2"))
+          request)
+      (with-current-buffer new
+        (ladybird--create-view))
+      (setq request (alist-get 'request (car (ladybird-test-sent "create_view"))))
+      (cl-letf (((symbol-function 'process-type) (lambda (_) 'network)))
+        (kill-buffer buffer)
+        (kill-buffer new)
+        (ladybird-test-receive conn '((type . "view_closed") (view . 1)
+                                      (reason . "client")))
+        (should (memq conn ladybird--conns))
+        (setq ladybird-test-sent nil)
+        (ladybird-test-receive conn `((type . "view_created") (view . 2)
+                                      (request . ,request)))
+        (should (equal (ladybird-test-sent)
+                       '(((type . "close_view") (view . 2)))))
+        (should (memq conn ladybird--conns))
+        (ladybird-test-receive conn '((type . "view_closed") (view . 2)
+                                      (reason . "client")))
+        (should-not ladybird--conns)))))
+
+(ert-deftest ladybird-render-test-lost-while-closing ()
+  ;; A page that the server has not closed when the connection is lost is
+  ;; closed when it is back; it does not keep the user from detaching.
+  (ladybird-render-test-with-view
+    (kill-buffer (ladybird--make-view-buffer conn 2 "mock://2"))
+    (ladybird--drop conn)
+    (ladybird-test-run-timer (ladybird--conn-timer conn))
+    (setq ladybird-test-sent nil)
+    (ladybird-test-receive conn (ladybird-test-welcome
+                                 '(((view . 1) (url . "mock://one"))
+                                   ((view . 2) (url . "mock://2")))))
+    (should (equal (ladybird-test-sent "close_view")
+                   '(((type . "close_view") (view . 2)))))
+    (should (equal (ladybird--buffers conn) (list buffer)))
+    (ladybird-detach)
+    (should-not ladybird--conns)))
+
+(ert-deftest ladybird-render-test-kill-while-dialing ()
+  ;; Killed buffers that wait for a view do not keep the connection
+  ;; dialling, nor open once it is ready.
+  (dolist (answered '(nil t))
+    (ladybird-render-test-with-view
+      (ladybird--forget-view)
+      (ladybird--create-view)
+      (ladybird--drop conn)
+      (let ((second (ladybird--open "mock://2" ladybird-test-host)))
+        (should (eq (ladybird--conn-state conn) 'hello))
+        (kill-buffer buffer)
+        (kill-buffer second))
+      (if (not answered)
+          (progn
+            (ladybird--drop conn)
+            (should (eq (ladybird--conn-state conn) 'closed)))
+        (setq ladybird-test-sent nil)
+        (ladybird-test-receive conn (ladybird-test-welcome))
+        (should-not (ladybird-test-sent))
+        (ladybird-test-run-timer (ladybird--conn-lingering conn))
+        (should-not ladybird--conns)))))
+
+(ert-deftest ladybird-render-test-command-keeps-lingering ()
+  ;; A connection that a page killed while it opened leaves to close stays
+  ;; open for a command that waited for it too.
+  (dolist (command '(connect read))
+    (ladybird-test-with-env
+      (kill-buffer (ladybird--open "mock://2" ladybird-test-host))
+      (let ((conn (car ladybird--conns)))
+        (if (eq command 'connect)
+            (progn
+              (ladybird-connect ladybird-test-host)
+              (ladybird-test-receive conn (ladybird-test-welcome))
+              (should-not (ladybird--conn-lingering conn)))
+          (cl-letf (((symbol-function 'accept-process-output)
+                     (lambda (&rest _)
+                       (ladybird-test-receive conn (ladybird-test-welcome))))
+                    ((symbol-function 'completing-read)
+                     (lambda (&rest _)
+                       (should-not (ladybird--conn-lingering conn))
+                       "z")))
+            (should (equal (ladybird--read-url-on ladybird-test-host "URL: " nil)
+                           "z")))
+          ;; It closes unless the URL is opened.
+          (ladybird-test-run-timer (ladybird--conn-lingering conn))
+          (should-not ladybird--conns))))))
+
+(ert-deftest ladybird-render-test-lost-for-good-while-closing ()
+  ;; Nothing waits for a connection that is not dialled again to close
+  ;; pages.
+  (dolist (how '(closed replaced))
+    (ladybird-render-test-with-view
+      (let ((ladybird-reconnect nil))
+        (kill-buffer (ladybird--make-view-buffer conn 2 "mock://2"))
+        (if (eq how 'closed)
+            (ladybird--drop conn)
+          (ladybird-test-receive conn '((type . "replaced"))))
+        (should (eq (ladybird--conn-state conn) how))
+        (should (ladybird--conn-closing conn))
+        (if (eq how 'closed)
+            (kill-buffer buffer)
+          (ladybird-detach))
+        (should-not ladybird--conns)))))
+
+(ert-deftest ladybird-render-test-lost-while-lingering ()
+  ;; The last page is closed when the connection is back; another server
+  ;; has nothing to close.
+  (dolist (other-server '(nil t))
+    (ladybird-render-test-with-view
+      (cl-letf (((symbol-function 'process-type) (lambda (_) 'network)))
+        (kill-buffer buffer))
+      (ladybird--drop conn)
+      ;; Nor does the end of an attach or of the wait forget the page.
+      (ladybird--attach-end conn)
+      (ladybird-test-run-timer (ladybird--conn-lingering conn))
+      (should (eq (ladybird--conn-state conn) 'redialing))
+      (ladybird-test-run-timer (ladybird--conn-timer conn))
+      (setq ladybird-test-sent nil)
+      (let ((welcome (ladybird-test-welcome '(((view . 1) (url . "mock://one")
+                                               (owner . "agent"))))))
+        (when other-server
+          (setf (alist-get 'log welcome) "/tmp/zweipunkt-4242.log"))
+        (ladybird-test-receive conn welcome))
+      (should (equal (ladybird-test-sent "close_view")
+                     (unless other-server
+                       '(((type . "close_view") (view . 1))))))
+      (if other-server
+          (ladybird-test-run-timer (ladybird--conn-lingering conn))
+        (ladybird-test-receive conn '((type . "view_closed") (view . 1)
+                                      (reason . "client"))))
+      (should-not ladybird--conns))))
+
+(ert-deftest ladybird-render-test-kill-last-of-lost-server ()
+  ;; The pages of a server over standard input and output end with the
+  ;; connection: it is not dialled again to close them.
+  (ladybird-test-with-env
+    (let* ((conn (ladybird-test-connect '("h" (:kind ssh :host "h"))))
+           (page (ladybird--make-view-buffer conn 1 "mock://one")))
+      (ladybird--drop conn)
+      (should (eq (ladybird--conn-state conn) 'redialing))
+      (kill-buffer page)
+      (should-not ladybird--conns))))
 
 (ert-deftest ladybird-render-test-kill-with-broken-connection ()
   ;; An error while closing the view does not keep the buffer alive.

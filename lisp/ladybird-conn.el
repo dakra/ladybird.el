@@ -141,7 +141,7 @@ server that exited is started again too."
   (views (make-hash-table))      ; view id -> buffer
   (downloads (make-hash-table))  ; download id -> the server's alist of it
   creating                       ; (BUFFER . REQUEST) awaiting a view, oldest first
-  closing                        ; ids of views to close with the next welcome
+  closing                        ; ids of views to close, until they are closed
   kept                           ; (VIEW . STATE) of views without a buffer here
   lingering                      ; timer that closes the connection left unused
   (pending (make-hash-table :test #'equal)) ; request id -> callback
@@ -814,21 +814,24 @@ none can be dialled."
   (setf (ladybird--conn-timer conn) nil
         (ladybird--conn-retry-at conn) nil))
 
-(defun ladybird--conn-in-use-p (conn)
-  "Return non-nil if CONN has views or functions waiting for it."
+(defun ladybird--conn-views-p (conn)
+  "Return non-nil if CONN has views, buffers waiting for one or views to close."
   (or (> (hash-table-count (ladybird--conn-views conn)) 0)
-      (ladybird--conn-creating conn)
-      (ladybird--conn-closing conn)
+      (seq-some (lambda (entry) (buffer-live-p (car entry)))
+                (ladybird--conn-creating conn))
+      (ladybird--conn-closing conn)))
+
+(defun ladybird--conn-in-use-p (conn)
+  "Return non-nil if `ladybird--conn-views-p' or a function waits for CONN."
+  (or (ladybird--conn-views-p conn)
       (ladybird--conn-on-ready conn)))
 
 (defun ladybird--redial-p (conn server-exit)
   "Return non-nil if the lost CONN is to be dialled again.
-It is while it has views, buffers waiting for one or views to close.
-SERVER-EXIT is non-nil when the server's process exited by itself."
+It is if `ladybird--conn-views-p'.  SERVER-EXIT is non-nil when the
+server's process exited by itself."
   (and ladybird-reconnect
-       (or (> (hash-table-count (ladybird--conn-views conn)) 0)
-           (ladybird--conn-creating conn)
-           (ladybird--conn-closing conn))
+       (ladybird--conn-views-p conn)
        (or (not server-exit) (eq ladybird-reconnect 'always))))
 
 (defun ladybird--reconnect (conn)
@@ -893,7 +896,7 @@ empty string if the server wrote nothing."
   "Handle the loss of CONN's connection.
 PROCESS is the process that ended by itself, if one did.  Before a
 welcome the endpoints not yet tried are dialled.  A connection that has
-views, or buffers waiting for one, is dialled again as
+views, buffers waiting for one or views to close is dialled again as
 `ladybird-reconnect' says, whether it was ready or still opening."
   (let ((state (ladybird--conn-state conn))
         (server-exit (and process (ladybird--server-exit-p conn process)))

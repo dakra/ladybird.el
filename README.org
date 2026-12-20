@@ -519,14 +519,14 @@ the page opens.
 ** Lost connections
 
 A connection that is lost is dialled again after 1, 2, 4 and up to 30 seconds while it
-has page buffers (=ladybird-reconnect=); the header line says so.  The buffers keep their
-last frame and re-attach to their pages; a page the server no longer has is opened again
-with its URL, and so is every page when another server process answers.  A page that had
-no buffer stays without one, hidden; a page opened meanwhile gets one, unless a program
-opened it.  A page whose buffer was killed meanwhile is closed once the connection is
-back.  A question of a page that is open when the connection is lost stays open until it
-is back, then closes and is asked again if the page still waits for it; an answer given
-meanwhile is lost.
+has page buffers, or pages to close whose buffers were killed (=ladybird-reconnect=);
+the header line says so.  The buffers keep their last frame and re-attach to their
+pages; a page the server no longer has is opened again with its URL, and so is every
+page when another server process answers.  A page that had no buffer stays without one,
+hidden; a page opened meanwhile gets one, unless a program opened it.  A page whose
+buffer was killed meanwhile is closed once the connection is back.  A question of a page
+that is open when the connection is lost stays open until it is back, then closes and is
+asked again if the page still waits for it; an answer given meanwhile is lost.
 The delays start at one second again after a connection has lasted ten seconds.  A
 server over standard input and output that exited by itself is reported with its exit
 status and started again only with =ladybird-reconnect= set to =always=.  When another

@@ -708,12 +708,19 @@ that does not name the request."
       (remhash request (ladybird--conn-pending conn)))
     buffer))
 
+(defun ladybird--close-view (conn view)
+  "Ask CONN's server to close VIEW, now or once CONN is back.
+VIEW stays in CONN's `closing' until the server says it is closed."
+  (cl-pushnew view (ladybird--conn-closing conn))
+  (when (ladybird--ready-p conn)
+    (ladybird--send conn `((type . "close_view") (view . ,view)))))
+
 (defun ladybird--view-created (conn buffer msg)
   "Give BUFFER the view the `view_created' message MSG announces on CONN.
 A view whose buffer was killed meanwhile is closed."
   (let ((view (alist-get 'view msg)))
     (if (not (buffer-live-p buffer))
-        (ladybird--send conn `((type . "close_view") (view . ,view)))
+        (ladybird--close-view conn view)
       (with-current-buffer buffer
         (setq ladybird--creating nil
               ladybird--view view)
@@ -857,8 +864,10 @@ view is reported gone to `ladybird-field-focus-functions'."
     (ladybird--set-field-focus nil nil)))
 
 (defun ladybird--adopt (buffer conn)
-  "Make BUFFER a page buffer of the ready CONN and give it a view."
-  (when (buffer-live-p buffer)
+  "Make BUFFER a page buffer of the ready CONN and give it a view.
+If BUFFER was killed meanwhile, CONN closes unless something else uses it."
+  (if (not (buffer-live-p buffer))
+      (ladybird--linger conn)
     (with-current-buffer buffer
       (unless (eq ladybird--conn conn)
         (ladybird--forget-view))
@@ -886,15 +895,10 @@ while the connection was down are closed, and a connection left without
 a page buffer by that lingers, see `ladybird--linger', unless
 `ladybird-attach' waits for it."
   (let* ((changed (ladybird--conn-server-changed conn))
-         (closing (and (not changed) (ladybird--conn-closing conn)))
-         (views (seq-remove
-                 (lambda (view)
-                   (let ((id (alist-get 'view view)))
-                     (when (memq id closing)
-                       (ladybird--send conn `((type . "close_view")
-                                              (view . ,id)))
-                       t)))
-                 (alist-get 'views msg)))
+         (unfinished (ladybird--conn-closing conn))
+         (closing (and (not changed) unfinished))
+         (views (seq-remove (lambda (view) (memq (alist-get 'view view) closing))
+                            (alist-get 'views msg)))
          (listed (mapcar (lambda (view) (alist-get 'view view)) views))
          (kept (and (not changed)
                     (seq-filter (lambda (entry) (memq (car entry) listed))
@@ -908,6 +912,9 @@ a page buffer by that lingers, see `ladybird--linger', unless
     (setf (ladybird--conn-creating conn) nil
           (ladybird--conn-closing conn) nil
           (ladybird--conn-kept conn) kept)
+    (seq-doseq (view (alist-get 'views msg))
+      (when (memq (alist-get 'view view) closing)
+        (ladybird--close-view conn (alist-get 'view view))))
     ;; A function of `ladybird-field-focus-functions' may kill buffers.
     (dolist (buffer (ladybird--buffers conn))
       (when (buffer-live-p buffer)
@@ -957,26 +964,39 @@ a page buffer by that lingers, see `ladybird--linger', unless
     (ladybird--schedule-update)
     ;; A connection redialled only to close views has nothing left to do;
     ;; one that `ladybird-attach' waits for ends when the attach does.
-    (when (and closing (not hide) (null (ladybird--buffers conn)))
+    (when (and unfinished (not hide) (null (ladybird--buffers conn)))
       (ladybird--linger conn))))
 
 (defun ladybird--linger (conn)
   "Close CONN in a moment unless it is in use again by then.
-What was just written to it gets time to leave; a `view_closed' ends
-the wait."
-  (unless (timerp (ladybird--conn-lingering conn))
-    (setf (ladybird--conn-lingering conn)
-          (run-at-time 1 nil #'ladybird--linger-end conn))))
+What was just written to it gets time to leave; the `view_closed' of the
+last view that is to be closed ends the wait."
+  (ladybird--linger-stop conn)
+  (setf (ladybird--conn-lingering conn)
+        (run-at-time 1 nil #'ladybird--linger-end conn)))
+
+(defun ladybird--linger-stop (conn)
+  "Keep CONN open.  Return non-nil if `ladybird--linger' was to close it."
+  (when (timerp (ladybird--conn-lingering conn))
+    (cancel-timer (ladybird--conn-lingering conn))
+    (setf (ladybird--conn-lingering conn) nil)
+    t))
 
 (defun ladybird--linger-end (conn)
   "Close CONN, which was left unused, if it still is."
-  (when (timerp (ladybird--conn-lingering conn))
-    (cancel-timer (ladybird--conn-lingering conn)))
-  (setf (ladybird--conn-lingering conn) nil)
+  (ladybird--linger-stop conn)
   (when (and (memq conn ladybird--conns)
              (null (ladybird--buffers conn))
-             (null (ladybird--conn-on-ready conn)))
+             (null (ladybird--conn-on-ready conn))
+             (not (ladybird--closes-later-p conn)))
     (ladybird--disconnect conn)))
+
+(defun ladybird--closes-later-p (conn)
+  "Return non-nil if CONN is dialled again and then closes views.
+A server whose pages end with the connection has none left to close."
+  (and (ladybird--conn-closing conn)
+       (memq (ladybird--conn-state conn) '(redialing dialing hello))
+       (ladybird--endpoint-keeps-pages-p (ladybird--conn-endpoint conn))))
 
 (defun ladybird--on-conn-change (conn)
   "Show CONN's new state in its page buffers.
@@ -1077,7 +1097,9 @@ before.  The selected window stays selected if it is still live.  A
 page closed before it had a URL goes without a message.  A view without
 a buffer here is forgotten."
   (setf (ladybird--conn-kept conn)
-        (assq-delete-all (alist-get 'view msg) (ladybird--conn-kept conn)))
+        (assq-delete-all (alist-get 'view msg) (ladybird--conn-kept conn))
+        (ladybird--conn-closing conn)
+        (delete (alist-get 'view msg) (ladybird--conn-closing conn)))
   (ladybird--with-view conn msg
     (pcase (alist-get 'reason msg)
       ("client")
@@ -1096,7 +1118,9 @@ a buffer here is forgotten."
         (dolist (window (get-buffer-window-list buffer nil t))
           (quit-restore-window window)))
       (kill-buffer buffer)))
-  (when (ladybird--conn-lingering conn)
+  (when (and (ladybird--conn-lingering conn)
+             (not (ladybird--conn-closing conn))
+             (not (ladybird--conn-creating conn)))
     (ladybird--linger-end conn)))
 
 (ladybird--defhandler "crashed" (conn msg)
@@ -1132,8 +1156,7 @@ With `ladybird-keep-view-on-kill' the view stays open on the server,
 hidden and without focus.  A view that cannot be closed now because the
 connection is being dialled again is closed when it is back."
   (let ((conn ladybird--conn)
-        (view ladybird--view)
-        (closed nil))
+        (view ladybird--view))
     (ladybird--drop-pending-move)
     (when (and conn view)
       (cond
@@ -1144,11 +1167,8 @@ connection is being dialled again is closed when it is back."
         (when (ladybird--ready-p conn)
           (ladybird--send-view "set_visibility" '(visible . :false))
           (ladybird--send-view "set_focus" '(focused . :false))))
-       ((ladybird--ready-p conn)
-        (setq closed (ladybird--send conn `((type . "close_view")
-                                            (view . ,view)))))
-       ((memq (ladybird--conn-state conn) '(redialing dialing hello))
-        (cl-pushnew view (ladybird--conn-closing conn))))
+       ((memq (ladybird--conn-state conn) '(ready redialing dialing hello))
+        (ladybird--close-view conn view)))
       (ladybird--forget-view t))
     (when (eq ladybird--last-buffer (current-buffer))
       (setq ladybird--last-buffer nil))
@@ -1156,21 +1176,22 @@ connection is being dialled again is closed when it is back."
     (when (and conn
                (memq conn ladybird--conns)
                (not (remq (current-buffer) (ladybird--buffers conn)))
-               (not (ladybird--conn-on-ready conn))
-               (not (ladybird--conn-closing conn)))
-      (when (and (ladybird--ready-p conn)
-                 (ladybird--conn-socket-p conn))
+               (not (ladybird--conn-on-ready conn)))
+      (cond
+       ((ladybird--closes-later-p conn))
+       ((not (and (ladybird--ready-p conn) (ladybird--conn-socket-p conn)))
+        (ladybird--disconnect conn))
+       (t
         (message "ladybird: no page is open here on %s; its server keeps running%s"
                  (ladybird--conn-name conn)
                  (if (ladybird--conn-kept conn)
                      (format " with %d page%s, which C-u M-x ladybird-attach shows"
                              (length (ladybird--conn-kept conn))
                              (if (cdr (ladybird--conn-kept conn)) "s" ""))
-                   " until it is stopped where it runs")))
-      (if (and closed
-               (ladybird--conn-socket-p conn))
-          (ladybird--linger conn)
-        (ladybird--disconnect conn)))))
+                   " until it is stopped where it runs"))
+        (if (or (ladybird--conn-closing conn) (ladybird--conn-creating conn))
+            (ladybird--linger conn)
+          (ladybird--disconnect conn)))))))
 
 
 ;;; Header and mode line
@@ -2606,16 +2627,13 @@ with Emacs."
          (note (and (ladybird--new-stdio-host-p host)
                     (format "ladybird: no server on %s; pages end with Emacs"
                             (ladybird-default-socket))))
+         ;; Nothing closes the connection while the URL is read.
          (linger (or (null conn)
-                     (not (process-live-p (ladybird--conn-process conn)))
-                     (timerp (ladybird--conn-lingering conn))))
+                     (ladybird--linger-stop conn)
+                     (not (process-live-p (ladybird--conn-process conn)))))
          (ready nil)
          (done nil)
          (shown nil))
-    ;; Nothing closes the connection while the URL is read.
-    (when (and conn (timerp (ladybird--conn-lingering conn)))
-      (cancel-timer (ladybird--conn-lingering conn))
-      (setf (ladybird--conn-lingering conn) nil))
     (unwind-protect
         (progn
           (setq conn (ladybird--connect host (lambda (conn)
@@ -2637,6 +2655,9 @@ with Emacs."
               (unless ready
                 (user-error "%s" (or shown (format "Cannot reach %s"
                                                    (ladybird--conn-name conn)))))))
+          ;; A page killed while the connection opened leaves it to close.
+          (when (ladybird--linger-stop conn)
+            (setq linger t))
           (prog1 (ladybird--read-url prompt default conn)
             (when-let* ((text (or note shown)))
               (message "%s" text))))
@@ -2671,6 +2692,7 @@ with Emacs."
     (ladybird--connect
      host
      (lambda (conn)
+       (ladybird--linger-stop conn)
        (dolist (entry (reverse (ladybird--conn-kept conn)))
          (unless (alist-get 'owner (cdr entry))
            (ladybird--restore-kept conn (car entry))))
@@ -2896,7 +2918,7 @@ pages end with the connection" (ladybird--conn-name conn)))
                      name)))
       (let ((buffers (ladybird--buffers conn))
             (closing (length (ladybird--conn-closing conn))))
-        (when (> closing 0)
+        (when (ladybird--closes-later-p conn)
           (user-error "Wait until %s is back to close the %d page%s killed \
 meanwhile" (ladybird--conn-name conn) closing (if (= closing 1) "" "s")))
         (when (or (not ask) (null (cdr buffers))
@@ -2940,9 +2962,7 @@ had no page buffer before this and has none after it, however this
 ends, closes as one does with its last page buffer."
   (let ((had-buffers (ladybird--buffers conn)))
     ;; Nothing closes the connection while the page is read.
-    (when (timerp (ladybird--conn-lingering conn))
-      (cancel-timer (ladybird--conn-lingering conn))
-      (setf (ladybird--conn-lingering conn) nil))
+    (ladybird--linger-stop conn)
     (unwind-protect
         (when-let* (((or (ladybird--ready-p conn)
                          (user-error "%s is not connected" (ladybird--conn-name conn))))
@@ -2981,7 +3001,8 @@ A connection over a socket lingers, so that what was written to it
 gets time to leave, see `ladybird--linger'."
   (when (and (memq conn ladybird--conns)
              (null (ladybird--buffers conn))
-             (null (ladybird--conn-on-ready conn)))
+             (null (ladybird--conn-on-ready conn))
+             (not (ladybird--closes-later-p conn)))
     (if (and (ladybird--ready-p conn)
              (ladybird--conn-socket-p conn))
         (ladybird--linger conn)
