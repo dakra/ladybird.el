@@ -10,11 +10,13 @@ set -u
     || fail "hints-hidden script"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page hints-hostile.html)" --script "$CHECKS_DIR/hints-hostile.txt" \
     || fail "hints-hostile script"
+"${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page hints-dialog.html)" --script "$CHECKS_DIR/hints-dialog.txt" \
+    || fail "hints-dialog script"
 
 # The pages are served on 127.0.0.1 and on localhost, which are different sites, so the frames of the other one are in
 # processes of their own unless site isolation is limited to top-level documents.
 PORT="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-python3 -I -m http.server "$PORT" --bind 127.0.0.1 --directory "$CHECKS_DIR/pages" >"$WORK/http.log" 2>&1 &
+python3 -I "$CHECKS_DIR/download-server.py" "$PORT" "$CHECKS_DIR/pages" >"$WORK/http.log" 2>&1 &
 HTTP_PID=$!
 SERVER_PIDS+=("$HTTP_PID")
 for _ in $(seq 100); do
@@ -33,6 +35,8 @@ for name in frames jack hung; do
         [ "$(pgrep -P "$FRAMES_SERVER_PID" ladybird-render | wc -l)" -ge 2 ] || fail "the frames of another site share the page's process"
     fi
 done
+"${CLIENT[@]}" --socket "$FRAMES_SOCKET" --timeout 15 --url "http://127.0.0.1:$PORT/hints-dialog.html" \
+    --script "$CHECKS_DIR/hints-held.txt" || fail "hints-held script"
 kill -TERM "$FRAMES_SERVER_PID"
 wait "$FRAMES_SERVER_PID"
 SERVER_PIDS=("$HTTP_PID")

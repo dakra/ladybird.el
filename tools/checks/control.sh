@@ -24,6 +24,11 @@ python3 -I "$CHECKS_DIR/control-frames.py" "$SOCKET" || fail "control-frames"
 python3 -I "$CHECKS_DIR/control-network.py" "$SOCKET" || fail "control-network"
 python3 -I "$CHECKS_DIR/control-settles.py" "$SOCKET" || fail "control-settles"
 
+# A server with DevTools.
+DEVTOOLS_PORT="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+start_socket_server "$WORK/devtools.sock" --devtools="$DEVTOOLS_PORT"
+python3 -I "$CHECKS_DIR/control-devtools.py" "$WORK/devtools.sock" "$DEVTOOLS_PORT" || fail "control-devtools"
+
 # The tool, without a client.
 CONTROL=(python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$SOCKET")
 printf '%s\n' "{\"type\":\"create_view\",\"url\":\"$(page text.html)\",\"width\":300,\"height\":200}" \

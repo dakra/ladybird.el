@@ -413,7 +413,7 @@ label, and the server activates that element. A server that implements them list
 | --- | --- | --- |
 | `hints` | `view`, `id`, `alphabet` | Label the elements and answer `hints_list`. `id` is a non-negative integer below 2^53 chosen by the client; it names this hint session. `alphabet` is 2 to 36 distinct characters of `a`–`z` and `0`–`9`; labels are made of them. A view has one hint session; a new `hints` ends the one before it without a message |
 | `hints_narrow` | `view`, `id`, `prefix` | Show only the labels that start with `prefix` (the empty string shows all). `prefix` is a string of characters of the session's alphabet, no longer than its labels |
-| `hints_end` | `view`, `id`, `activate` (an item's `index`, or null) | Remove the labels. With `activate` the server then moves the focus to the element and, unless it is a text field, clicks it |
+| `hints_end` | `view`, `id`, `activate` (an item's `index`, or null) | Remove the labels. With `activate` the server then moves the focus to the element and, unless it is a text field, clicks it (rules below) |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
@@ -470,6 +470,12 @@ Rules:
   document the click passes on its way into a frame. An element that moved is clicked
   where it is. One that went away or got covered since `hints_list` is not activated,
   and the server answers the `hints_end` with an `error` that carries its `id`.
+- While the page shows a `dialog` (§6), nothing is activated, a text field neither, and
+  the answer is such an `error`. While a script of the page waits for something else, as
+  for a synchronous request, a text field is clicked like the other elements, and the
+  click comes once the script is done. A click that the page has not taken after five
+  seconds is not delivered any more, and the answer, which comes once the script is done,
+  is such an `error`.
 - A page with nothing to label gets `hints_list` with empty `items`; the hint session
   is over then and needs no `hints_end`.
 - A disconnecting or replaced client ends the hint session; a reconnecting client is
@@ -647,11 +653,12 @@ Rules:
   of a chosen hint (§6.1): the page takes them for the user's, and they are delivered only
   while the hit test lands on the element. When it lands elsewhere, because the element
   moved or got covered since the server found it, as in a page that puts in what it
-  fetched, the rest of the click is dropped and a press that the page has had is
-  cancelled, so that nothing is clicked. The server then looks for the element again
-  and clicks where it is then. So for one `click` the page can have the pointer come
-  over the element, and a press that is cancelled, more than once. When `timeout` is
-  over while such a click is on its way, the `error` says that the click was not over.
+  fetched, or the page has not taken all of the click after five seconds, the rest of
+  the click is dropped and a press that the page has had is cancelled, so that nothing is
+  clicked. The server then looks for the element again and clicks where it is then. So
+  for one `click` the page can have the pointer come over the element, and a press that
+  is cancelled, more than once. When `timeout` is over while such a click is on its way,
+  the `error` says that the click was not over.
 - The `done` of a `click` comes when the page has had the release and the tasks that it
   queued have run, and then when what the click began in the view has ended: a
   navigation, a reload or a step through the history, with the load of the page it leads

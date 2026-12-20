@@ -4178,6 +4178,12 @@ every buffer and above the minor and major modes' maps.")
        (equal (alist-get 'view msg) (ladybird--hint-view ladybird--hint))
        (equal (alist-get 'id msg) (ladybird--hint-id ladybird--hint))))
 
+(defun ladybird--hint-note-ended (conn view id)
+  "Let CONN ignore the errors about the hint session ID of VIEW.
+It knows the 16 sessions noted last."
+  (setf (ladybird--conn-hints-ended conn)
+        (take 16 (cons (cons view id) (ladybird--conn-hints-ended conn)))))
+
 (defun ladybird--hint-ended-p (conn msg)
   "Return non-nil if MSG on CONN names a hint session that is over."
   (and (alist-get 'id msg)
@@ -4202,10 +4208,8 @@ server gets a `hints_end' that activates nothing."
     (setq ladybird--hint nil)
     (remove-hook 'pre-command-hook #'ladybird--hint-pre-command)
     (remove-hook 'minibuffer-setup-hook #'ladybird--hint-minibuffer)
-    (let ((conn (ladybird--hint-conn hint)))
-      (setf (ladybird--conn-hints-ended conn)
-            (take 16 (cons (cons (ladybird--hint-view hint) (ladybird--hint-id hint))
-                           (ladybird--conn-hints-ended conn)))))
+    (ladybird--hint-note-ended (ladybird--hint-conn hint) (ladybird--hint-view hint)
+                               (ladybird--hint-id hint))
     (when tell
       (ladybird--hint-send hint "hints_end" '(activate . :null)))
     (when (and ladybird--hint-shown (equal (current-message) ladybird--hint-shown))
@@ -4332,6 +4336,9 @@ until `ladybird-follow-field-focus' turns it on again."
          (file (and (not open) (equal kind "link") (buffer-live-p buffer)
                     (with-current-buffer buffer (ladybird--file-link url)))))
     (ladybird--hint-stop)
+    (unless (or open file)
+      ;; An error then says why nothing was activated.
+      (pop (ladybird--conn-hints-ended (ladybird--hint-conn hint))))
     (ladybird--hint-send hint "hints_end"
                          `(activate . ,(if (or open file)
                                            :null
@@ -4452,8 +4459,10 @@ A character that continues no label is refused."
 
 (ladybird--defhandler "hints_cancelled" (conn msg)
   "End the hint session the server on CONN ended; nothing is sent.
-A message for another session is ignored."
-  (when (ladybird--hint-of-p conn msg)
+If the session is over here already, the `error' that answers its
+`hints_end' is ignored."
+  (if (not (ladybird--hint-of-p conn msg))
+      (ladybird--hint-note-ended conn (alist-get 'view msg) (alist-get 'id msg))
     (ladybird--hint-stop)
     (message "The page ended the hint session")))
 
@@ -4604,7 +4613,8 @@ while `ladybird-toggle-console' has it on."
 (ladybird--defhandler "error" (conn msg)
   "Report a command the server on CONN could not carry out.
 An error with the id of the hint session in progress ends the session;
-one with the id of a session that is over is ignored.
+one with the id of a session that is over is ignored, unless an item
+was chosen in it.
 An error that names neither a request nor a view, while a buffer waits
 for a view, is the answer to the oldest `create_view' of a server
 without the feature \"eval\", which does not name the request."

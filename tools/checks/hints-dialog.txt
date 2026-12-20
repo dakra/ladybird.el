@@ -1,0 +1,42 @@
+# Hints while the page waits in a dialog, which activate nothing: run with --url hints-dialog.html
+
+{"type":"set_focus","focused":true}
+settle 0.5
+
+# A text field does not get the focus.
+{"type":"hints","id":1,"alphabet":"asdf"}
+expect hints_list id=1 items#=3
+{"type":"eval","request":"first","source":"setTimeout(ask, 0); 1"}
+expect dialog kind=confirm
+keep dialog
+hint "field"
+{"type":"hints_end","id":1,"activate":"$hint.index"}
+expect error id=1 "message~=dialog"
+{"type":"dialog_closed","id":"$kept.dialog.id","accepted":true}
+expect state title=asked
+
+# A button is not clicked once the dialog is gone.
+{"type":"hints","id":2,"alphabet":"asdf"}
+expect hints_list id=2 items#=3
+{"type":"eval","request":"second","source":"setTimeout(ask, 0); 1"}
+expect dialog kind=confirm
+keep dialog
+hint "press me"
+{"type":"hints_end","id":2,"activate":"$hint.index"}
+expect error id=2 "message~=dialog"
+{"type":"dialog_closed","id":"$kept.dialog.id","accepted":true}
+expect state "title=asked asked"
+{"type":"ping","id":"after"}
+expect-no state 1
+
+# Without a dialog both work.
+{"type":"hints","id":3,"alphabet":"asdf"}
+expect hints_list id=3 items#=3
+hint "field"
+{"type":"hints_end","id":3,"activate":"$hint.index"}
+expect state "title=asked asked focus"
+{"type":"hints","id":4,"alphabet":"asdf"}
+expect hints_list id=4 items#=3
+hint "press me"
+{"type":"hints_end","id":4,"activate":"$hint.index"}
+expect state "title=asked asked focus click"

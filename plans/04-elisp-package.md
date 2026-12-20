@@ -882,8 +882,10 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
       through the map.
     - The connection keeps the view and id of the 16 sessions that ended last
       (`hints-ended`); an `error` with one of them answers a `hints_narrow` or
-      `hints_end` that crossed the end and is ignored. An `error` with another id or none
-      is reported like any other.
+      `hints_end` that crossed the end and is ignored. A session that a label ended by
+      activating its item is among them only once a `hints_cancelled` names it: an `error`
+      before that says why nothing was activated. An `error` with another id or none is
+      reported like any other.
 
 ## 7. Tasks in dependency order
 

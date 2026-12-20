@@ -111,7 +111,7 @@ All callbacks are members of `WebView::ViewImplementation` (`Libraries/LibWebVie
 | `on_page_background_color_change(Gfx::Color)` | `background_color` `#rrggbb` |
 | `on_find_in_page(size_t current_match_index, Optional<size_t> const& total)` | `find_result` (`total` null when unknown) |
 | `on_input_method_state_change()` → `input_method_state()` (`is_enabled`, `has_transient_activation`, `caret_rect: Optional<Web::DevicePixelRect>`) | `ime` (`enabled`, `activation`, `caret`) |
-| `on_console_message(ConsoleOutput)` (`Libraries/LibWebCommon/WebView/ConsoleOutput.h:58`: `Variant<ConsoleLog, ConsoleError, ConsoleTrace, ConsoleGroupEnd>`); enabled with `start_sending_console_output(bool messages, bool errors)` | `console` — level from `ConsoleLog::level` (`JS::ConsoleLogLevel`), text = arguments joined by space (`JsonValue::serialized()` for non-strings); `ConsoleError` → level `"error"`, text `name: message` |
+| `on_console_output_reported(ConsoleOutput)` (`Libraries/LibWebCommon/WebView/ConsoleOutput.h:58`: `Variant<ConsoleLog, ConsoleError, ConsoleTrace, ConsoleGroupEnd>`); enabled for every view with `start_reporting_console_output()`, apart from `on_console_message`, which a DevTools client takes | `console` — level from `ConsoleLog::level` (`JS::ConsoleLogLevel`), text = arguments joined by space (`JsonValue::serialized()` for non-strings); `ConsoleError` → level `"error"`, text `name: message` |
 | `on_web_content_crashed(WebContentCrashReason)` (`ProcessCrash`, `RejectedIPC`) | `crashed` with reason string |
 | `on_close()` | `view_closed {reason:"closed"}`, then destroy the view |
 | `on_request_alert(Utf16String const&)`, `on_request_confirm(…)`, `on_request_prompt(message, default)`, `on_request_before_unload(String const& source, Function<void(bool)>)` | `dialog` kinds alert/confirm/prompt/beforeunload. Answer: `alert_closed()`, `confirm_closed(bool)`, `prompt_closed(Optional<Utf16String>)`, stored before-unload callback. Keep `HeadlessWebView`'s `m_pending_dialog` bookkeeping so `on_request_accept_dialog`/`on_request_dismiss_dialog` (WebDriver) still work: set `m_pending_dialog` in our handlers too. |
@@ -158,7 +158,7 @@ Client → server dispatch (`ZweipunktServer::handle_control(JsonObject const&)`
 | `control_hello` (protocol §6.7) | `ZweipunktTransport` keeps the connection in `m_control_connections` beside `m_client`. `ZweipunktServer::handle_control_connection_message` puts an object that names the connection in the place of the message's `request` and hands it to the handlers of the client's messages; `ZweipunktServer::send` finds it in the answer, puts the `request` back and sends it there. A command that has no answer for the client is confirmed with `done` (`ZweipunktWebView::confirm_command`; `close_view` in `ZweipunktServer::handle_close_view`) |
 | `wait_for_load` | an element request without an element: asked every 100 ms whether the view still loads |
 | `request_browsing_history` | `HistoryStore::list_entries` of the store `ZweipunktServer` opens on the profile's History database, as the Qt app opens it; `browsing_history` |
-| `set_console` | `start_sending_console_output(enabled, enabled)` |
+| `set_console` | whether what `on_console_output_reported` gives is sent as `console` |
 | `frame_ack` | 2.4 |
 | `shm_failed` | drop the segment (unlink), disable shm for this client, `m_frame_in_flight = false`, `m_frame_needs_full = true`, flush |
 | `ping` | `pong` |
@@ -334,22 +334,24 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
   point of the element where it is now (an element that moved since the list is clicked
   where it moved to) that is hit as above; with none, the client gets an `error`. A text
   field (a `textarea`, a text-like `input`, an element with `contenteditable`) gets the
-  focus and a caret at its end. For anything else the process answers with the point. The
-  UI accepts that answer only from the process it asked, once, for a local root that
-  process hosts. It guards the click in every process the events pass through: the
-  process hosting the element must hit the element, each process hosting a document around
-  it must hit the container of the frame the events go on to (`hints_guard_click`, keyed by
-  the ids the view gives the move, press and release). It then sends those three events into
-  the view at the point in the top-level viewport, past the compositor so that they follow
-  the guards, as a click of the user's mouse travels: the page displaying the tab hit-tests
-  it and hands it on to the process of the frame. In `EventLoop::process_input_events`, in
-  the task that dispatches each event, a guarded event goes through only while its hit test
-  finds its target. Once one does not, the rest of the click is dropped, a press that went
-  through is cancelled (`Page::handle_mousecancel`), the other processes are told to do the
-  same, and the client gets an `error`. So a parent document that covers a frame's element
-  with something of its own gets nothing, nor does the element. A link opens, a
-  `target=_blank` link reports `popup_blocked` (also inside a frame of another site), a
-  `select` opens the `select` request.
+  focus and a caret at its end. For anything else, and for a text field while a script
+  waits, the process answers with the point. While the page shows a dialog it answers with
+  that alone, and the client gets an `error`. The UI accepts an answer only from the
+  process it asked, once, for a local root that process hosts. It guards the click in
+  every process the events pass through: the process hosting the element must hit the
+  element, each process hosting a document around it must hit the container of the frame
+  the events go on to (`hints_guard_click`, keyed by the ids the view gives the move,
+  press and release). It then sends those three events into the view at the point in the
+  top-level viewport, past the compositor so that they follow the guards, as a click of
+  the user's mouse travels: the page displaying the tab hit-tests it and hands it on to
+  the process of the frame. In `EventLoop::process_input_events`, in the task that
+  dispatches each event, a guarded event goes through only while its hit test finds its
+  target. Once one does not, or five seconds have passed, the rest of the click is
+  dropped, a press that went through is cancelled (`Page::handle_mousecancel`), the other
+  processes are told to do the same, and the client gets an `error`. So a parent document
+  that covers a frame's element with something of its own gets nothing, nor does the
+  element. A link opens, a `target=_blank` link reports `popup_blocked` (also inside a
+  frame of another site), a `select` opens the `select` request.
 - **Session end.** Another active document, a WebContent crash and the page closing its view
   send `hints_cancelled` (before `view_closed`); the processes are sent `hints_clear`. A
   disconnecting or replaced client ends the session silently and the labels are removed.
@@ -364,9 +366,10 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
   site is noticed only at the centre of the frame's visible part when listing, and for the
   element itself when clicking.
 - **Check:** `tools/checks/hints.sh` (run.sh name `hints`) with the scripts `hints.txt`,
-  `hints-hidden.txt`, `hints-hostile.txt`, `hints-refused.txt`, and, served over HTTP from
-  127.0.0.1 with frames from localhost on one server whose processes are counted,
-  `hints-frames.txt`, `hints-jack.txt` and `hints-hung.txt`, the session scripts and the pages `hints*.html`.
+  `hints-hidden.txt`, `hints-hostile.txt`, `hints-dialog.txt`, `hints-refused.txt`, and,
+  served over HTTP from 127.0.0.1 with frames from localhost on one server whose processes
+  are counted, `hints-frames.txt`, `hints-jack.txt`, `hints-hung.txt` and `hints-held.txt`,
+  the session scripts and the pages `hints*.html`.
 
 ### 2.10 Views
 

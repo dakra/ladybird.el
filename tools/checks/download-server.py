@@ -1,4 +1,4 @@
-"""HTTP server of the downloads check: the pages directory, and
+"""HTTP server of the downloads and hints checks: the pages directory, and
 
   /file.txt?name=NAME   a small attachment named NAME, file.txt without one
   /slow.bin             4 MiB that come slowly and in ranges, so that a download of

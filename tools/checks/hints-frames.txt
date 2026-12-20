@@ -69,3 +69,15 @@ expect hints_list id=6
 hint "top link"
 {"type":"hints_end","id":6,"activate":"$hint.index"}
 expect state title=hash:#top
+# Nothing is activated in a frame that another process hosts while the top-level document shows a dialog.
+{"type":"hints","id":8,"alphabet":"asdf"}
+expect hints_list id=8
+{"type":"eval","request":"ask","source":"setTimeout(() => confirm('sure?'), 0); 1"}
+expect dialog kind=confirm
+keep dialog
+hint "cross left"
+{"type":"hints_end","id":8,"activate":"$hint.index"}
+expect error id=8 "message~=dialog"
+{"type":"dialog_closed","id":"$kept.dialog.id","accepted":true}
+{"type":"ping","id":"after"}
+expect-no state 1 "title~=cross left"

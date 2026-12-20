@@ -1,0 +1,46 @@
+# Hints while a script of the page waits for a request: run with --url hints-dialog.html from download-server.py
+
+{"type":"set_focus","focused":true}
+settle 0.5
+
+# A text field gets the focus once the script is done.
+{"type":"hints","id":1,"alphabet":"asdf"}
+expect hints_list id=1 items#=3
+hint "field"
+{"type":"eval","request":"first","source":"setTimeout(() => fetchSlowly(1), 0); 1"}
+expect eval_result request=first
+sleep 0.5
+{"type":"hints_end","id":1,"activate":"$hint.index"}
+expect state "title=fetched focus"
+
+# A click that the page could not take within five seconds does not reach it any more. The client is told, also when
+# it chose another hint meanwhile.
+{"type":"hints","id":2,"alphabet":"asdf"}
+expect hints_list id=2 items#=3
+hint "press me"
+{"type":"eval","request":"second","source":"setTimeout(() => fetchSlowly(3), 0); 1"}
+expect eval_result request=second
+sleep 0.5
+{"type":"hints_end","id":2,"activate":"$hint.index"}
+sleep 5.5
+{"type":"hints","id":3,"alphabet":"asdf"}
+expect hints_list id=3 items#=3
+hint "field"
+{"type":"hints_end","id":3,"activate":"$hint.index"}
+expect error id=2 "message~=in time"
+expect state title~=fetched
+{"type":"ping","id":"after"}
+expect-no state 1 title~=click
+
+# A click whose handler takes longer than that was made, and the client is told of no error.
+{"type":"hints","id":4,"alphabet":"asdf"}
+expect hints_list id=4 items#=3
+hint "fetch"
+{"type":"hints_end","id":4,"activate":"$hint.index"}
+sleep 5.5
+{"type":"hints","id":5,"alphabet":"asdf"}
+expect hints_list id=5 items#=3
+hint "press me"
+{"type":"hints_end","id":5,"activate":"$hint.index"}
+expect-no error 2
+expect state "title~=fetched click"

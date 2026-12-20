@@ -1,0 +1,35 @@
+<!doctype html>
+<title>ready</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  input, button { position: absolute; left: 20px; width: 200px; height: 40px; }
+  input { top: 20px; } button { top: 80px; } #fetch { top: 140px; }
+</style>
+<input placeholder="field" onfocus="note('focus')">
+<button onclick="note('click')">press me</button>
+<button id=fetch onclick="fetchSlowly(2)">fetch</button>
+<script>
+  // The title tells what reached the page, and what of it while a script waited.
+  let waits = false, seen = [];
+  function note(what) {
+      seen.push(waits ? what + ' inside' : what);
+      document.title = seen.join(' ');
+  }
+  function ask() {
+      waits = true;
+      confirm('sure?');
+      waits = false;
+      note('asked');
+  }
+  // Waits for download-server.py, which takes some three seconds for each.
+  function fetchSlowly(times) {
+      waits = true;
+      for (let i = 0; i < times; ++i) {
+          const request = new XMLHttpRequest();
+          request.open('GET', 'slow.bin?' + Math.random(), false);
+          request.send();
+      }
+      waits = false;
+      note('fetched');
+  }
+</script>

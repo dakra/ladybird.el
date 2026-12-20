@@ -5246,7 +5246,8 @@ ID defaults to the last one sent, ITEMS to the test items."
     (should (= (length (ladybird--hint-items ladybird--hint)) 1))))
 
 (ert-deftest ladybird-render-test-hint-crossing ()
-  ;; An error with the id of a session that is over is not shown.
+  ;; An error with the id of a session that is over is not shown, but for
+  ;; one that says why the item chosen was not activated.
   (ladybird-render-test-with-hints
     (let ((first (ladybird-render-test-hint-start)))
       (ladybird-render-test-keys "a")
@@ -5255,6 +5256,14 @@ ID defaults to the last one sent, ITEMS to the test items."
       (let ((second (ladybird-render-test-hint-start)))
         (ladybird-render-test-keys "as")
         (should-not ladybird--hint)
+        (should (equal (ladybird-render-test-hint-messages
+                         (ladybird-test-receive
+                          conn `((type . "error") (view . 1) (id . ,second)
+                                 (message . "nothing was activated"))))
+                       '("ladybird: test: nothing was activated")))
+        ;; The end of the session crossed the choice.
+        (ladybird-test-receive conn `((type . "hints_cancelled") (view . 1)
+                                      (id . ,second)))
         (should-not (ladybird-render-test-hint-messages
                       (dolist (id (list first second))
                         (ladybird-test-receive

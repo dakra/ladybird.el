@@ -144,13 +144,14 @@ items (mock://hints-0 none), mock://hints-truncated 1000 items and
 truncated true.  The first hints_narrow of a session makes
 mock://hints-expire end it with hints_cancelled, mock://hints-confirm
 open a confirm dialog and mock://hints-alert open an alert and end the
-session 0.3 seconds later.  mock://hints-timeout answers hints with
-hints_cancelled 3 seconds later instead of hints_list.  Loading another
-page or the page closing its view ends a session with hints_cancelled; a
-close_view ends it without one.  An error that answers a hints message
-carries its id.  An activated item is logged as
-{"type":"_hint_activated","view","id","index","kind","label"}, and an
-activated link loads its URL.
+session 0.3 seconds later.  While a page has a dialog open, a hints_end
+activates nothing and is answered with an error.  mock://hints-timeout
+answers hints with hints_cancelled 3 seconds later instead of
+hints_list.  Loading another page or the page closing its view ends a
+session with hints_cancelled; a close_view ends it without one.  An
+error that answers a hints message carries its id.  An activated item
+is logged as {"type":"_hint_activated","view","id","index","kind",
+"label"}, and an activated link loads its URL.
 
 Eval (protocol section 6.2) runs no JavaScript.  The value of
 "document.title" is the view's title and that of "location.href" its URL,
@@ -358,6 +359,7 @@ class View:
         self.old_shm = None
         self.shm_announced = False
         self.hints = None  # {"id", "items", "prefix"} of the hint session
+        self.dialog = None  # the id of the dialog that is open
         # The requests of the evals that have no answer yet, each under an object of its own.
         self.evals = {}
         self.waits = {}  # those of the clicks, fills and wait_fors
@@ -845,6 +847,8 @@ class Server:
         if self.command and self.view_of(m):
             self.tell({"type": "error", "view": m["view"],
                        "message": "the page has no dialog with this id"})
+        elif not self.command and (view := self.views.get(m.get("view"))) and view.dialog == m.get("id"):
+            view.dialog = None
 
     def on_picker_closed(self, _client, m):
         """Take the answer M to what a page asks beside a dialog.
@@ -1314,6 +1318,7 @@ class Server:
         view.refs = None
         # NB: The question about another program is asked for the view.
         view.pickers = [picker for picker in view.pickers if picker["type"] == "external_url"]
+        view.dialog = None
         view.loads += 1
         load = view.loads
         view.url = url
@@ -1461,6 +1466,8 @@ class Server:
     def withdraw(self, view, kind, request):
         """Tell the client with a message of KIND that what the page of VIEW asked as REQUEST is over."""
         view.pickers = [picker for picker in view.pickers if picker["id"] != request]
+        if view.dialog == request:
+            view.dialog = None
         self.tell({"type": kind, "view": view.id, "id": request})
 
     def emit(self, view, name):
@@ -1483,9 +1490,11 @@ class Server:
         dialog = {"type": "dialog", "view": v, "message": "Mock " + name,
                   "default": "", "origin": "mock://" + name}
         if name in ("alert", "confirm", "beforeunload"):
-            self.tell({**dialog, "id": self.request_id(), "kind": name})
+            view.dialog = self.request_id()
+            self.tell({**dialog, "id": view.dialog, "kind": name})
         elif name == "prompt":
-            self.tell({**dialog, "id": self.request_id(), "kind": name,
+            view.dialog = self.request_id()
+            self.tell({**dialog, "id": view.dialog, "kind": name,
                        "default": "mock default"})
         elif name == "select":
             self.ask(view, {"type": "select", "view": v, "id": self.request_id(),
@@ -2230,7 +2239,9 @@ class Server:
         index = m.get("activate")
         item = next((item for item in session["items"]
                      if index is not None and item["index"] == index), None)
-        if item:
+        if item and view.dialog is not None:
+            self.hint_error(view, m, "a dialog holds the page up, so nothing was activated")
+        elif item:
             self.log({"type": "_hint_activated", "view": view.id,
                       "id": session["id"], "index": index, "kind": item["kind"],
                       "label": item["label"]})
@@ -2999,8 +3010,15 @@ def selftest_hints(serve, hello):
     hints(12)
     client.control("hints_list")
     client.send({"type": "hints_narrow", "view": view, "id": 12, "prefix": "s"})
-    assert client.control("dialog")["kind"] == "confirm"
+    dialog = client.control("dialog")
+    assert dialog["kind"] == "confirm"
     client.send({"type": "hints_narrow", "view": view, "id": 12, "prefix": ""})
+    # Nothing is activated while the dialog is open.
+    client.send({"type": "hints_end", "view": view, "id": 12, "activate": 0})
+    assert "dialog" in refused(12)
+    client.send({"type": "dialog_closed", "view": view, "id": dialog["id"], "accepted": True})
+    hints(15)
+    client.control("hints_list")
     client.send({"type": "load", "view": view, "url": "mock://hints-alert"})
     client.control("hints_cancelled")
     client.control("state")
