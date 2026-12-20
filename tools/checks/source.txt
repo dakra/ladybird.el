@@ -7,15 +7,23 @@ expect eval_result request=1 value=changed
 {"type":"request_source","request":2}
 expect source request=2 text#=136 "text~=Source é</title>" "text~=<!-- a comment -->" text~=<p>One
 
-# An XML document has one, a text document does not.
+# A document of XML, plain text or JSON has one, an image does not.
 {"type":"load","url":"$pages/source.svg"}
 expect load_finished url~=source.svg
 {"type":"request_source","request":3}
 expect source request=3 text~=<rect
-{"type":"load","url":"file://$dir/source.txt"}
+{"type":"load","url":"$pages/source.txt"}
 expect load_finished url~=source.txt
 {"type":"request_source","request":4}
-expect source request=4 text#=0
+expect source request=4 text#=31 "text~=plain <b>text</b>"
+{"type":"load","url":"$pages/source.json"}
+expect load_finished url~=source.json
+{"type":"request_source","request":8}
+expect source request=8 text#=11
+{"type":"load","url":"$pages/source.png"}
+expect load_finished url~=source.png
+{"type":"request_source","request":9}
+expect source request=9 text#=0
 
 {"type":"request_source"}
 expect error "message=request_source needs a request"

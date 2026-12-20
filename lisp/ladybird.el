@@ -3316,8 +3316,11 @@ used last."
 (defun ladybird-page-source (&optional callback timeout)
   "Return the source of a page as the server received it.
 The page is that of the current page or REPL buffer, else of the one
-used last.  The source is without what scripts changed since, and empty
-for a document that is not HTML or XML.
+used last.  The source is without what scripts changed since, and that
+of a PDF is the markup of its viewer.  It is empty until the whole page
+has arrived, and for audio, video and images other than SVG.  Up to the
+release 0.2.0 of the server it is also empty for text, such as plain
+text, JSON, CSS and JavaScript.
 
 Without CALLBACK wait for it and return it, or signal an error that says
 what went wrong, such as TIMEOUT seconds without an answer, by default

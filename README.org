@@ -837,8 +837,11 @@ by ssh.  For a server reached in another way the echo area has the name of the f
 * Page source
 
 =M-x ladybird-view-source= (=v= in command mode) shows the source of the page in another
-window, as the server received it and without what scripts changed since.  Only pages of
-HTML and XML have one.  It needs a server whose welcome lists the =source= feature.
+window, as the server received it and without what scripts changed since.  Pages of HTML
+and XML have one once they have arrived, and with a server newer than the release 0.2.0
+also text, such as plain text, JSON, CSS and JavaScript.  Audio, video and images other
+than SVG have none, and a PDF has that of its viewer.  It needs a server whose welcome
+lists the =source= feature.
 
 * Bookmarks and Org
 

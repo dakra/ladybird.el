@@ -870,9 +870,11 @@ page.
 | `source` | `view`, `request`, `text` | The source of the active top-level document |
 
 `text` is the source as the parser got it, decoded, with its line ends as they were, and
-without what scripts changed since; while the page loads it is what has arrived, at
-least. Only documents of HTML and XML, such as SVG images, have one: for plain text,
-JSON and other images `text` is empty. A source is never cut: one that is longer than
+without what scripts changed since. It is empty until the parser has taken in the whole
+document. Documents of HTML, XML (such as SVG images) and text (such as plain text, JSON,
+CSS and JavaScript) have one; that of a PDF is the markup of the viewer that shows it.
+For other images, audio and video `text` is empty, and up to the release 0.2.0 of
+zweipunkt also for documents of text. A source is never cut: one that is longer than
 16 MiB of UTF-8, or whose message would not fit a record, is an `error`, as are a
 timeout, a crash, another document becoming active and the view closing before the
 answer.

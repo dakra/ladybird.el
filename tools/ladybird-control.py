@@ -170,7 +170,7 @@ Messages ("view" may be left out for the view of the answer before):
                                               The scripts that it runs in
                                               a page share a scope: a const or
                                               let of one is there in the next
-  {"type":"request_source"}                   the page's HTML as it was received
+  {"type":"request_source"}                   the page's source as it was received
   {"type":"request_console"}                  what the page logged, which
                                               errors its scripts ran into and
                                               what it asked for and did not
