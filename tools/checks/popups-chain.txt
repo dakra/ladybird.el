@@ -1,0 +1,15 @@
+# A client without popups and a server with --allow-popups: run with --url $http/popups.html. A window that a window
+# without a view opened goes with it.
+
+# The page opens one after a second.
+expect popup_blocked view=1 url~=popups-child.html?unasked
+{"type":"eval","request":"open","source":"channel = new BroadcastChannel('chain'); channel.onmessage = event => document.title = event.data; opened = open(); opened.setTimeout(\"open('popups-child.html?chain')\", 0); 1"}
+expect eval_result request=open
+expect state "title=chain is open"
+{"type":"eval","request":"first","source":"channel.postMessage('first'); 1"}
+expect state "title=answer to first"
+expect popup_blocked view=1 url=null
+sleep 1.5
+{"type":"eval","request":"second","source":"channel.postMessage('second'); 1"}
+expect eval_result request=second
+expect-no state 1 "title=answer to second"

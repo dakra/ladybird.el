@@ -23,19 +23,27 @@ RESOURCES = {
 <button id=ask onclick="if (confirm('open?')) asked = window.open('/child?asked')">ask</button>
 <button id=both onclick="window.open('/child?asked'); alert('opened')">both</button>
 <button id=later onclick="document.title = 'Later'" hidden>later</button>
+<button id=slow onclick="window.open('/child?slow')">slow</button>
 <button id=bare onclick="bare = window.open(); state = bare.document.visibilityState">bare</button>
 """,
     "/child?blank": b"<!DOCTYPE html><title>Blank</title>",
     "/child?open": b"<!DOCTYPE html><title>Open</title><a id=on target=_blank href='/child?blank'>on</a>",
     "/child?asked": b"<!DOCTYPE html><title>Asked</title>",
+    "/child?slow": b"<!DOCTYPE html><title>Slow</title>",
 }
+slow = threading.Event()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    # A refused window closes once its URL is known, so an answer goes out in one piece.
+    wbufsize = -1
+
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        if self.path == "/child?slow":
+            slow.wait(30)
         body = RESOURCES.get(self.path, b"")
         self.send_response(200 if self.path in RESOURCES else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -221,6 +229,13 @@ for popups in (True, False):
     else:
         assert (told["type"], told["view"], told["url"]) == ("popup_blocked", view, site + "/child?blank"), told
         assert shown["popup_blocked"] == "the client takes no windows that pages open" and "opened" not in shown
+        # A window goes on loading when one that opened after it is reported.
+        done("click", selector="#slow")
+        done("click", selector="#blank")
+        assert client.next("popup_blocked")["url"] == site + "/child?blank"
+        time.sleep(0.3)
+        slow.set()
+        assert (told := client.next("popup_blocked"))["url"] == site + "/child?slow", told
     client.show(False)
     client.close()
 

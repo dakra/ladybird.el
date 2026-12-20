@@ -14,4 +14,9 @@
     };
     if (window.opener)
         window.opener.postMessage("ready" + location.search, "*");
+    if (location.search === "?chain") {
+        const channel = new BroadcastChannel("chain");
+        channel.onmessage = event => channel.postMessage("answer to " + event.data);
+        channel.postMessage("chain is open");
+    }
 </script>

@@ -23,6 +23,8 @@ mkdir "$WORK/dl-off"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --download-directory "$WORK/dl-off" --url "$URL" \
     --script "$CHECKS_DIR/popups-off.txt" || fail "popups-off script"
 [ -z "$(ls -A "$WORK/dl-off")" ] || fail "a window without a view saved: $(ls -A "$WORK/dl-off")"
+"${CLIENT[@]}" --server "$SERVER --allow-popups" --timeout 15 --url "$URL" \
+    --script "$CHECKS_DIR/popups-chain.txt" || fail "popups-chain script"
 
 # A client without popups comes back to views a page opened, one of them of another site and so in a WebContent
 # process of its own. Once the views are closed, no WebContent process of theirs is left beyond the one Ladybird keeps

@@ -511,7 +511,8 @@ URL in it, so that `state` has `loading` true.
   the client closes at once, the `noopener` feature, a download, find, visibility and a
   dialog in an opened view, `window.close()` from both sides, the opener closed first),
   `popups-limit.txt` (the limit, and a closed view's slot used again),
-  `popups-off.txt` (a client without `popups`, also for a middle click), and
+  `popups-off.txt` (a client without `popups`, also for a middle click), `popups-chain.txt`
+  (the window of a window without a view, with `--allow-popups`), and
   `popups-detach.txt` / `popups-reattach.txt` on `popups-cross.html` (a client without
   `popups` comes back to opened views, one of another site in a WebContent process of
   its own), with the WebContent processes left after closing them.
