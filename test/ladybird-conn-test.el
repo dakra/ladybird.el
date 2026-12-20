@@ -1167,6 +1167,38 @@ session.  A canvas of the first frame's size is attached to view 1."
                 (accept-process-output process 0.05)))))
         (should (eq (ladybird--conn-state conn) state))))))
 
+(ert-deftest ladybird-conn-test-server-exit-broken-pipe ()
+  ;; A write fails before Emacs hears that the server exited, whose
+  ;; standard error has ended too.  A server that does not exit is dropped
+  ;; and dialled again.
+  (ladybird-test-with-env
+    (dolist (case '((t "exit 3" local closed)
+                    (always "exit 3" local redialing)
+                    (t "exit 1" ssh closed)
+                    (t "exit 255" ssh redialing)
+                    (t "exec sleep 9" local redialing)))
+      (pcase-let* ((`(,ladybird-reconnect ,script ,kind ,state) case)
+                   (conn nil))
+        (cl-letf (((symbol-function 'ladybird--open-process) ladybird-test-real-open)
+                  ((symbol-function 'ladybird--server-command)
+                   (lambda (_endpoint)
+                     (list "sh" "-c" (concat "read x; echo bye >&2; " script))))
+                  ((symbol-function 'ladybird--write) #'ignore))
+          (setq conn (ladybird--connect (list (format "%S" case)
+                                              `(:kind ,kind :host "h"))
+                                        #'ignore))
+          (ladybird-test-receive conn (ladybird-test-welcome))
+          (puthash 1 (current-buffer) (ladybird--conn-views conn))
+          (let ((process (ladybird--conn-process conn)))
+            (cl-letf (((symbol-function 'ladybird--write)
+                       (lambda (&rest _)
+                         (process-send-string process "\n")
+                         (error "Broken pipe"))))
+              (should-not (ladybird--send conn '((type . "stop") (view . 1)))))
+            (should-not (ladybird--conn-process conn))
+            (should (eq (ladybird--conn-state conn) state))
+            (delete-process process)))))))
+
 (ert-deftest ladybird-conn-test-frame-ack ()
   (ladybird-test-with-env
     (let* ((events nil)

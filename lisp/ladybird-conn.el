@@ -580,6 +580,21 @@ if it has not exited two seconds later."
         (error (delete-process process)
                (when stderr (delete-process stderr)))))))
 
+(defun ladybird--await-exit (conn process)
+  "Give PROCESS, to which a write on CONN failed, a moment to end by itself.
+The pipe of a program that exits breaks before Emacs has its exit
+status, with which `ladybird--sentinel' handles the loss."
+  (when (eq (process-type process) 'real)
+    (let ((end (+ (float-time) 0.5)))
+      (while (and (eq process (ladybird--conn-process conn))
+                  (process-live-p process)
+                  (< (float-time) end))
+        (accept-process-output process 0.05 nil 1)))
+    ;; Emacs calls no sentinel while output waits, as that of the
+    ;; server's standard error does.
+    (unless (process-live-p process)
+      (ladybird--sentinel process nil))))
+
 (defun ladybird--write (conn bytes)
   "Write the unibyte string BYTES to CONN's process."
   (process-send-string (ladybird--conn-process conn) bytes))
@@ -592,8 +607,9 @@ if it has not exited two seconds later."
 Return non-nil if it was written.  A connection that is not ready
 takes only the handshake and frame acknowledgements; input is dropped
 silently and anything else with a message.  A write that fails drops
-the connection and returns nil.  A MESSAGE that is no JSON signals the
-error of `json-serialize'."
+the connection and returns nil, after up to half a second in which a
+server here or behind ssh can exit and what it sent is handled.  A
+MESSAGE that is no JSON signals the error of `json-serialize'."
   (let ((type (alist-get 'type message))
         (process (and conn (ladybird--conn-process conn))))
     (cond
@@ -608,6 +624,7 @@ error of `json-serialize'."
               t)
           ;; A broken pipe is a plain `error', not a `file-error'.
           (error
+           (ladybird--await-exit conn process)
            (when (eq process (ladybird--conn-process conn))
              (ladybird--drop conn))
            nil))))

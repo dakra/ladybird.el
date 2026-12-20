@@ -286,7 +286,10 @@ any   --ladybird-disconnect--> closed
   like `rexel--reconnect`, `rexel.el` line 460); otherwise closed. ssh exit code 255 is a
   connection failure (redial); another non-zero code from a local/ssh stdio process means the
   server itself exited: message the last lines of the stderr buffer and the exit code,
-  redial only if `ladybird-reconnect` is `always` (third value of the option).
+  redial only if `ladybird-reconnect` is `always` (third value of the option). The pipe
+  of a server that exits breaks before Emacs has the exit status, so a write that fails
+  waits up to half a second for the process to end (`ladybird--await-exit`) before the
+  connection counts as lost.
 - `ladybird--reconnect` doubles `delay` to a maximum of 30 s; the header line of every
   view buffer shows `[reconnecting in Ns]`.
 
