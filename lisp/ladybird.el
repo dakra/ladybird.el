@@ -234,6 +234,12 @@ the field got the focus or since, `page' when not.")
 t while the mode is off for the focused field, by the field or by hand;
 `hand' when it was switched on by hand while a field had the focus; nil
 otherwise.")
+(defvar-local ladybird--field-hint nil
+  "How to undo what choosing a text field with a hint did to the mode.
+A cons of the hint session's id and the `ladybird--field-page-mode' of
+before if the choice turned `ladybird-command-mode' off, until `ime'
+tells of another state of the fields or the mode changes again; nil
+otherwise.")
 (defvar-local ladybird--favicon nil "The page's icon as an image, or nil.")
 (defvar-local ladybird--cursor 'arrow "Pointer shape over the canvas.")
 (defvar-local ladybird--hover-url nil
@@ -1979,6 +1985,7 @@ ends when no field has the focus.
   :interactive (ladybird-mode)
   (unless (eq ladybird-command-mode ladybird--command-mode-was)
     (setq ladybird--command-mode-was ladybird-command-mode
+          ladybird--field-hint nil
           ladybird--field-page-mode
           (and ladybird--field-focused (if ladybird-command-mode 'hand t))))
   (force-mode-line-update))
@@ -2030,7 +2037,8 @@ Run `ladybird-field-focus-functions' when that changes."
                      ((or activation (eq ladybird--field-focused 'user)) 'user)
                      (t 'page))))
     (unless (eq focus ladybird--field-focused)
-      (setq ladybird--field-focused focus)
+      (setq ladybird--field-focused focus
+            ladybird--field-hint nil)
       (when (and (not focus) (eq ladybird--field-page-mode 'hand))
         (setq ladybird--field-page-mode nil))
       (ladybird--run-functions 'ladybird-field-focus-functions
@@ -4327,7 +4335,8 @@ With HINT's prefix argument a link opens in a new buffer instead, as
 `ladybird--follow-link' allows; without it a link to a file here, as
 `ladybird--file-link' finds it, shows the file in another window.  A
 text field gets the focus and `ladybird-command-mode' is turned off
-until `ladybird-follow-field-focus' turns it on again."
+until `ladybird-follow-field-focus' turns it on again, or
+`ladybird--hint-refused' when the server does not activate the field."
   (let* ((url (alist-get 'url item))
          (kind (alist-get 'kind item))
          (open (and (ladybird--hint-new-buffer hint) (equal kind "link")
@@ -4348,7 +4357,22 @@ until `ladybird-follow-field-focus' turns it on again."
      ((buffer-live-p buffer)
       (with-current-buffer buffer
         (cond (open (ladybird--follow-link url t))
-              ((equal kind "input") (ladybird--enter-field t))))))))
+              ((equal kind "input")
+               (let ((undo (and ladybird-command-mode
+                                (cons (ladybird--hint-id hint)
+                                      ladybird--field-page-mode))))
+                 (ladybird--enter-field t)
+                 (setq ladybird--field-hint undo)))))))))
+
+(defun ladybird--hint-refused (conn msg)
+  "Undo what choosing a text field did if MSG on CONN names its hint session.
+The server did not activate the field: `ladybird-command-mode' is
+turned on again if it was on before."
+  (ladybird--with-view conn msg
+    (let ((undo ladybird--field-hint))
+      (when (and undo (equal (alist-get 'id msg) (car undo)))
+        (ladybird-command-mode 1)
+        (setq ladybird--field-page-mode (cdr undo))))))
 
 (defun ladybird--hint-add (char)
   "Add CHAR to the label typed in the hint session in progress.
@@ -4459,12 +4483,15 @@ A character that continues no label is refused."
 
 (ladybird--defhandler "hints_cancelled" (conn msg)
   "End the hint session the server on CONN ended; nothing is sent.
-If the session is over here already, the `error' that answers its
-`hints_end' is ignored."
-  (if (not (ladybird--hint-of-p conn msg))
-      (ladybird--hint-note-ended conn (alist-get 'view msg) (alist-get 'id msg))
-    (ladybird--hint-stop)
-    (message "The page ended the hint session")))
+If the choice of an item ended the session here before, the item is not
+activated, and the `error' that answers its `hints_end' is ignored."
+  (let ((current (ladybird--hint-of-p conn msg)))
+    (when (or current (not (ladybird--hint-ended-p conn msg)))
+      (if current
+          (ladybird--hint-stop)
+        (ladybird--hint-note-ended conn (alist-get 'view msg) (alist-get 'id msg))
+        (ladybird--hint-refused conn msg))
+      (message "The page ended the hint session"))))
 
 (ladybird--defhandler "hints_list" (conn msg)
   "Take the labels a page on CONN shows for the hint session in progress.
@@ -4628,7 +4655,8 @@ without the feature \"eval\", which does not name the request."
          (not (ladybird--feature-p conn "eval")))
     (ladybird--create-failed conn (ladybird--pop-creating conn)
                              (alist-get 'message msg)))
-   (t (message "ladybird: %s: %s" (ladybird--conn-name conn)
+   (t (ladybird--hint-refused conn msg)
+      (message "ladybird: %s: %s" (ladybird--conn-name conn)
                (alist-get 'message msg)))))
 
 (ladybird--defhandler "popup_blocked" (conn msg)

@@ -870,7 +870,10 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
       others with "ladybird: not opening URL". The context menu's "Open Link" and "Open
       Link in New Buffer" go through it too. A chosen `"input"` turns
       `ladybird-command-mode` off after `hints_end`, also when it was switched on by hand
-      in a field.
+      in a field. `ladybird--hint-refused` turns it on again, with the flag
+      `ladybird--field-page-mode` of before, when an `error` or a `hints_cancelled` names
+      the session, unless an `ime` changed `ladybird--field-focused` or the mode was
+      switched in between (`ladybird--field-hint`).
     - The session ends, sending nothing: on `hints_cancelled` naming its view and id,
       also while it waits for the labels ("The page ended the hint session"; dialog
       prompts are not touched, and `request_cancelled` does not end a session); on an
@@ -883,9 +886,9 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
     - The connection keeps the view and id of the 16 sessions that ended last
       (`hints-ended`); an `error` with one of them answers a `hints_narrow` or
       `hints_end` that crossed the end and is ignored. A session that a label ended by
-      activating its item is among them only once a `hints_cancelled` names it: an `error`
-      before that says why nothing was activated. An `error` with another id or none is
-      reported like any other.
+      activating its item is among them only once a `hints_cancelled` names it, which is
+      told like the end of a session in progress: an `error` before that says why nothing
+      was activated. An `error` with another id or none is reported like any other.
 
 ## 7. Tasks in dependency order
 

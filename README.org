@@ -763,8 +763,8 @@ http or https URL, or a file URL on a page that is a file itself; another one is
 with a message.  Characters typed before the labels arrive count.  When the page ends the
 hints (it navigates, crashes or does not answer in time) or the server refuses them, they
 end here too, with a message.  So does a choice that the server cannot carry out, as when
-something covers the element or a dialog of the page waits.  It needs a server whose
-welcome lists the =hints= feature.
+something covers the element or a dialog of the page waits; command mode left for a field
+comes back then.  It needs a server whose welcome lists the =hints= feature.
 
 What a page asks comes to the minibuffer: alerts (in the echo area; =ladybird-alert-style=
 makes them wait for a key), confirmations, prompts, the choices of a select element,

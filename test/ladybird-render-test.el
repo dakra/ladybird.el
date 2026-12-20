@@ -5261,9 +5261,18 @@ ID defaults to the last one sent, ITEMS to the test items."
                           conn `((type . "error") (view . 1) (id . ,second)
                                  (message . "nothing was activated"))))
                        '("ladybird: test: nothing was activated")))
-        ;; The end of the session crossed the choice.
-        (ladybird-test-receive conn `((type . "hints_cancelled") (view . 1)
-                                      (id . ,second)))
+        ;; The end of the session crossed the choice, which comes to nothing.
+        (should (equal (ladybird-render-test-hint-messages
+                         (ladybird-test-receive
+                          conn `((type . "hints_cancelled") (view . 1) (id . ,second))))
+                       '("The page ended the hint session")))
+        ;; It crossed the end of a session in which nothing was chosen.
+        (let ((third (ladybird-render-test-hint-start)))
+          (ladybird-render-test-keys "C-g")
+          (should-not (ladybird-render-test-hint-messages
+                        (ladybird-test-receive
+                         conn `((type . "hints_cancelled") (view . 1)
+                                (id . ,third))))))
         (should-not (ladybird-render-test-hint-messages
                       (dolist (id (list first second))
                         (ladybird-test-receive
@@ -5283,6 +5292,64 @@ ID defaults to the last one sent, ITEMS to the test items."
           (ladybird-render-test-keys "C-c C-o C-g"))
         (should (= (length (ladybird--conn-hints-ended conn)) 16))
         (should-not (member (cons 1 first) (ladybird--conn-hints-ended conn)))))))
+
+(ert-deftest ladybird-render-test-hint-field-refused ()
+  ;; Command mode is on again when a text field chosen in it does not get
+  ;; the focus, whether the server refuses it or had ended the session.
+  (ladybird-render-test-with-hints
+    (let ((ime (lambda (enabled)
+                 (ladybird-test-receive
+                  conn `((type . "ime") (view . 1) (enabled . ,enabled)))))
+          (answer (lambda (type id)
+                    (ladybird-test-receive
+                     conn `((type . ,type) (view . 1) (id . ,id)
+                            (message . "nothing was activated"))))))
+      (ladybird-command-mode 1)
+      (dolist (type '("error" "hints_cancelled"))
+        (ert-info (type)
+          (let ((id (ladybird-render-test-hint-start)))
+            (ladybird-render-test-keys "ad")
+            (should-not ladybird-command-mode)
+            (funcall answer "error" (1- id))
+            (should-not ladybird-command-mode)
+            (funcall answer type id)
+            (should ladybird-command-mode))))
+      ;; Once the focus is in a field, an error about the hint leaves it there.
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "ad")
+        (funcall ime t)
+        (funcall answer "error" id)
+        (should-not ladybird-command-mode))
+      ;; Switched on by hand in a field, it is on as before.
+      (ladybird-command-mode 1)
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "ad")
+        (funcall answer "error" id)
+        (should ladybird-command-mode)
+        (should (eq ladybird--field-page-mode 'hand)))
+      ;; On because no function turned it off for the field, it is not taken
+      ;; for switched on by hand.
+      (funcall ime :false)
+      (let ((ladybird-field-focus-functions nil))
+        (funcall ime t))
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "ad")
+        (funcall answer "error" id)
+        (should ladybird-command-mode)
+        (should-not ladybird--field-page-mode))
+      ;; A switch by hand after the choice counts.
+      (funcall ime :false)
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "ad")
+        (ladybird-command-mode 'toggle)
+        (ladybird-command-mode 'toggle)
+        (funcall answer "error" id)
+        (should-not ladybird-command-mode))
+      ;; Page mode stays.
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "ad")
+        (funcall answer "error" id)
+        (should-not ladybird-command-mode)))))
 
 (ert-deftest ladybird-render-test-hint-link-schemes ()
   ;; With a prefix argument a link opens in a new buffer only with http
