@@ -40,7 +40,7 @@ never installs the module."
                  (const :tag "Do nothing" nil))
   :group 'ladybird)
 
-(defconst ladybird--minimum-module-version "0.1.0"
+(defconst ladybird--minimum-module-version "0.2.0"
   "Oldest native module version this Elisp code works with.
 A release of that version has the module to download.")
 

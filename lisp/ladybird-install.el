@@ -18,7 +18,7 @@
 
 (declare-function ladybird-stop-server "ladybird" (&optional ask))
 
-(defconst ladybird--wanted-server-version "0.1.0"
+(defconst ladybird--wanted-server-version "0.2.0"
   "Version of the server this package is made for.
 `ladybird-install' installs it, and an older server that Emacs connects
 to is reported.")

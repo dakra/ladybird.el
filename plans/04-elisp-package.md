@@ -37,7 +37,7 @@ Repo `/Users/daniel/src/dakra/ladybird`, Elisp under `lisp/`:
 
 | File | Contents |
 | --- | --- |
-| `lisp/ladybird.el` | header (`Package-Requires: ((emacs "32.1"))`, Version 0.1.0), customization, module loading, `ladybird-mode`, `ladybird-command-mode`, buffers/views, rendering, input commands, page UI, `browse-url`. Requires the two files below. |
+| `lisp/ladybird.el` | header (`Package-Requires: ((emacs "32.1"))`, Version 0.2.0), customization, module loading, `ladybird-mode`, `ladybird-command-mode`, buffers/views, rendering, input commands, page UI, `browse-url`. Requires the two files below. |
 | `lisp/ladybird-conn.el` | hosts/endpoints, record framing, connection struct and state machine, send/dispatch, keepalive, redial. No buffer knowledge beyond a view-id → buffer table and a handler table. |
 | `lisp/ladybird-keys.el` | pure functions: Emacs event → protocol key/mouse/wheel message fields, CSS cursor → pointer symbol. No process or buffer state; fully ERT-testable. |
 | `lisp/ladybird-install.el` | `ladybird-install`, `ladybird-update`: the server from the releases of `dakra/zweipunkt`, one directory per version (3.1); the report of a server older than `ladybird--wanted-server-version`. |

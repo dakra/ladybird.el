@@ -490,12 +490,12 @@ colours at 100×100 points.
 `src/module.zig`, `src/emacs.zig`/`emacs.h` (copied from ghostel, symbols trimmed to:
 `nil t error quit wrong-type-argument ladybird-module-error canvas-refresh plist-get
 multibyte-string-p provide ladybird-module list cons :data-width :data-height frame desync`
-plus status symbols), `src/version.zig` = "0.1.0", `vendor/emacs-module.h`,
+plus status symbols), `src/version.zig` = "0.2.0", `vendor/emacs-module.h`,
 `lisp/ladybird-module-load.el`. Functions: `ladybird-module-version`, `create-session`, `close`,
 `stats` (zeros). Add `env.canvasData` with the `env.size` check; `emacs_module_init` returns 2
 if `runtime->size`/env too small (Emacs < 32).
 Acceptance: `make build` on macOS arm64; `emacs --batch -l lisp/ladybird-module-load.el --eval
-'(progn (ladybird-load-module) (princ (ladybird-module-version)))'` prints `0.1.0`; ERT
+'(progn (ladybird-load-module) (princ (ladybird-module-version)))'` prints `0.2.0`; ERT
 `ladybird-test-version` and `ladybird-test-session-lifecycle` (create, stats, close, `close` again
 signals `ladybird-module-error`, dropping a session and `(garbage-collect)` does not crash).
 

@@ -295,7 +295,7 @@ WHOLE_LIMIT = {"request_snapshot": 16 << 20, "request_network": 1000}
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
 VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error"}
 # The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 SERVER_RELEASES = "https://github.com/dakra/zweipunkt/releases/download"
 
 

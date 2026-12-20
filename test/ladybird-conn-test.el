@@ -805,7 +805,7 @@ session.  A canvas of the first frame's size is attached to view 1."
       (should (eq (ladybird--conn-state conn) 'hello))
       (should (equal (alist-get 'type hello) "hello"))
       (should (equal (alist-get 'protocol hello) 1))
-      (should (equal (alist-get 'client hello) "ladybird 0.1.0"))
+      (should (equal (alist-get 'client hello) "ladybird 0.2.0"))
       (should (equal (alist-get 'viewport hello)
                      '((width . 1600) (height . 1000) (dpr . 2.0))))
       (should (equal (alist-get 'encodings hello) ["zstd" "raw"]))
