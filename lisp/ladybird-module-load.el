@@ -106,8 +106,8 @@ A string that is no version is not."
      ((not (file-exists-p file))
       (format "Native module %s not found" file))
      ((and version (not (ladybird--module-version-ok-p version)))
-      (format "Native module version %S in %s is not a version or older than required %s"
-              version dir ladybird--minimum-module-version)))))
+      (format "The native module in %s has version %s, and %s or later is needed"
+              dir version ladybird--minimum-module-version)))))
 
 (defun ladybird--module-platform ()
   "Return the platform of this Emacs as releases name it, or nil.
@@ -202,7 +202,7 @@ They are elements (HOW . COMMAND) with the HOW of `ladybird--install-module'."
 Return `download', `build' or nil, without asking when neither can work."
   (when-let* ((installers (ladybird--module-installers)))
     (pcase (car (read-multiple-choice
-                 (concat problem ".  Install it?")
+                 (concat problem ".  Install the module?")
                  `(,@(and (assq 'download installers)
                           `((?d "download"
                                 ,(concat "Download it from "
