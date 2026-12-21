@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -133,8 +133,22 @@ connection (rexel does the same).
 
 A view is one Ladybird `HeadlessWebView` (one page, with a WebContent process of its
 own). A server has up to `welcome.max_views` views at a time (an integer; a server that
-leaves it out has one). They share the server's cookies and storage. View ids are never
-reused within a server process: a view created after `close_view` gets the next id.
+leaves it out has one). They share the server's cookies and storage, but for private views
+(below). View ids are never reused within a server process: a view created after
+`close_view` gets the next id.
+
+With `"private_views"` (§2) a `create_view` with `"private": true` makes a **private
+view**, whose page is in the server's private session, as one in a private window of the
+Ladybird app: the cookies and storage of its sites are those of that session, and so are
+the permissions granted in it, while what the server's profile blocks is blocked there
+too; all private views of the server share the session, which is kept in memory. The
+session ends when the last private view closes, or, when a download of a private view is
+in progress or paused then, once that is over. The downloads of private views are then forgotten,
+each with `download_removed` (§6.4), and the next private view begins a new session. The
+page of a private view is not recorded in the history (§6.5), its paused downloads are not
+kept for a later run (§6.4), and the views that it opens are private too (§3.1).
+`view_created`, `view_added` (§6.7) and the views of `welcome` and of `views` (§6.7) have
+`"private": true` for a private view and leave it out for others.
 
 Every view has its own frame sequence, flow control (§4.2) and shared memory segment
 (§4.3). Frames of several views share the connection; the bands of one frame (§4.4)
@@ -169,7 +183,7 @@ input and output until the client disconnects.
 
 | Client → server | Fields | Effect |
 | --- | --- | --- |
-| `create_view` | `url` (optional), `width`, `height`, `dpr`, `request` (optional integer) | Server creates a view and answers with `view_created` followed by `state` and a frame, or with an `error` when it cannot (the server has `max_views` views already). Both answers echo `request`. A `width`, `height` or `dpr` that the message does not have is 800, 600 or 1 |
+| `create_view` | `url` (optional), `width`, `height`, `dpr`, `request` (optional integer), `private` (optional boolean, false when left out) | Server creates a view and answers with `view_created` followed by `state` and a frame, or with an `error` when it cannot (the server has `max_views` views already). Both answers echo `request`. A `width`, `height` or `dpr` that the message does not have is 800, 600 or 1 |
 | `close_view` | `view` | Closes it; server answers `view_closed`. A `close_view` for a view that is closed already gets no answer, one for an id that never existed an `error` |
 | `set_viewport` | `view`, `width`, `height`, `dpr` | Device pixels. Server resizes the view; the next frame has the new size and the `full` flag. The server clamps each dimension to 16000 and the area to 64 000 000 pixels (reducing the height); a `dpr` outside 0.25–8 is answered with `error` and changes nothing |
 | `set_visibility` | `view`, `visible` | Maps to `set_system_visibility_state`, except for a view with an owner (§6.7); a hidden view sends no frames |
@@ -177,8 +191,8 @@ input and output until the client disconnects.
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true; a control connection, which gets no `state`, is told both by the answer (§6.7). With `opener`, the id of another view, it announces a view a page of that view opened (§3.1). `owner` is there for a view that has an owner (§6.7) |
-| `popup_blocked` | `view`, `url` (null when unknown) | A page tried to open a window with user activation (also middle click and "open in new tab") and the server made no view for it (§3.1); the client may offer to `create_view` with that URL. Ladybird drops popups without user activation silently |
+| `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true; a control connection, which gets no `state`, is told both by the answer (§6.7). With `opener`, the id of another view, it announces a view a page of that view opened (§3.1). `owner` is there for a view that has an owner (§6.7), `private` for a private view |
+| `popup_blocked` | `view`, `url` (null when unknown) | A page tried to open a window with user activation (also middle click and "open in new tab") and the server made no view for it (§3.1); the client may offer to `create_view` with that URL, private for a private view (§3). Ladybird drops popups without user activation silently |
 | `view_closed` | `view`, `reason` (`"closed"`, `"crashed"`, `"client"`) | |
 | `state` | `view`, `url`, `title`, `loading`, `can_go_back`, `can_go_forward`, `zoom` | Whole state, sent whenever any of it changes. Sending the whole thing keeps the client stateless |
 | `load_finished` | `view`, `url` | A load of the page is over; the `state` sent before it has the page's URL and title and `loading` false, unless another load has started. Also sent for a load that was cancelled and for one that ended on an error page, but not after `stop`, nor for a load that another one replaced |
@@ -202,8 +216,8 @@ client is connected, opens a hidden view, whatever `popups` says, when the two l
 leave room for it. A client hears of that view with `view_added` (§6.7), which has
 `opener`, and shows it with `set_visibility` if it wants to.
 
-The view has the size and `dpr` of its opener until the client sends `set_viewport`.
-Its `url` is `about:blank` until the page's URL is known. A client that does not want
+The view has the size and `dpr` of its opener until the client sends `set_viewport`,
+and is private when the opener is (§3). Its `url` is `about:blank` until the page's URL is known. A client that does not want
 it sends `close_view`. One action of the user lets the page open one window; a link
 the user clicks with the middle button or with Ctrl opens one more.
 
@@ -816,7 +830,8 @@ Rules:
   "download N cannot be paused", "download N is not paused" and "download N is over".
 - Downloads outlive the client: the next one finds them in `welcome.downloads`. A server
   that keeps its profile also lists the paused downloads of an earlier run, which can be
-  resumed, and the client of a server that stops gets no message for them.
+  resumed, but not those of private views (§3), and the client of a server that stops
+  gets no message for them.
 
 ### 6.5 Browsing history
 
@@ -844,8 +859,9 @@ Rules:
   `create_view` loads: under its URL without the fragment, once it has finished loading
   or has a title or a favicon, whichever comes first, and its title again when that
   changes. A window that the server does not show (`popup_blocked`, §3.1) records
-  nothing. Only pages of `http`, `https` and `file` URLs are listed. Clearing the
-  history in `about:settings` of a view clears the server's.
+  nothing, and neither does a private view (§3). Only pages of `http`, `https` and
+  `file` URLs are listed. Clearing the history in `about:settings` of a view clears the
+  server's.
 - A server run with `--disable-sql-database` records nothing and lists nothing. A
   server whose History database cannot be opened or is from a newer Ladybird keeps its
   history in memory until it exits.
@@ -897,7 +913,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,

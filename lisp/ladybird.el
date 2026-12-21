@@ -260,6 +260,8 @@ otherwise.")
 (defvar-local ladybird--owner nil
   "Name of the program that opened the page, or nil.
 It is empty for a program that gave none.")
+(defvar-local ladybird--private nil
+  "Non-nil for a page in its server's private session.")
 (defvar-local ladybird--console nil
   "Non-nil while `ladybird-toggle-console' has the page's console output on.")
 (defvar-local ladybird--repl nil "The REPL buffer of the page buffer.")
@@ -415,16 +417,18 @@ page could make the text that follows read backwards with them."
         (insert "ladybird needs a graphical frame\n"))
       (goto-char (point-min)))))
 
-(defun ladybird--make-view-buffer (conn view url &optional host)
+(defun ladybird--make-view-buffer (conn view url &optional host private)
   "Return a new page buffer for VIEW on CONN, opening with URL.
 VIEW is nil for a view not yet created.  HOST is the (LABEL
-ENDPOINT...) list CONN was dialled with."
+ENDPOINT...) list CONN was dialled with.  PRIVATE non-nil makes it a
+private page."
   (let ((buffer (generate-new-buffer " *ladybird*")))
     (with-current-buffer buffer
       (ladybird-mode)
       (setq ladybird--conn conn
             ladybird--view view
             ladybird--url-at-create url
+            ladybird--private private
             ladybird--host (or host
                              (and conn (cons (ladybird--conn-host conn)
                                              (ladybird--conn-endpoints conn)))))
@@ -667,8 +671,9 @@ A window system sends `iconify-frame' and `make-frame-visible'."
 
 (defun ladybird--create-view ()
   "Ask the server for a view for the current buffer.
-The view opens the buffer's URL at the size of its windows.  The
-request carries an id that the server's answer names."
+The view opens the buffer's URL at the size of its windows, in the
+server's private session for a private page.  The request carries an id
+that the server's answer names."
   (unless (or ladybird--view ladybird--creating)
     (let* ((size (or (ladybird--desired-size) (ladybird--hello-viewport)))
            (conn ladybird--conn)
@@ -684,7 +689,8 @@ request carries an id that the server's answer names."
                          `((url . ,(or (ladybird--url) ladybird-home-url))
                            (width . ,(nth 0 size))
                            (height . ,(nth 1 size))
-                           (dpr . ,(nth 2 size)))
+                           (dpr . ,(nth 2 size))
+                           ,@(and ladybird--private '((private . t))))
                          (lambda (msg)
                            (ladybird--create-answered conn buffer msg))))
         (unless (cdr entry)
@@ -782,9 +788,9 @@ those asked for and not yet made."
 
 (defun ladybird--keep-state (entry state)
   "Give ENTRY of a connection's `kept' the STATE of its view.
-The entry keeps the opener and the owner of the view when STATE has
-none."
-  (dolist (field '(opener owner))
+The entry keeps the opener, the owner and the privacy of the view when
+STATE has none."
+  (dolist (field '(opener owner private))
     (when-let* (((not (assq field state)))
                 (known (assq field (cdr entry))))
       (push known state)))
@@ -811,7 +817,8 @@ its frame comes when a window shows it.  Return the new buffers."
       (when (or (null view) (eql view (car entry)))
         (setf (ladybird--conn-kept conn) (delq entry (ladybird--conn-kept conn)))
         (let ((buffer (ladybird--make-view-buffer
-                       conn (car entry) (alist-get 'url (cdr entry)))))
+                       conn (car entry) (alist-get 'url (cdr entry)) nil
+                       (alist-get 'private (cdr entry)))))
           (with-current-buffer buffer
             (setq ladybird--opener (alist-get 'opener (cdr entry))
                   ladybird--owner (alist-get 'owner (cdr entry)))
@@ -825,11 +832,16 @@ its frame comes when a window shows it.  Return the new buffers."
 (defun ladybird--create-failed (conn buffer reason)
   "Give up on BUFFER, for which CONN's server opened no view.
 REASON is the server's message.  On a server that holds one page and
-has it, the URL is loaded in that page, shown where BUFFER was."
+has it, as private as BUFFER, the URL is loaded in that page, shown
+where BUFFER was."
   (let* ((page (and (= (ladybird--max-views conn) 1)
                     (ladybird--page-buffer conn)))
          (url (and (buffer-live-p buffer)
-                   (buffer-local-value 'ladybird--url-at-create buffer))))
+                   (buffer-local-value 'ladybird--url-at-create buffer)))
+         (page (and page (buffer-live-p buffer)
+                    (eq (not (buffer-local-value 'ladybird--private buffer))
+                        (not (buffer-local-value 'ladybird--private page)))
+                    page)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (setq ladybird--creating nil))
@@ -948,7 +960,8 @@ a page buffer by that lingers, see `ladybird--linger', unless
          (t
           (cl-incf new)
           (with-current-buffer (ladybird--make-view-buffer
-                                conn id (alist-get 'url view))
+                                conn id (alist-get 'url view) nil
+                                (alist-get 'private view))
             (ladybird--apply-state view))))))
     (dolist (entry (ladybird--conn-kept conn))
       (ladybird--send conn `((type . "set_visibility") (view . ,(car entry))
@@ -1037,7 +1050,8 @@ window is selected.  The server learns at once whether it is shown, so a
 page in the background does not render."
   (let* ((opener (ladybird--view-buffer conn `((view . ,(alist-get 'opener msg)))))
          (buffer (ladybird--make-view-buffer conn (alist-get 'view msg)
-                                             (alist-get 'url msg))))
+                                             (alist-get 'url msg) nil
+                                             (alist-get 'private msg))))
     (with-current-buffer buffer
       (setq ladybird--opener (alist-get 'opener msg)
             ladybird--owner (alist-get 'owner msg))
@@ -1168,7 +1182,7 @@ connection is being dialled again is closed when it is back."
       (cond
        (ladybird-keep-view-on-kill
         (push (cons view `((opener . ,ladybird--opener) (owner . ,ladybird--owner)
-                           ,@ladybird--state))
+                           (private . ,ladybird--private) ,@ladybird--state))
               (ladybird--conn-kept conn))
         (when (ladybird--ready-p conn)
           (ladybird--send-view "set_visibility" '(visible . :false))
@@ -1281,6 +1295,7 @@ The first says where keys go and switches that when clicked."
                             "Keys go to the page; mouse-1: command mode")
                'local-map (make-mode-line-mouse-map
                            'mouse-1 #'ladybird-mode-line-toggle))
+   (and ladybird--private ":Private")
    (and (alist-get 'loading ladybird--state) ":Loading")))
 
 (defun ladybird-mode-line-toggle (event)
@@ -2511,18 +2526,22 @@ The local server is passed through `ladybird--local-host', with QUIET."
     (_ (pop-to-buffer-same-window buffer)
        (setq ladybird--last-buffer buffer))))
 
-(defun ladybird--open (url host)
+(defun ladybird--open (url host &optional private)
   "Open URL in a new page buffer on HOST and return the buffer.
-HOST is a (LABEL ENDPOINT...) list.  The buffer is shown as
-`ladybird-new-page-display' says.  A connected server that holds as
-many pages as it can and holds only one loads URL in it; one that
-holds more is refused with a `user-error'."
+HOST is a (LABEL ENDPOINT...) list.  PRIVATE non-nil makes it a private
+page.  The buffer is shown as `ladybird-new-page-display' says.  A
+connected server that holds as many pages as it can and holds only one
+loads URL in it if that page is as private; otherwise, and on one that
+holds more, URL is refused with a `user-error'."
   (ladybird--ensure-module)
   (let* ((conn (ladybird--find-conn host))
          (full (and (ladybird--ready-p conn)
                     (>= (ladybird--view-count conn) (ladybird--max-views conn))))
          (page (and full (= (ladybird--max-views conn) 1)
-                    (ladybird--page-buffer conn))))
+                    (ladybird--page-buffer conn)))
+         (page (and page (eq (not private)
+                             (not (buffer-local-value 'ladybird--private page)))
+                    page)))
     (cond
      (page
       (ladybird--display-new-page page)
@@ -2530,7 +2549,7 @@ holds more is refused with a `user-error'."
       page)
      (full (user-error "%s" (ladybird--full-message conn)))
      (t
-      (let ((buffer (ladybird--make-view-buffer nil nil url host)))
+      (let ((buffer (ladybird--make-view-buffer nil nil url host private)))
         (ladybird--display-new-page buffer)
         (condition-case err
             (let ((conn (ladybird--connect host
@@ -2559,6 +2578,24 @@ completions."
            host)))
   (ladybird--open (if (or (null url) (string-empty-p url)) ladybird-home-url url)
                 (if (consp host) host (ladybird--host host))))
+
+;;;###autoload
+(defun ladybird-private (&optional url host)
+  "Open URL in a new private page buffer.
+A private page is in the private session of its server: the cookies
+and storage of its sites, and the permissions granted to them, are those
+that all private pages of the server share, kept in memory until the
+last of them closes and their downloads are over.  It adds nothing to
+the server's history, and the pages it opens are private too.  URL and
+HOST are as for `ladybird'."
+  (interactive
+   (let ((host (if current-prefix-arg (ladybird--read-host nil t) (ladybird--host nil t))))
+     (list (ladybird--read-url-on host (format-prompt "Private URL" ladybird-home-url)
+                                  ladybird-home-url)
+           host)))
+  (ladybird--open (if (or (null url) (string-empty-p url)) ladybird-home-url url)
+                (if (consp host) host (ladybird--host host))
+                t))
 
 (defvar-keymap ladybird--url-completion-map
   :doc "Keys of the URL prompt over `minibuffer-local-completion-map'.
@@ -3105,9 +3142,9 @@ attach, closes again unless it had page buffers before."
   "Load URL in the current page buffer, or with NEW-BUFFER in a new one.
 Text that is no URL is searched for or taken as a host name, as the
 server sees fit.  Interactively NEW-BUFFER is the prefix argument; a
-new buffer opens on the current buffer's host.  URL is then read with
-the pages the server visited last as completions, and the page's URL
-as default."
+new buffer opens on the current buffer's host, private when the current
+page is.  URL is then read with the pages the server visited last as
+completions, and the page's URL as default."
   (interactive
    (list (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
                              (ladybird--url) ladybird--conn)
@@ -3116,7 +3153,7 @@ as default."
   (when (string-empty-p url)
     (user-error "No URL"))
   (if new-buffer
-      (ladybird--open url ladybird--host)
+      (ladybird--open url ladybird--host ladybird--private)
     (ladybird--check-view)
     (ladybird--send-view "load" `(url . ,url))))
 
@@ -3189,9 +3226,11 @@ This is `thing-at-point' of `url' in a page buffer."
   (ladybird-reload))
 
 (defun ladybird-new-buffer ()
-  "Open the current page's URL in a new page buffer on the same host."
+  "Open the current page's URL in a new page buffer on the same host.
+The new page is private when the current one is."
   (interactive nil ladybird-mode)
-  (ladybird--open (or (ladybird--url) ladybird-home-url) ladybird--host))
+  (ladybird--open (or (ladybird--url) ladybird-home-url) ladybird--host
+                  ladybird--private))
 
 (defun ladybird--read-screenshot-kind ()
   "Read what of a page to take a screenshot of, as a list (KIND SELECTOR)."
@@ -4324,12 +4363,13 @@ that is a file itself."
 
 (defun ladybird--follow-link (url &optional new-buffer)
   "Load URL, a link of the current page, in the page.
-With NEW-BUFFER it opens in a new page buffer.  A URL that
-`ladybird--link-url-p' does not accept is refused with a message."
+With NEW-BUFFER it opens in a new page buffer, private when the current
+page is.  A URL that `ladybird--link-url-p' does not accept is refused
+with a message."
   (cond
    ((not (ladybird--link-url-p url (ladybird--url)))
     (message "ladybird: not opening %s" (ladybird--echo-line (format "%s" url))))
-   (new-buffer (ladybird--open url ladybird--host))
+   (new-buffer (ladybird--open url ladybird--host ladybird--private))
    (t (ladybird--send-view "load" `(url . ,url)))))
 
 (defun ladybird--hint-choose (hint item)
@@ -4684,11 +4724,12 @@ server that has all the pages it can hold."
                            "  (\\[ladybird-open-blocked-popup] opens it)"))))))))
 
 (defun ladybird-open-blocked-popup ()
-  "Open the window the page last tried to open in a new page buffer."
+  "Open the window the page last tried to open in a new page buffer.
+The new page is private when the current one is."
   (interactive nil ladybird-mode)
   (unless ladybird--blocked-popup
     (user-error "The page tried to open no window"))
-  (ladybird--open ladybird--blocked-popup ladybird--host))
+  (ladybird--open ladybird--blocked-popup ladybird--host ladybird--private))
 
 
 ;;; Dialogs and pickers

@@ -72,6 +72,10 @@ and for no other.
 - A page is 800 by 600 unless `create_view` gives it a `width` and a `height`.  Many
   sites show their narrow layout at that size, with a menu in place of their links:
   open a page as wide as the user would see it.
+- A run with `--private` opens private pages: their cookies and storage are apart from
+  those of the pages opened without it, so a site can be tried as a second user, or
+  logged out, beside a page that is logged in.  The private pages of a server share one
+  session, which ends when the last of them has closed and their downloads are over.
 - `request_snapshot` shows what is in the page, with a `ref` for each element.  Click,
   fill and press with those refs, and take a new snapshot when the page has changed.
   The outline of a long page ends before the page does: the answer then has `next`,

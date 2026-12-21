@@ -2470,6 +2470,63 @@ https://example.org? (allow once, allow always, deny) "))
                          (dpr . 1.0))))
         (should (eq (buffer-local-value 'ladybird--conn popup) conn))))))
 
+(ert-deftest ladybird-render-test-private ()
+  (ladybird-render-test-with-view
+    (save-window-excursion
+      ;; A private page asks for a view in the private session, and so do
+      ;; the pages opened from it.
+      (with-current-buffer (ladybird-private "mock://p" ladybird--host)
+        (should ladybird--private)
+        (should (string-match-p ":Private" (ladybird--mode-line-process)))
+        (should (eq (alist-get 'private (car (ladybird-test-sent "create_view"))) t))
+        (setq ladybird-test-sent nil)
+        (should (buffer-local-value 'ladybird--private (ladybird-new-buffer)))
+        (should (eq (alist-get 'private (car (ladybird-test-sent "create_view"))) t)))
+      ;; Those opened from a page that is not private are not.
+      (should-not (string-match-p ":Private" (ladybird--mode-line-process)))
+      (setq ladybird-test-sent nil)
+      (should-not (buffer-local-value 'ladybird--private (ladybird-new-buffer)))
+      (should-not (assq 'private (car (ladybird-test-sent "create_view")))))
+    ;; A page that a page opened is private when the server says so, also
+    ;; while it has no buffer.
+    (ladybird-test-receive conn '((type . "view_created") (view . 7) (opener . 1)
+                                  (url . "about:blank") (private . t)))
+    (let ((ladybird-keep-view-on-kill t))
+      (kill-buffer (gethash 7 (ladybird--conn-views conn))))
+    (ladybird-test-receive conn '((type . "state") (view . 7) (url . "mock://p")
+                                  (title . "P") (loading) (can_go_back)
+                                  (can_go_forward) (zoom . 1.0)))
+    (should (buffer-local-value 'ladybird--private (car (ladybird--restore-kept conn 7))))
+    ;; So is a page of the welcome, and a buffer whose view is gone asks
+    ;; for one as private as it was.
+    (ladybird--drop conn)
+    (ladybird-test-run-timer (ladybird--conn-timer conn))
+    (setq ladybird-test-sent nil)
+    (ladybird-test-receive conn (ladybird-test-welcome
+                                 '(((view . 1) (url . "mock://one"))
+                                   ((view . 8) (url . "mock://w") (private . t)))))
+    (should (buffer-local-value 'ladybird--private (gethash 8 (ladybird--conn-views conn))))
+    (should-not ladybird--private)
+    (let ((created (ladybird-test-sent "create_view")))
+      (should (= (length created) 4))
+      (should (= (seq-count (lambda (message) (alist-get 'private message)) created) 3)))))
+
+(ert-deftest ladybird-render-test-private-one-page ()
+  ;; A server that holds one page loads a page there only when it is as private.
+  (ladybird-render-test-with-view
+    (ladybird-render-test-one-page-server conn)
+    (save-window-excursion
+      (should-error (ladybird-private "mock://p" ladybird--host) :type 'user-error)
+      (ladybird-new-buffer)
+      (should (equal (alist-get 'url (car (ladybird-test-sent "load"))) "mock://one"))
+      ;; A blocked popup of a private page opens private.
+      (setf (ladybird--conn-server-info conn) (ladybird-test-welcome))
+      (setq ladybird--private t
+            ladybird--blocked-popup "mock://popped"
+            ladybird-test-sent nil)
+      (should (buffer-local-value 'ladybird--private (ladybird-open-blocked-popup)))
+      (should (eq (alist-get 'private (car (ladybird-test-sent "create_view"))) t)))))
+
 (ert-deftest ladybird-render-test-clipboard ()
   (ladybird-render-test-with-view
     (ladybird-test-receive conn '((type . "clipboard") (view . 1)
@@ -4933,7 +4990,7 @@ ID defaults to the last one sent, ITEMS to the test items."
         (setq pulsed nil)
         (let ((opened nil))
           (cl-letf (((symbol-function 'ladybird--open)
-                     (lambda (url _host) (push url opened))))
+                     (lambda (url _host &optional _private) (push url opened))))
             (ladybird-render-test-hint-start "C-u C-c C-o")
             (ladybird-render-test-keys "aa"))
           (should (equal opened (list url)))
@@ -5548,7 +5605,8 @@ ID defaults to the last one sent, ITEMS to the test items."
                                    ((view . 2) (url . "mock://2") (title . "Two")))))
       (should-not (gethash 2 (ladybird--conn-views conn)))
       (should (equal (ladybird--conn-kept conn)
-                     '((2 (owner) (opener) (view . 2) (url . "mock://2") (title . "Two")))))
+                     '((2 (private) (owner) (opener) (view . 2) (url . "mock://2")
+                          (title . "Two")))))
       (should (equal (ladybird-test-sent)
                      '(((type . "set_visibility") (view . 2) (visible))
                        ((type . "set_focus") (view . 2) (focused)))))

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Drive Ladybird pages on a zweipunkt server from a shell or an agent.
 
-  ladybird-control.py [--socket PATH] [--name NAME] [--all-views] [--full]
-                      [MESSAGE...]
+  ladybird-control.py [--socket PATH] [--name NAME] [--all-views] [--private]
+                      [--full] [MESSAGE...]
   ladybird-control.py --start-server
   ladybird-control.py --stop-server PATH
   ladybird-control.py --install-server
@@ -18,14 +18,14 @@ In an answer, a string that is longer than 2000 characters is cut to them and
 a list that is longer than 100 items to those, and "cut" in the answer names
 each and says how long it is.  "request_views" prints of each page its "view",
 "url" and "title", whether it is "loading" and "visible", its "dialog", and
-its "opener", "pickers", "downloads" and "load_error" when it has them.  A list
-of "request_network" has of each request its "id", "method", "url", "initiator",
-"status", "size", "error" and "pending", those it has, and none is longer than
-200 characters.  The answer to a "load" has no "title", "status" or
-"load_error" while the page is "loading": they come with "wait_for_load".
---full prints every answer whole.  A message that is sent again for that does
-again what it does: where an "eval" changes the page, let its script return
-less instead.
+its "opener", "pickers", "downloads" and "load_error" when it has them, and
+"private" for a private page.  A list of "request_network" has of each request
+its "id", "method", "url", "initiator", "status", "size", "error" and
+"pending", those it has, and none is longer than 200 characters.  The answer to
+a "load" has no "title", "status" or "load_error" while the page is "loading":
+they come with "wait_for_load".  --full prints every answer whole.  A message
+that is sent again for that does again what it does: where an "eval" changes
+the page, let its script return less instead.
 
 The server goes on showing its pages to Emacs meanwhile.  PATH is its Unix
 socket, by default the default socket, where a server started with
@@ -39,6 +39,13 @@ pages apart.  --all-views is for the others: every page of the server is
 listed, with its "owner" when a name opened it, and reached, and
 "request_browsing_history" and "shut_down", which ends the server, are
 answered.
+
+--private makes the pages that "create_view" opens private, as "private":true
+in it does: they have the cookies and storage of the server's private session,
+and the permissions granted there, which all of its private pages share and
+which go when the last of them has closed and their downloads are over, and
+they add nothing to its history.  The pages that they open are private too.  A
+site can so be tried as another user beside the pages of a run without it.
 
 --start-server starts a server of its own, with no pages, logins or history,
 and prints the path of its socket, which --socket takes.  The server runs on
@@ -293,7 +300,7 @@ SEARCH_FIELDS = {"request_snapshot": {"match"}, "request_network": {"match", "in
 SEARCH_LIMIT = {"request_snapshot": 16000, "request_network": 100}
 WHOLE_LIMIT = {"request_snapshot": 16 << 20, "request_network": 1000}
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
-VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error"}
+VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error", "private"}
 # The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
 SERVER_VERSION = "0.2.0"
 SERVER_RELEASES = "https://github.com/dakra/zweipunkt/releases/download"
@@ -675,6 +682,7 @@ def main():
     parser.add_argument("--socket", help=argparse.SUPPRESS)
     parser.add_argument("--name", help=argparse.SUPPRESS)
     parser.add_argument("--all-views", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--private", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--full", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--start-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--stop-server", metavar="PATH", help=argparse.SUPPRESS)
@@ -686,7 +694,7 @@ def main():
         parser.error("the path of the socket is empty")
     servers = [args.start_server, args.stop_server, args.install_server]
     if any(servers):
-        if (args.messages or args.socket or args.name is not None or args.all_views or args.full
+        if (args.messages or args.socket or args.name is not None or args.all_views or args.private or args.full
                 or len([option for option in servers if option]) > 1):
             parser.error("--start-server, --stop-server and --install-server go alone")
         if args.install_server:
@@ -726,6 +734,8 @@ def main():
                          '{"type":"request_views"} lists the pages')
         if kind in WAIT_FOR_AN_ELEMENT and ("selector" in message or "ref" in message):
             message.setdefault("timeout", ELEMENT_TIMEOUT)
+        if kind == "create_view" and args.private:
+            message.setdefault("private", True)
         view = ask(connection, message, args).get("view", view)
         asked = True
     if not asked:

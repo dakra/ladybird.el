@@ -171,6 +171,13 @@ try:
     assert failed["load_error"] and "status" not in failed, failed
     assert tool(json.dumps({"type": "close_view", "view": failed["view"]}))[0] == 0
 
+    # With --private the pages that it opens are private, and the list of the pages says so.
+    status, answers, errors = tool("--private", '{"type":"create_view","url":"mock://one"}', '{"type":"request_views"}')
+    private = answers[0]["view"]
+    assert status == 0 and sent()[-2]["private"] is True and answers[0]["private"] is True, (answers, errors)
+    assert [v.get("private") for v in answers[1]["views"] if v["view"] in (view, private)] == [None, True], answers
+    assert tool(json.dumps({"type": "close_view", "view": private}))[0] == 0
+
     # What a page asks beside a dialog is in the answers and in the list of the pages, and the tool sends the answer
     # to it for the view of the answer before.
     status, answers, errors = tool('{"type":"create_view","url":"mock://file"}', '{"type":"wait_for_load"}',

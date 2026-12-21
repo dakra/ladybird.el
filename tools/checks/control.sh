@@ -19,6 +19,7 @@ python3 -I "$CHECKS_DIR/control-contents.py" "$SOCKET" || fail "control-contents
 python3 -I "$CHECKS_DIR/control-popups.py" "$SOCKET" || fail "control-popups"
 python3 -I "$CHECKS_DIR/control-input.py" "$SOCKET" || fail "control-input"
 python3 -I "$CHECKS_DIR/control-own.py" "$SOCKET" || fail "control-own"
+python3 -I "$CHECKS_DIR/control-private.py" "$SOCKET" || fail "control-private"
 python3 -I "$CHECKS_DIR/control-pickers.py" "$SOCKET" || fail "control-pickers"
 python3 -I "$CHECKS_DIR/control-frames.py" "$SOCKET" || fail "control-frames"
 python3 -I "$CHECKS_DIR/control-network.py" "$SOCKET" || fail "control-network"

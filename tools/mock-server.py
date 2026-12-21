@@ -96,7 +96,9 @@ cannot be loaded: wait_for_load is an error for it, and request_views has
 its load_error.  Every other page has the status 200.  An answer about a
 view that is open has the view's url, title, loading, a dialog that is
 null, the status or load_error, and errors.  A page is loaded at once, so
-the answer to a create_view has it loaded.
+the answer to a create_view has it loaded.  A private view (protocol
+section 3) records no history, but has the cookie and the downloads of
+the other views, which the server keeps apart.
 The console messages of a view (protocol section 6.8) are those that
 mock://console, mock://console-error and mock://console-load-error, a
 page with a resource that is not there, made in it, which stay as long
@@ -343,6 +345,7 @@ class View:
         self.opener = None  # the view whose page opened this one
         # The name of the control connection that made the view or its opener, None for the client.
         self.owner = None
+        self.private = False
         # The messages of what the page asks beside a dialog, and the ids of those that the client was sent.
         self.pickers = []
         self.asked = set()
@@ -458,7 +461,11 @@ class View:
         return {"view": self.id, "url": self.url, "title": self.title,
                 "loading": self.loading, "can_go_back": self.can_go_back,
                 "can_go_forward": self.can_go_forward, "zoom": self.zoom,
-                "width": self.width, "height": self.height, "dpr": self.dpr}
+                "width": self.width, "height": self.height, "dpr": self.dpr, **self.privacy()}
+
+    def privacy(self):
+        """Return the private field of the messages that describe the view, which leave it out for one that is not."""
+        return {"private": True} if self.private else {}
 
 
 class Client:
@@ -799,7 +806,8 @@ class Server:
                                              ("elements_in_frames", self.args.no_elements),
                                              ("network_requests", self.args.no_control),
                                              ("fill_keys", self.args.no_elements),
-                                             ("covered_by", self.args.no_elements))
+                                             ("covered_by", self.args.no_elements),
+                                             ("private_views", False))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1286,7 +1294,7 @@ class Server:
         self.send_state(view)
         self.tell({"type": "load_finished", "view": view.id, "url": view.url})
         url = view.url.partition("#")[0]
-        if url != "about:blank":
+        if url != "about:blank" and not view.private:
             self.history = [(url, view.title or None)] + [
                 entry for entry in self.history if entry[0] != url]
 
@@ -1612,10 +1620,11 @@ class Server:
         view.title = ""
         view.opener = opener.id
         view.owner = opener.owner
+        view.private = opener.private
         view.visible = shown
         self.tell({"type": "view_created" if shown else "view_added", "view": view.id, "opener": opener.id,
                    "url": view.url, "title": view.title, "width": view.width,
-                   "height": view.height, "dpr": view.dpr, **self.owner_of(view)})
+                   "height": view.height, "dpr": view.dpr, **self.owner_of(view), **view.privacy()})
         self.navigate(view, url)
         self.pump(view)
         return {"opened": [view.id]}
@@ -1685,13 +1694,14 @@ class Server:
         view = self.add_view(url, m.get("width", width), m.get("height", height),
                              m.get("dpr", dpr))
         view.title = self.title_for(url)
+        view.private = m.get("private") is True
         if isinstance(m.get("request"), ControlRequest):
             view.visible = False
             view.owner = m["request"].client.name
             self.tell({"type": "view_added", **view.describe(), **self.owner_of(view)})
         self.tell({"type": "view_created", "view": view.id, **request,
                    "url": view.url, "title": view.title, "width": view.width,
-                   "height": view.height, "dpr": view.dpr, **self.owner_of(view)})
+                   "height": view.height, "dpr": view.dpr, **self.owner_of(view), **view.privacy()})
         self.finish_load(view)
         self.pump(view)
         if url.startswith("mock://"):
@@ -2900,7 +2910,7 @@ def selftest_hints(serve, hello):
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
-                                   "covered_by"]
+                                   "covered_by", "private_views"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3050,7 +3060,7 @@ def selftest_hints(serve, hello):
                            "--no-source", "--no-control", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
-    assert "features" not in welcome and "downloads" not in welcome
+    assert welcome["features"] == ["private_views"] and "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")
     client.send({"type": "hints", "view": view, "id": 1, "alphabet": "ab"})
@@ -3296,7 +3306,14 @@ def selftest_control(hello):
     added = control.ask({"type": "create_view", "url": "mock://two", "width": 64, "height": 48})["view"]
     announced = next_of(client, "view_added")
     assert (announced["view"], announced["owner"]) == (added, "selftest"), announced
+    assert "private" not in announced, announced
     assert next_of(client, "load_finished")["view"] == added
+    # A private view says so.
+    private = control.ask({"type": "create_view", "url": "mock://two", "width": 64, "height": 48, "private": True})
+    assert private["private"] is True and next_of(client, "view_added")["private"] is True, private
+    assert [v.get("private") for v in control.ask({"type": "request_views"})["views"]
+            if v["view"] == private["view"]] == [True]
+    assert control.ask({"type": "close_view", "view": private["view"]})["type"] == "done"
     # The console messages of a view are numbered, and an answer counts its errors.
     assert "console_messages" in control.welcome["features"]
     for url, errors in (("mock://console-load-error", 1), ("mock://console-error", 2), ("mock://console", 2)):

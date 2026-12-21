@@ -1,6 +1,6 @@
 {
   "name": "live-pages",
-  "comment": "Several pages on one server: each in its own buffer and view, painting its own canvas; a cookie set in one read in the other; C-c C-s switching; an animated page in no window sending no frames while the shown one animates, and a full frame when it is shown again; ladybird-new-page-display; a killed page leaving the other working; the welcome's limit; and the pages coming back with ladybird-connect on a socket server.",
+  "comment": "Several pages on one server: each in its own buffer and view, painting its own canvas; a cookie set in one read in the other; C-c C-s switching; an animated page in no window sending no frames while the shown one animates, and a full frame when it is shown again; ladybird-new-page-display; a killed page leaving the other working; a private page not seeing the cookie; the welcome's limit; and the pages coming back with ladybird-connect on a socket server.",
   "params": {
     "server": "stdio"
   },
@@ -235,6 +235,35 @@
       "assert": {
         "eval": "(= 2 (length (ladybird-live-pages)))"
       }
+    },
+    {
+      "group": "private",
+      "comment": "a private page opens with ladybird-private and does not see the cookie that the first page set; killed, it closes its view"
+    },
+    {
+      "eval": "(progn (ladybird-private (ladybird-live-url \"cookie.html\")) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(and (= 3 (length (ladybird-live-pages))) (ladybird-live-page-in-p (nth 2 (ladybird-live-pages)) \"cookie\") (ladybird-live-field-in (nth 2 (ladybird-live-pages)) \"cookie\"))"
+    },
+    {
+      "assert": {
+        "eval": "(and (buffer-local-value (quote ladybird--private) (nth 2 (ladybird-live-pages))) (not (buffer-local-value (quote ladybird--private) (car (ladybird-live-pages)))))"
+      }
+    },
+    {
+      "assert": {
+        "eval": "(not (string-match-p (concat \"\\\\(?:^\\\\|,\\\\)k=\" (regexp-quote ladybird-live-id) \"\\\\(?:,\\\\|$\\\\)\") (ladybird-live-field-in (nth 2 (ladybird-live-pages)) \"cookie\")))"
+      },
+      "comment": "the private session has cookies of its own"
+    },
+    {
+      "eval": "(progn (kill-buffer (nth 2 (ladybird-live-pages))) (set-window-buffer (selected-window) (car (ladybird-live-pages))) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(= 2 (length (ladybird-live-pages)))"
     },
     {
       "group": "limit",

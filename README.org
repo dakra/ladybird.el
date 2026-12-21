@@ -42,9 +42,10 @@ macOS server on this machine and the Linux server in the virtual machine, over a
 connections (=live-pages=): two pages painting their own canvases, a cookie one sets and
 the other reads, a page in no window sending no frames and a full frame once it is shown
 again, where =ladybird-new-page-display= puts a new page, the limit, closing a page that
-is animating, and the pages a socket server kept coming back with =ladybird-connect=.  A
-server whose welcome names no number, or the number 1, holds one page: a command that
-opens a second page on it loads the URL in the buffer of the page there is and says so.
+is animating, a private page that does not see the cookie, and the pages a socket server
+kept coming back with =ladybird-connect=.  A server whose welcome names no number, or the
+number 1, holds one page: a command that opens a second page on it loads the URL in the
+buffer of the page there is, if that page is as private, and says so.
 
 A page can open pages of its own (=window.open=, a link with a =target=, a middle click),
 which get buffers in the background (see Several pages).  The live matrix tries them on
@@ -544,10 +545,20 @@ or ssh wrote to standard error; the buffer =" *ladybird-stderr*"= has all of it.
 Every page is a buffer of its own.  =M-x ladybird=, =C-u C-c C-l=, =c= in command mode,
 =C-u C-c C-o= on a link, "Open Link in New Buffer" and =ladybird-open-blocked-popup= open a
 new page on the server of the current one (=M-x ladybird= on =ladybird-default-host=), with
-a view of its own on that server; the pages of a server share its cookies and storage.
+a view of its own on that server; the pages of a server share its cookies and storage,
+but for private pages.
 =ladybird-new-page-display= says where the new buffer appears: in the selected window
 (the default), in another window, or nowhere (=background=).  The buffer goes through
 =display-buffer=, so a rule of =display-buffer-alist= for =*ladybird:= buffers comes first.
+
+=M-x ladybird-private= opens a private page, as =M-x ladybird= opens a page, and reads the
+host with =C-u=.  As in a private window of a browser, the cookies and storage of its
+sites, and the permissions granted to them, are those of the server's private session,
+which all private pages of that server share, kept in memory until the last of them
+closes and their downloads are over, which then leave =M-x ladybird-downloads=; the next
+private page begins a new session.  A private page adds nothing to the server's history.  The pages it
+opens are private too, and so are those that the commands above open from it, but for
+=M-x ladybird=.  Its mode line shows =:Private=.
 
 A server holds as many pages as its welcome's =max_views=: =zweipunkt= 16, or N
 with =--server-max-views=N= (=ladybird-program-arguments= for a server the package starts).
@@ -555,7 +566,8 @@ Once it has that many, a further page is refused with a message saying so, befor
 server is asked; the message counts the pages there without a buffer here (see
 [[*Detach and attach]]).  =C-c C-s= and =C-c C-a= give those pages buffers, with their
 current titles and URLs.  A server whose welcome names no number, or the number 1, holds
-one page: a further page loads the URL in its buffer, and is refused while it has none.
+one page: a further page loads the URL in its buffer, and is refused while it has none and
+when it is not as private.
 
 A page that a page opens, after a click or key of the user in it, gets a buffer of its
 own on the same server, and the echo area names the page that opened it and says that
@@ -1081,7 +1093,8 @@ The tool keeps what it prints short.  In an answer, a string that is longer than
 characters, such as the source of a page or the value of an =eval=, is cut to them, and a
 list that is longer than 100 items to those; =cut= in the answer names each and says how
 long it is.  =request_views= prints of each page its =view=, =url= and =title=, whether it is
-=loading= and =visible=, its =dialog=, and its =opener= and =load_error= when it has them.
+=loading= and =visible=, its =dialog=, its =opener= and =load_error= when it has them, and
+=private= for a private page.
 A list of =request_network= has of each request its =id=, =method=, =url=, =initiator=,
 =status=, =size=, =error= and =pending=, with at most 200 characters of each.  =--full= prints
 every answer whole.  A message that is sent again for that does again what it does: where an
@@ -1102,6 +1115,10 @@ that of =--name=, with which two programs on one server keep their pages apart. 
 does shows; =request_views= then gives the =owner= of a page that a name opened, and
 =request_browsing_history= and =shut_down=, which ends the server, are answered.  This needs a server that lists the
 =control_own_views= feature: with an older one the tool works with =--all-views= only.
+
+With =--private= the pages that the tool opens are private (see [[*Several pages]]): their
+cookies and storage are apart from those of the pages opened without it, so a site can be
+tried as another user beside them, and they add nothing to the server's history.
 
 A page it opens is hidden and gets no buffer in Emacs: =M-x ladybird-attach= and
 =M-x ladybird-switch-to-page= offer it, with the name of the tool (see
