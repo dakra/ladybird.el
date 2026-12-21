@@ -206,7 +206,7 @@ To open links from other packages in ladybird:
 there is none.
 
 =C-u C-c C-l= opens a URL in a new page buffer on the same server, and =C-c C-s= switches
-between page buffers by title and URL.
+between page buffers by title and URL; the page chosen enters no history.
 
 * Hosts and transports
 
@@ -556,9 +556,12 @@ host with =C-u=.  As in a private window of a browser, the cookies and storage o
 sites, and the permissions granted to them, are those of the server's private session,
 which all private pages of that server share, kept in memory until the last of them
 closes and their downloads are over, which then leave =M-x ladybird-downloads=; the next
-private page begins a new session.  A private page adds nothing to the server's history.  The pages it
-opens are private too, and so are those that the commands above open from it, but for
-=M-x ladybird=.  Its mode line shows =:Private=.
+private page begins a new session.  A private page adds nothing to the server's history,
+and what its commands and dialogs read in the minibuffer, such as its URL, a search or
+the answer to a =prompt()=, enters no history of Emacs; that includes the host and URL
+that =M-x ladybird-private= reads.  The pages it opens are private too, and so are those
+that the commands above open from it, but for =M-x ladybird=.  Its mode line shows
+=:Private=.
 
 A server holds as many pages as its welcome's =max_views=: =zweipunkt= 16, or N
 with =--server-max-views=N= (=ladybird-program-arguments= for a server the package starts).

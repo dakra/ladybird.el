@@ -345,6 +345,12 @@ is none afterwards."
   `(when-let* ((buffer (ladybird--view-buffer ,conn ,msg)))
      (with-current-buffer buffer ,@body)))
 
+(defmacro ladybird--with-history-unless (private &rest body)
+  "Run BODY; what it reads in the minibuffer enters no history if PRIVATE."
+  (declare (indent 1) (debug t))
+  `(let ((history-add-new-input (and history-add-new-input (not ,private))))
+     ,@body))
+
 (defun ladybird--send-view (type &rest fields)
   "Send a message of TYPE about the current buffer's view.
 FIELDS are the other fields, an alist.  Return non-nil if it was sent."
@@ -2586,10 +2592,12 @@ A private page is in the private session of its server: the cookies
 and storage of its sites, and the permissions granted to them, are those
 that all private pages of the server share, kept in memory until the
 last of them closes and their downloads are over.  It adds nothing to
-the server's history, and the pages it opens are private too.  URL and
-HOST are as for `ladybird'."
+the server's history, what its commands and dialogs read in the
+minibuffer enters no history of Emacs, and the pages it opens are
+private too.  URL and HOST are as for `ladybird'."
   (interactive
-   (let ((host (if current-prefix-arg (ladybird--read-host nil t) (ladybird--host nil t))))
+   (let* ((history-add-new-input nil)
+          (host (if current-prefix-arg (ladybird--read-host nil t) (ladybird--host nil t))))
      (list (ladybird--read-url-on host (format-prompt "Private URL" ladybird-home-url)
                                   ladybird-home-url)
            host)))
@@ -2867,10 +2875,11 @@ PAGE is a value of `ladybird--page-candidates'."
 CANDIDATES is an alist of completion strings and pages, offered in its
 order; the first is the default.  ANNOTATE, if non-nil, is the
 annotation function.  Any part of a string completes, in the completion
-category `ladybird-page'."
+category `ladybird-page'.  The choice enters no history."
   (let* ((completion-category-defaults
           (cons '(ladybird-page (styles substring basic))
                 completion-category-defaults))
+         (history-add-new-input nil)
          (choice (completing-read
                   prompt
                   (lambda (string predicate action)
@@ -2892,7 +2901,8 @@ or detached alone with `ladybird-detach', those `ladybird-attach' gave
 none and those another program opened.  Such a page gets a buffer.  A
 page that a program or a page opened is annotated with that, and with
 several servers each page with its host.  Any part of a title or URL
-completes, in the completion category `ladybird-page'."
+completes, in the completion category `ladybird-page'.  The page chosen
+enters no history."
   (interactive
    (let* ((candidates (or (ladybird--page-candidates)
                           (user-error "No page is open")))
@@ -3146,8 +3156,9 @@ new buffer opens on the current buffer's host, private when the current
 page is.  URL is then read with the pages the server visited last as
 completions, and the page's URL as default."
   (interactive
-   (list (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
-                             (ladybird--url) ladybird--conn)
+   (list (ladybird--with-history-unless ladybird--private
+           (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
+                               (ladybird--url) ladybird--conn))
          current-prefix-arg)
    ladybird-mode)
   (when (string-empty-p url)
@@ -3272,13 +3283,14 @@ by ssh."
   (interactive
    (progn
      (ladybird--check-view)
-     (let ((path (read-string (format "Save screenshot on %s as (empty: show it): "
-                                      (ladybird--conn-name ladybird--conn))))
-           (what (ladybird--read-screenshot-kind)))
-       (list path (car what)
-             (and (string-empty-p path)
-                  (apply-partially #'ladybird--show-screenshot ladybird--conn))
-             (cadr what))))
+     (ladybird--with-history-unless ladybird--private
+       (let ((path (read-string (format "Save screenshot on %s as (empty: show it): "
+                                        (ladybird--conn-name ladybird--conn))))
+             (what (ladybird--read-screenshot-kind)))
+         (list path (car what)
+               (and (string-empty-p path)
+                    (apply-partially #'ladybird--show-screenshot ladybird--conn))
+               (cadr what)))))
    ladybird-mode)
   (let* ((buffer (ladybird--target-buffer t))
          (conn (buffer-local-value 'ladybird--conn buffer))
@@ -3316,6 +3328,11 @@ with CONNECTED when its page is not connected, signal a `user-error'."
       (with-current-buffer buffer
         (ladybird--check-view)))
     buffer))
+
+(defun ladybird--target-private-p ()
+  "Return non-nil if the page of `ladybird--target-buffer' is private."
+  (when-let* ((buffer (ignore-errors (ladybird--target-buffer))))
+    (buffer-local-value 'ladybird--private buffer)))
 
 (defun ladybird--request-value (type fields key callback)
   "Send a message of TYPE with FIELDS about the current buffer's view.
@@ -3444,8 +3461,9 @@ CALLBACK can run in a process filter, with the limits that
 is shown.
 
 Interactively, show the value."
-  (interactive (list (read-string "Eval in page: " nil 'ladybird-eval-history)
-                     #'ladybird--show-value))
+  (interactive (ladybird--with-history-unless (ladybird--target-private-p)
+                 (list (read-string "Eval in page: " nil 'ladybird-eval-history)
+                       #'ladybird--show-value)))
   (with-current-buffer (ladybird--target-buffer t)
     (unless (ladybird--feature-p ladybird--conn "eval")
       (user-error "The server on %s does not offer eval"
@@ -3543,8 +3561,9 @@ With CALLBACK return nil at once.  CALLBACK is called as that of
 `ladybird-eval' is, with t instead of a value.
 
 Interactively, read SELECTOR and do not wait."
-  (interactive (list (read-string "Click: " nil 'ladybird-selector-history)
-                     #'ladybird--report-error))
+  (interactive (ladybird--with-history-unless (ladybird--target-private-p)
+                 (list (read-string "Click: " nil 'ladybird-selector-history)
+                       #'ladybird--report-error)))
   (ladybird--act "click" selector nil callback timeout))
 
 (defun ladybird-fill (selector text &optional callback timeout)
@@ -3561,9 +3580,10 @@ error at once.  It is done when what the page began with the text has
 ended, as `ladybird-click' is.  CALLBACK and TIMEOUT are those of that.
 
 Interactively, read SELECTOR and TEXT and do not wait."
-  (interactive (list (read-string "Fill: " nil 'ladybird-selector-history)
-                     (read-string "Text: ")
-                     #'ladybird--report-error))
+  (interactive (ladybird--with-history-unless (ladybird--target-private-p)
+                 (list (read-string "Fill: " nil 'ladybird-selector-history)
+                       (read-string "Text: ")
+                       #'ladybird--report-error)))
   (ladybird--act "fill" selector `((text . ,text)) callback timeout))
 
 (defun ladybird-wait-for (selector &optional callback timeout)
@@ -4099,7 +4119,8 @@ The search ignores case unless QUERY has an upper case letter."
 
 (defun ladybird--find-step-in-minibuffer (direction)
   "Move to the next match in DIRECTION while the search string is read.
-With nothing typed yet the last search string is taken up again."
+With nothing typed yet the last string of `ladybird-find-history' is
+taken up again."
   (when (and (string-empty-p (minibuffer-contents)) (car ladybird-find-history))
     (insert (car ladybird-find-history)))
   (let ((sent (buffer-local-value 'ladybird--find-string ladybird--find-buffer)))
@@ -4143,9 +4164,10 @@ with the matches left highlighted and \\[abort-minibuffers] ends the search."
                          (lambda ()
                            (add-hook 'after-change-functions
                                      #'ladybird--find-changed nil t))
-                       (read-from-minibuffer "Find in page: " nil
-                                             ladybird--find-minibuffer-map nil
-                                             'ladybird-find-history))))
+                       (ladybird--with-history-unless ladybird--private
+                         (read-from-minibuffer "Find in page: " nil
+                                               ladybird--find-minibuffer-map nil
+                                               'ladybird-find-history)))))
           (setq found t)
           (when (buffer-live-p buffer)
             (with-current-buffer buffer
@@ -4738,6 +4760,22 @@ The new page is private when the current one is."
   "Return the key of the prompt for the request MSG on CONN."
   (list conn (alist-get 'view msg) (alist-get 'id msg)))
 
+(defun ladybird--prompt-later (conn msg function on-quit)
+  "Call FUNCTION, which prompts for the request MSG on CONN, from a timer.
+ON-QUIT declines the request, see `ladybird--later'.  What FUNCTION
+reads for a private page enters no history."
+  (let* ((buffer (ladybird--view-buffer conn msg))
+         (private (if buffer
+                      (buffer-local-value 'ladybird--private buffer)
+                    (alist-get 'private (cdr (assq (alist-get 'view msg)
+                                                   (ladybird--conn-kept conn)))))))
+    (ladybird--later (lambda ()
+                       (let ((history-add-new-input
+                              (and (not private)
+                                   (default-toplevel-value 'history-add-new-input))))
+                         (funcall function)))
+                     on-quit (ladybird--prompt-key conn msg))))
+
 (defun ladybird--answer (conn msg type &rest fields)
   "Answer the request MSG on CONN with a message of TYPE and FIELDS.
 Nothing is sent for a dropped prompt, see `ladybird--drop-prompts'."
@@ -4772,7 +4810,8 @@ Nothing is sent for a dropped prompt, see `ladybird--drop-prompts'."
                                       (view . ,(alist-get 'view msg))
                                       (id . ,(alist-get 'id msg))
                                       (accepted . t))))
-      (ladybird--later
+      (ladybird--prompt-later
+       conn msg
        (lambda ()
          (pcase kind
            ("alert"
@@ -4788,8 +4827,7 @@ Nothing is sent for a dropped prompt, see `ladybird--drop-prompts'."
             (funcall close t (read-string (format "%s: %s: " page text)
                                           (alist-get 'default msg))))
            (_ (funcall close nil))))
-       (lambda () (funcall close nil))
-       (ladybird--prompt-key conn msg)))))
+       (lambda () (funcall close nil))))))
 
 (defun ladybird--select-candidates (items)
   "Return an alist of labels and ids of the choosable select ITEMS.
@@ -4815,7 +4853,8 @@ An item's group prefixes its label; equal labels are numbered."
   (let ((close (lambda (item)
                  (ladybird--answer conn msg "select_closed"
                                  `(item . ,(or item :null))))))
-    (ladybird--later
+    (ladybird--prompt-later
+     conn msg
      (lambda ()
        (let* ((candidates (ladybird--select-candidates (alist-get 'items msg)))
               (default (car (seq-find (lambda (c) (nth 2 c)) candidates)))
@@ -4830,8 +4869,7 @@ An item's group prefixes its label; equal labels are numbered."
                                                  predicate)))
                        nil t nil nil default)))
          (funcall close (cadr (assoc choice candidates)))))
-     (lambda () (funcall close nil))
-     (ladybird--prompt-key conn msg))))
+     (lambda () (funcall close nil)))))
 
 (defun ladybird--local-server-p (conn)
   "Return non-nil if CONN's server sees this machine's files.
@@ -4865,7 +4903,8 @@ The paths name files on the server's machine."
                                  `(paths . ,(vconcat paths)))))
         (multiple (alist-get 'multiple msg))
         (directory (alist-get 'directory msg)))
-    (ladybird--later
+    (ladybird--prompt-later
+     conn msg
      (lambda ()
        (funcall
         close
@@ -4887,8 +4926,7 @@ The paths name files on the server's machine."
                                (ladybird--conn-name conn))
                        directory)))
             (and (not (string-empty-p path)) (list path))))))
-     (lambda () (funcall close nil))
-     (ladybird--prompt-key conn msg))))
+     (lambda () (funcall close nil)))))
 
 (defun ladybird--color-hex (color)
   "Return the colour named COLOR as \"#rrggbb\", or nil."
@@ -4901,27 +4939,27 @@ The paths name files on the server's machine."
   (let ((close (lambda (color)
                  (ladybird--answer conn msg "color_picker_closed"
                                  `(color . ,(or color :null))))))
-    (ladybird--later
+    (ladybird--prompt-later
+     conn msg
      (lambda ()
        (funcall close (ladybird--color-hex
                        (read-color (format-prompt "Color"
                                                   (alist-get 'current msg))))))
-     (lambda () (funcall close nil))
-     (ladybird--prompt-key conn msg))))
+     (lambda () (funcall close nil)))))
 
 (ladybird--defhandler "date_picker" (conn msg)
   "Read the value for a date or time input of a page on CONN."
   (let ((close (lambda (value)
                  (ladybird--answer conn msg "date_picker_closed"
                                  `(value . ,(or value :null))))))
-    (ladybird--later
+    (ladybird--prompt-later
+     conn msg
      (lambda ()
        (let ((value (read-string (format "%s: " (or (alist-get 'input_type msg)
                                                     "date"))
                                  (alist-get 'value msg))))
          (funcall close (and (not (string-empty-p value)) value))))
-     (lambda () (funcall close nil))
-     (ladybird--prompt-key conn msg))))
+     (lambda () (funcall close nil)))))
 
 (defun ladybird--read-answer (prompt choices)
   "Read one of the strings CHOICES in the minibuffer and return it.
@@ -4948,7 +4986,8 @@ question, and keys meant for the page do not answer it."
   (let ((close (lambda (outcome)
                  (ladybird--answer conn msg "permission_closed"
                                  `(outcome . ,outcome)))))
-    (ladybird--later
+    (ladybird--prompt-later
+     conn msg
      (lambda ()
        (funcall
         close
@@ -4960,8 +4999,7 @@ question, and keys meant for the page do not answer it."
           ("allow always" "allow_always")
           ("deny" "deny")
           (_ "dismiss"))))
-     (lambda () (funcall close "dismiss"))
-     (ladybird--prompt-key conn msg))))
+     (lambda () (funcall close "dismiss")))))
 
 (ladybird--defhandler "permission_cancelled" (conn msg)
   "Close the prompt for a permission a page on CONN no longer wants."
@@ -4985,7 +5023,8 @@ A page names the URL; only web and mail addresses are passed on."
                  (ladybird--answer conn msg "external_url_closed"
                                  `(open . ,(ladybird--bool open)))))
         (url (alist-get 'url msg)))
-    (ladybird--later
+    (ladybird--prompt-later
+     conn msg
      (lambda ()
        (pcase (ladybird--read-answer
                (format "Open %s with %s?"
@@ -5004,8 +5043,7 @@ A page names the URL; only web and mail addresses are passed on."
                        url)
             (message "ladybird: not opening %s here" url)))
          (_ (funcall close nil))))
-     (lambda () (funcall close nil))
-     (ladybird--prompt-key conn msg))))
+     (lambda () (funcall close nil)))))
 
 (defun ladybird--context-menu-items (msg)
   "Return the context menu for MSG as a list of (LABEL . FUNCTION).

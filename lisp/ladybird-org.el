@@ -76,7 +76,8 @@ The page is the one used last.  KIND and SELECTOR are those of
 the server has taken it."
   (interactive (progn
                  (ladybird--target-buffer t)
-                 (ladybird--read-screenshot-kind))
+                 (ladybird--with-history-unless (ladybird--target-private-p)
+                   (ladybird--read-screenshot-kind)))
                org-mode)
   (barf-if-buffer-read-only)
   (require 'org-attach)

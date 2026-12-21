@@ -2527,6 +2527,60 @@ https://example.org? (allow once, allow always, deny) "))
       (should (buffer-local-value 'ladybird--private (ladybird-open-blocked-popup)))
       (should (eq (alist-get 'private (car (ladybird-test-sent "create_view"))) t)))))
 
+(ert-deftest ladybird-render-test-private-history ()
+  ;; What is read for a private page enters no history, what is read for
+  ;; another does; a page chosen by its name enters none.
+  (ladybird-render-test-with-view
+    (let* ((current-prefix-arg nil)
+           (adds nil)
+           (reader (lambda (&rest args)
+                     (push history-add-new-input adds)
+                     (or (nth 6 args) "mock://a")))
+           (prompt (lambda (view)
+                     ;; From the timer of `ladybird--later', run here.
+                     (ladybird-test-receive
+                      conn `((type . "dialog") (view . ,view) (id . 5)
+                             (kind . "prompt") (message . "Name")))
+                     (ladybird--run-prompt (car ladybird--queued-prompts))))
+           (read-all
+            (lambda ()
+              (setq adds nil)
+              (cl-letf (((symbol-function 'completing-read) reader)
+                        ((symbol-function 'read-from-minibuffer) reader)
+                        ((symbol-function 'read-string) reader))
+                (call-interactively #'ladybird-goto-url)
+                (call-interactively #'ladybird-find)
+                (advice-eval-interactive-spec (cadr (interactive-form #'ladybird-eval)))
+                (funcall prompt 1))
+              (nreverse adds))))
+      (should (equal (funcall read-all) '(t t t t)))
+      (setq ladybird--private t)
+      (should (equal (funcall read-all) '(nil nil nil nil)))
+      (setq ladybird--private nil)
+      ;; A page without a buffer here, by the privacy it was kept with.
+      (push '(7 (private . t)) (ladybird--conn-kept conn))
+      (push '(8 (private)) (ladybird--conn-kept conn))
+      (setq adds nil)
+      (cl-letf (((symbol-function 'read-string) reader))
+        (funcall prompt 7)
+        (funcall prompt 8)
+        ;; A prompt of a page that opens inside one of a private page.
+        (let ((history-add-new-input nil))
+          (funcall prompt 1)))
+      (should (equal (nreverse adds) '(nil t t)))
+      ;; The host and URL of a new private page.
+      (setq adds nil)
+      (let ((current-prefix-arg '(4)))
+        (cl-letf (((symbol-function 'ladybird--read-host)
+                   (lambda (&rest args) (apply reader args) ladybird-test-host))
+                  ((symbol-function 'ladybird--read-url-on) reader))
+          (advice-eval-interactive-spec (cadr (interactive-form #'ladybird-private)))))
+      (should (equal adds '(nil nil)))
+      (setq adds nil)
+      (cl-letf (((symbol-function 'completing-read) reader))
+        (call-interactively #'ladybird-switch-to-page))
+      (should (equal adds '(nil))))))
+
 (ert-deftest ladybird-render-test-clipboard ()
   (ladybird-render-test-with-view
     (ladybird-test-receive conn '((type . "clipboard") (view . 1)
