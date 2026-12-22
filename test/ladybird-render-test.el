@@ -16,6 +16,8 @@
 (require 'ladybird-conn-test)
 (require 'ladybird)
 
+(defvar auth-sources)
+(defvar auth-source-do-cache)
 (defvar browse-url-secondary-browser-function)
 
 (defvar ladybird-render-test-size nil
@@ -2444,7 +2446,8 @@ https://example.org? (allow once, allow always, deny) "))
   ;; that waits to be opened never opens; no answer is sent.
   (require 'ladybird-date)
   (ladybird-render-test-with-view
-    (let ((ladybird--queued-prompts nil))
+    (let ((ladybird--queued-prompts nil)
+          (auth-sources nil))
       (ladybird-render-test-prompting
         (dolist (request (list (ladybird-render-test-request
                                 "dialog" '(kind . "confirm"))
@@ -2455,7 +2458,9 @@ https://example.org? (allow once, allow always, deny) "))
                                (ladybird-render-test-request "color_picker")
                                (ladybird-render-test-request "date_picker")
                                (ladybird-render-test-request
-                                "external_url" '(url . "https://example.org"))))
+                                "external_url" '(url . "https://example.org"))
+                               (ladybird-render-test-request
+                                "authentication" '(origin . "https://example.org"))))
           ;; The prompt runs inside the process filter here, which takes
           ;; no further record: the handler is called.
           (let ((withdraw (lambda (&rest _)
@@ -2538,6 +2543,131 @@ https://example.org? (allow once, allow always, deny) "))
         (should-not (ladybird--open-here-p nil))
         (should (ladybird--open-here-p "HTTPS://example.org/"))
         (should (ladybird--open-here-p "http://example.org/"))))))
+
+(defmacro ladybird-render-test-logging-in (stored inputs &rest body)
+  "Run BODY with the lines STORED in `auth-sources' and INPUTS typed.
+INPUTS is evaluated once; each input answers a prompt for a user name or
+a password, nil a quit.  The variable `asked' has the prompts, newest
+first."
+  (declare (indent 2) (debug t))
+  `(ert-with-temp-file file
+     :suffix ".authinfo"
+     :text ,stored
+     (require 'auth-source)
+     (let ((auth-sources (list file))
+           (auth-source-do-cache nil)
+           (inputs ,inputs)
+           (asked nil))
+       (cl-flet ((answer (prompt default)
+                   (push prompt asked)
+                   (let ((input (pop inputs)))
+                     (cond ((null input) (signal 'quit nil))
+                           ((string-empty-p input) (or default ""))
+                           (t input)))))
+         (cl-letf (((symbol-function 'read-string)
+                    (lambda (prompt &optional _initial _history default &rest _)
+                      (answer prompt default)))
+                   ((symbol-function 'read-passwd)
+                    (lambda (prompt &rest _) (answer prompt nil))))
+           ,@body)))))
+
+(ert-deftest ladybird-render-test-authentication ()
+  (ladybird-render-test-with-view
+    (ladybird-render-test-prompting
+      (cl-flet ((ask (origin &rest fields)
+                  (setq ladybird-test-sent nil)
+                  (ladybird-test-receive
+                   conn (apply #'ladybird-render-test-request "authentication"
+                               `(origin . ,origin)
+                               (append fields '((secure . t) (cross_site . :false)))))
+                  (pcase (ladybird-test-sent)
+                    (`(((type . "authentication_closed") (view . 1) (id . 5) . ,given))
+                     (mapcar #'cdr given))
+                    (sent (ert-fail sent)))))
+        ;; Nothing is stored.
+        (ladybird-render-test-logging-in "" '("ada" "one" nil "ada" nil)
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          (should (equal asked '("Password of ada for https://example.org: "
+                                 "User name for https://example.org: ")))
+          (should (equal (ask "https://example.org") nil))
+          (should (equal (ask "https://example.org") nil))
+          (should-not inputs))
+        ;; What others can read, and what is not of the page, says so.
+        (ladybird-render-test-logging-in "" '("ada" "one" "ada" "one")
+          (ask "http://example.org" '(secure . :false))
+          (should (equal (car asked) "Password of ada for http://example.org, \
+which is not encrypted: "))
+          (ask "https://example.org" '(cross_site . t))
+          (should (equal (car asked)
+                         "Password of ada for https://example.org, \
+for a part of a page of another site: ")))
+        (ladybird-render-test-logging-in "machine example.org login ada password one
+machine example.org login bob password two
+machine example.org port 8443 login eve password three
+machine other.org port https login tim password four
+machine ::1 login zoe password seven\n"
+            (list "" "bob" "carl" "five")
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          (should (equal asked '("User name for https://example.org (default ada): ")))
+          (should (equal (ask "https://example.org") '("bob" "two")))
+          (should (equal (ask "https://example.org") '("carl" "five")))
+          (should (equal (car asked) "Password of carl for https://example.org: "))
+          (should-not inputs)
+          ;; A stored password that is refused is not sent again, until a
+          ;; page has loaded.
+          (setq inputs (list "" "" "six" "" "" ""))
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          (should (equal (ask "https://example.org") '("ada" "six")))
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          (ladybird-test-receive conn '((type . "load_finished") (view . 1)
+                                        (url . "https://example.org/")))
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          ;; The password of a port is for that port.
+          (setq inputs (list "" "" "eve" nil))
+          (should (equal (ask "http://[::1]:8000") '("zoe" "seven")))
+          (should (equal (ask "https://other.org") '("tim" "four")))
+          (should (equal (ask "https://example.org:8443") '("eve" "three")))
+          (should (equal (ask "https://other.org:8443") nil))
+          (should (equal (car asked) "User name for https://other.org:8443: "))
+          (should-not inputs)
+          ;; A view without a buffer is treated as one that has one.
+          (remhash 1 (ladybird--conn-views conn))
+          (push '(1) (ladybird--conn-kept conn))
+          (setq inputs (list "" "" "six"))
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          (should (equal (ask "https://example.org") '("ada" "six")))
+          ;; Another server was sent nothing yet.
+          (setq inputs (list "" ""))
+          (should (equal (ask "https://example.org") '("ada" "one")))
+          (setf (ladybird--conn-server-changed conn) t)
+          (ladybird--on-welcome conn '((views . [])))
+          (should (equal (ask "https://example.org") '("ada" "one"))))))))
+
+(ert-deftest ladybird-render-test-covered ()
+  ;; The page is not shown while the next one asks, and gets no input.
+  (ladybird-render-test-with-view
+    (ladybird-render-test-show 2.0)
+    (should (eq (get-text-property 1 'display) ladybird--canvas))
+    (ladybird-test-receive conn (ladybird-render-test-state '(covered . t)))
+    (should (equal (get-text-property 1 'display)
+                   '(space :width (20) :height (15) :ascent 100)))
+    ;; A frame of another size does not show it.
+    (ladybird-test-receive conn (ladybird-test-frame 2 1 20 10 nil 0 t 1.0))
+    (should (equal (get-text-property 1 'display)
+                   '(space :width (20) :height (10) :ascent 100)))
+    (setq ladybird-test-sent nil)
+    (ladybird--send-key '(text "a"))
+    (ladybird--paste "a")
+    (ladybird-select-all)
+    (ladybird--send-wheel '(1 . 1) 0 10 0)
+    (should (equal (should-error (ladybird-follow-hint) :type 'user-error)
+                   '(user-error "The next page asks for a password")))
+    (should-not (ladybird-test-sent))
+    (ladybird-test-receive conn (ladybird-render-test-state))
+    (should (eq (get-text-property 1 'display) ladybird--canvas))
+    (ladybird--send-key '(text "a"))
+    (should (equal (ladybird-test-sent)
+                   '(((type . "text") (view . 1) (text . "a")))))))
 
 (ert-deftest ladybird-render-test-context-menu ()
   (ladybird-render-test-with-view

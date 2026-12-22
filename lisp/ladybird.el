@@ -60,6 +60,8 @@
 
 (declare-function browse-url-interactive-arg "browse-url" (prompt))
 (declare-function ladybird-date-read "ladybird-date" (type value min max))
+(declare-function auth-source-search "auth-source" (&rest spec))
+(declare-function auth-info-password "auth-source" (auth-info))
 (declare-function bookmark-prop-get "bookmark" (bookmark-name-or-record prop))
 
 (defvar tooltip-mode)
@@ -354,8 +356,11 @@ is none afterwards."
 
 (defun ladybird--send-view (type &rest fields)
   "Send a message of TYPE about the current buffer's view.
-FIELDS are the other fields, an alist.  Return non-nil if it was sent."
+FIELDS are the other fields, an alist.  Return non-nil if it was sent.
+A page that is not shown, see `ladybird--show-canvas', gets no input."
   (and ladybird--view
+       (not (and (ladybird--covered-p)
+                 (member type '("key" "text" "paste" "edit" "mouse"))))
        (ladybird--send ladybird--conn `((type . ,type) (view . ,ladybird--view)
                                     ,@fields))))
 
@@ -412,14 +417,34 @@ page could make the text that follows read backwards with them."
                                 (buffer-name)))
       (rename-buffer name t))))
 
+(defun ladybird--covered-p ()
+  "Return non-nil while the server wants the current page not to be shown.
+That is while the page that comes next asks for a password: the user
+could take the one that is there for the one that asks."
+  (eq (alist-get 'covered ladybird--state) t))
+
+(defun ladybird--show-canvas ()
+  "Show the canvas in the current buffer, or an empty area of its size.
+The area is for a page that is not to be shown, see `ladybird--covered-p'."
+  (when ladybird--canvas
+    (let ((inhibit-read-only t))
+      (with-silent-modifications
+        (put-text-property
+         1 2 'display
+         (if (ladybird--covered-p)
+             (pcase-let ((`(,width . ,height) ladybird--canvas-size))
+               `(space :width (,(round width ladybird--dpr))
+                       :height (,(round height ladybird--dpr))
+                       :ascent 100))
+           ladybird--canvas))))))
+
 (defun ladybird--insert-canvas ()
   "Fill the current buffer with the character that shows the canvas."
   (let ((inhibit-read-only t))
     (with-silent-modifications
       (erase-buffer)
       (insert (propertize " " 'pointer ladybird--cursor 'rear-nonsticky t) "\n")
-      (when ladybird--canvas
-        (put-text-property 1 2 'display ladybird--canvas))
+      (ladybird--show-canvas)
       (unless (or (display-graphic-p) noninteractive)
         (insert "ladybird needs a graphical frame\n"))
       (goto-char (point-min)))))
@@ -462,14 +487,12 @@ It is shown scaled down by DPR, the device pixels per Emacs pixel."
 DPR is the device pixel ratio the frames are rendered at.  The module
 paints the view's last frame into the new canvas."
   (let ((canvas (ladybird--make-canvas width height dpr))
-        (decoder (ladybird--conn-decoder ladybird--conn))
-        (inhibit-read-only t))
+        (decoder (ladybird--conn-decoder ladybird--conn)))
     (ladybird-module-attach-canvas decoder ladybird--view canvas)
     (setq ladybird--canvas canvas
           ladybird--canvas-size (cons width height)
           ladybird--dpr (float dpr))
-    (with-silent-modifications
-      (put-text-property 1 2 'display canvas))
+    (ladybird--show-canvas)
     (ladybird-module-repaint decoder ladybird--view)))
 
 (defun ladybird--on-frame (conn event)
@@ -903,7 +926,10 @@ If BUFFER was killed meanwhile, CONN closes unless something else uses it."
 
 (defun ladybird--apply-state (state)
   "Take the alist STATE as the state of the current buffer's page."
-  (setq ladybird--state state)
+  (let ((covered (ladybird--covered-p)))
+    (setq ladybird--state state)
+    (unless (eq covered (ladybird--covered-p))
+      (ladybird--show-canvas)))
   (ladybird--rename)
   (force-mode-line-update))
 
@@ -956,6 +982,8 @@ a page buffer by that lingers, see `ladybird--linger', unless
     (setf (ladybird--conn-creating conn) nil
           (ladybird--conn-closing conn) nil
           (ladybird--conn-kept conn) kept)
+    (when changed
+      (setf (ladybird--conn-stored-logins conn) nil))
     (ladybird--send-color-scheme conn)
     (seq-doseq (view (alist-get 'views msg))
       (when (memq (alist-get 'view view) closing)
@@ -1132,6 +1160,8 @@ later, with the opener of the view."
 
 (ladybird--defhandler "load_finished" (conn msg)
   "Run `ladybird-load-finished-functions' for the page of a view on CONN."
+  (setf (alist-get (alist-get 'view msg) (ladybird--conn-stored-logins conn) nil t)
+        nil)
   (ladybird--with-view conn msg
     (ladybird--run-functions 'ladybird-load-finished-functions
                              (alist-get 'url msg))))
@@ -4545,6 +4575,8 @@ With a prefix argument NEW-BUFFER a link opens in a new page buffer,
 if it is an http or https URL, or a file URL of a page that is a file."
   (interactive "P" ladybird-mode)
   (ladybird--check-view)
+  (when (ladybird--covered-p)
+    (user-error "The next page asks for a password"))
   (unless (ladybird--hint-alphabet-p ladybird-hint-alphabet)
     (user-error "`ladybird-hint-alphabet' needs 2 to 36 different characters \
 of a-z and 0-9"))
@@ -5098,6 +5130,56 @@ A page names the URL; only web and mail addresses are passed on."
             (message "ladybird: not opening %s here" url)))
          (_ (funcall close nil))))
      (lambda () (funcall close nil)))))
+
+(defun ladybird--stored-login (origin &optional username)
+  "Return what `auth-source-search' has for ORIGIN, or nil.
+With USERNAME it is the login of that user."
+  (let* ((url (url-generic-parse-url origin))
+         (port (url-port url)))
+    (with-demoted-errors "ladybird: no stored passwords: %S"
+      (require 'auth-source)
+      (car (auth-source-search
+            :host (string-trim (url-host url) "\\[" "\\]")
+            :port (cons (number-to-string port)
+                        (unless (url-port-if-non-default url)
+                          (list (url-type url))))
+            :user (or username t)
+            :require '(:secret) :max 1)))))
+
+(ladybird--defhandler "authentication" (conn msg)
+  "Ask for the user name and the password that a web server on CONN wants.
+The stored password of the user is sent without a question, unless it
+was the last answer: the web server then did not take it."
+  (let ((close (lambda (&rest fields)
+                 (apply #'ladybird--answer conn msg "authentication_closed" fields)))
+        (view (alist-get 'view msg))
+        (origin (ladybird--clean (alist-get 'origin msg))))
+    (ladybird--prompt-later
+     conn msg
+     (lambda ()
+       (let* ((site (concat origin
+                            (unless (eq (alist-get 'secure msg) t)
+                              ", which is not encrypted")
+                            (when (eq (alist-get 'cross_site msg) t)
+                              ", for a part of a page of another site")))
+              (stored (ladybird--stored-login origin))
+              (default (plist-get stored :user))
+              (username (read-string
+                         (format-prompt "User name for %s" default site)
+                         nil t default))
+              (login (cons origin username)))
+         (unless (equal username default)
+           (setq stored (ladybird--stored-login origin username)))
+         (when (equal login (alist-get view (ladybird--conn-stored-logins conn)))
+           (setq stored nil))
+         (let ((password (if stored
+                             (auth-info-password stored)
+                           (read-passwd (format "Password of %s for %s: "
+                                                username site)))))
+           (setf (alist-get view (ladybird--conn-stored-logins conn) nil t)
+                 (and stored login))
+           (funcall close `(username . ,username) `(password . ,password)))))
+     close)))
 
 (defun ladybird--context-menu-items (msg)
   "Return the context menu for MSG as a list of (LABEL . FUNCTION).

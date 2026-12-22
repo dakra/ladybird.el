@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs every acceptance check of the server work package against a built zweipunkt, which LADYBIRD names.
-# Usage: tools/checks/run.sh [CHECK...]   (default: all; names are t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark views popups background activation mock)
+# Usage: tools/checks/run.sh [CHECK...]   (default: all; names are t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark authentication views popups background activation mock)
 set -u
 . "$(dirname "$0")/common.sh"
 
@@ -40,7 +40,7 @@ mock_check() {
     echo "mock: ok"
 }
 
-[ $# -eq 0 ] && set -- t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark views popups background activation mock
+[ $# -eq 0 ] && set -- t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark authentication views popups background activation mock
 for check in "$@"; do
     case "$check" in
         t4) shell_check t4-handshake ;;
@@ -62,6 +62,7 @@ for check in "$@"; do
         source) script_check source source.html ;;
         control) shell_check control ;;
         dark) shell_check dark ;;
+        authentication) shell_check authentication ;;
         views) shell_check views ;;
         popups) shell_check popups ;;
         background) shell_check background ;;

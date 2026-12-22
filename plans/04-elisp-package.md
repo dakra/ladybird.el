@@ -800,6 +800,11 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
 6. `external_url` → `ladybird--read-answer` with `open on server`, `open here` (http,
    https and mailto only), `deny`: `open:true`, or `open:false` plus local `browse-url`
    with `browse-url-secondary-browser-function`, or `open:false`.
+   `authentication` → `read-string` for the user name, with that of `auth-source-search` as
+   the default, and `read-passwd` unless the user has a stored password that was not the
+   last answer for the view: `username` and `password`, or neither on a quit. The user name enters no
+   history. While `covered` is in the `state` the canvas gives way to an empty area of its
+   size (`ladybird--show-canvas`), and `ladybird--send-view` drops input.
 7. `context_menu`: `popup-menu` (`x-popup-menu` at the mouse position) of a keymap built per
    message: with `link_url`: Open Link, Open Link in New Buffer, Copy Link; with
    `image_url`: Open Image, Copy Image URL; with `media_url`: Copy Media URL; with

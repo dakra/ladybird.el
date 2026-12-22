@@ -1,0 +1,55 @@
+{
+  "name": "live-login",
+  "comment": "A page that wants a user name and a password by HTTP authentication: typed, refused, declined and from auth-source.",
+  "params": {"server": "stdio"},
+  "variants": {"stdio": {"server": "stdio"}, "socket": {"server": "socket"}, "ssh": {"server": "ssh"}, "forward": {"server": "forward"}},
+  "defaults": {"timeout": 20},
+  "session": {"ui": "gui", "size": "100x35", "eval_file": ["../lib/ladybird-live.el"]},
+  "steps": [
+    {"group": "setup"},
+    {"eval": "(progn (setq auth-sources nil) (ladybird-live-start \"{{server}}\" \"index.html\") t)", "timeout": 120},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"index\")", "timeout": 60},
+    {"assert": {"eval": "(eq (car (get-text-property 1 (quote display))) (quote image))"}},
+
+    {"group": "typed", "comment": "the page before is hidden while its successor asks, and a wrong password is asked for again"},
+    {"eval": "(progn (ladybird-live-load \"login/one\") t)"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\`User name for http://127.0.0.1:[0-9]+: \\\\'\" (or (minibuffer-prompt) \"\"))"},
+    {"wait": "until", "pred": "(with-current-buffer (ladybird-live-buffer) (eq (car (get-text-property 1 (quote display))) (quote space)))"},
+    {"type": "ada"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\`Password of ada for http://127.0.0.1:[0-9]+: \\\\'\" (or (minibuffer-prompt) \"\"))"},
+    {"type": "wrong"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\`User name for http://127.0.0.1:[0-9]+: \\\\'\" (or (minibuffer-prompt) \"\"))"},
+    {"type": "ada"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\`Password of ada for http://127.0.0.1:[0-9]+: \\\\'\" (or (minibuffer-prompt) \"\"))"},
+    {"type": "pw-one"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"secret\")"},
+    {"wait": "until", "pred": "(eq (car (get-text-property 1 (quote display))) (quote image))"},
+    {"assert": {"eval": "(not (ladybird-live-messages-p \"pw-one\"))"}},
+
+    {"group": "declined", "comment": "a quit shows the page that came with the 401"},
+    {"eval": "(progn (ladybird-live-load \"login/two\") t)"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\`User name for http://127.0.0.1:[0-9]+: \\\\'\" (or (minibuffer-prompt) \"\"))"},
+    {"keys": "C-g", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"denied\")"},
+    {"wait": "until", "pred": "(eq (car (get-text-property 1 (quote display))) (quote image))"},
+
+    {"group": "stored", "comment": "RET takes the stored user, whose password is not asked for"},
+    {"eval": "(let ((file (make-temp-file \"live-login\" nil \".authinfo\" \"machine 127.0.0.1 login ada password pw-three\\n\"))) (setq auth-sources (list file)) (auth-source-forget-all-cached) t)", "comment": "auth-source remembers that it found nothing"},
+    {"eval": "(progn (ladybird-live-load \"login/three\") t)"},
+    {"wait": "until", "pred": "(string-suffix-p \" (default ada): \" (or (minibuffer-prompt) \"\"))"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"secret\")"},
+    {"eval": "(progn (delete-file (car auth-sources)) t)"},
+
+    {"group": "health", "comment": "every frame was acknowledged and none dropped"},
+    {"eval": "(progn (sleep-for 0.5) t)"},
+    {"assert": {"eval": "(ladybird-live-healthy-p)"}},
+
+    {"group": "cleanup"},
+    {"eval": "(ladybird-live-cleanup)", "timeout": 60}
+  ]
+}

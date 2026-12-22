@@ -784,7 +784,8 @@ comes back then.  It needs a server whose welcome lists the =hints= feature.
 
 What a page asks comes to the minibuffer: alerts (in the echo area; =ladybird-alert-style=
 makes them wait for a key), confirmations, prompts, the choices of a select element,
-files, colours, dates, permissions and URLs for other programs.  =C-g= declines, and so
+files, colours, dates, permissions, user names and passwords for HTTP authentication and
+URLs for other programs.  =C-g= declines, and so
 does any other way out of the prompt.  While the minibuffer is in use a question waits
 for it.  A question the server withdraws closes by itself, and so do the questions of a
 connection that is detached, closed with its last page buffer or taken over by another
@@ -818,6 +819,16 @@ any other text, asks again with the input gone, so keys meant for the page do no
 it; =RET= on nothing declines.  =open here= hands the URL to
 =browse-url-secondary-browser-function= and is offered for http, https and mailto URLs
 only.
+
+The prompt for a user name and a password names the site that asks, and says when the
+connection to it is not encrypted and when it asks for a part of a page of another site,
+such as a frame.  The page before is hidden while the next one asks.  The user name that
+=auth-sources= has for the site is the default, and its password is then not asked for,
+unless it was just sent and the site asks again.  An entry without a port is for every port
+of the host.  =C-g= shows the page that the site has for those who do not log in.  The server
+keeps the login until it stops, and that of a private page as long as its cookies; a password
+that you type is not saved.  =auth-source= also remembers that it found nothing: after you
+add an entry call =M-x auth-source-forget-all-cached=.
 
 A right click pops up a menu for the link, image, selection or text field under the
 pointer.  Its "Open Link" and "Open Link in New Buffer" load the same URLs as
@@ -1458,6 +1469,12 @@ as for a look at it in dark mode: =color_scheme= is ="light"= or ="dark"=, =cont
 the setting of the server.  They stay for the pages that the view loads later and for the
 windows that these open.  =color_scheme= does nothing for a page that the settings of
 Ladybird force dark.  This needs a server that lists the =control_media_features= feature.
+
+A page behind HTTP authentication has the status 401 for a program, whose pages ask nobody
+unless Emacs shows them.  A =load= of that page's URL with the user name and the password in
+it, =https://USER:PASSWORD@HOST/PATH=, logs in until the server stops, for private pages
+apart from the others.  After that load URLs without them, since the =url= in the answers
+shows the password of one that has it.
 
 =request_cookies= gives the cookies of all sites, also those that scripts do not see, and
 =set_cookies= sets some, for a private page those of the private pages.  With a =path= the

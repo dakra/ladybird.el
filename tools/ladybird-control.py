@@ -104,7 +104,11 @@ that a message does not take is an error, and nothing is sent):
                                               otherwise
   {"type":"close_view","view":N}
   {"type":"load","url":URL}                   also "load_html" with "html",
-                                              "reload" and "stop"
+                                              "reload" and "stop".  For a page
+                                              with the "status" 401 load its
+                                              URL once as
+                                              https://USER:PASSWORD@HOST/PATH,
+                                              then URLs without them
   {"type":"wait_for_load"}                    wait until the page has loaded:
                                               its HTTP "status", or an error
                                               when it could not be loaded or a

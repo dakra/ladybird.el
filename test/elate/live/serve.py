@@ -12,9 +12,12 @@ is how it ends with the ssh that started it.  Besides the files:
   /favicon.png     a 16x16 PNG of one colour
   /slow?ms=N       an HTML page sent after N milliseconds
   /download        a file sent as an attachment
+  /login/REALM     a page that HTTP authentication gives to the user ada
+                   with the password pw-REALM
 """
 
 import argparse
+import base64
 import functools
 import http.server
 import os
@@ -47,8 +50,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
-    def send_body(self, content_type, body, headers=()):
-        self.send_response(200)
+    def send_body(self, content_type, body, headers=(), status=200):
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         for name, value in headers:
@@ -68,6 +71,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_body("application/octet-stream", b"downloaded\n",
                            [("Content-Disposition",
                              'attachment; filename="live-download.bin"')])
+        elif url.path.startswith("/login/"):
+            login = "Basic " + base64.b64encode(
+                f"ada:pw-{url.path.rpartition('/')[2]}".encode()).decode()
+            if self.headers.get("Authorization") == login:
+                self.send_body("text/html", b"<!doctype html><title>page=secret</title>secret")
+            else:
+                self.send_body("text/html", b"<!doctype html><title>page=denied</title>denied",
+                               [("WWW-Authenticate", f'Basic realm="{url.path}"')], 401)
         else:
             super().do_GET()
 

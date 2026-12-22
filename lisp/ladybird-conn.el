@@ -153,6 +153,7 @@ server that exited is started again too."
   (ping-id 0) ping-timer
   (last-read 0.0)
   shm-failed                     ; non-nil once `shm_failed' was sent
+  stored-logins                  ; (VIEW ORIGIN . USERNAME) of stored passwords just sent
   hints-ended                    ; (VIEW . ID) of the hint sessions that ended last
   stderr-start                   ; where the server's standard error begins
   input queue draining)          ; chunks not yet fed, events not yet handled
@@ -689,6 +690,7 @@ An error in a callback is reported and the others are still called."
             (encodings . ["zstd" "raw"])
             (shm . ,(ladybird--bool (ladybird--shm-p (ladybird--conn-dialed conn))))
             (popups . t)
+            (authentication . t)
             ,@(and ladybird-download-directory
                    `((download_directory . ,ladybird-download-directory)))
             (token . :null)))))

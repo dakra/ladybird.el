@@ -114,6 +114,9 @@ and for no other.
   `{"type":"set_media_features","color_scheme":"dark"}`, or with `contrast` or
   `reduced_motion`, and stays for the pages that the view loads later.  A page that reads
   the setting only while it loads needs a `reload` after it.
+- A page with the `status` 401 wants HTTP authentication.  `load` that page, not the front
+  page, once as `https://USER:PASSWORD@HOST/PATH`.  After that the server is logged in: use
+  URLs without them, since the `url` in the answers shows the password of one that has it.
 - To log in once and test with that login again, also on a later server, save the cookies
   with `{"type":"request_cookies","path":"/tmp/login.json"}` and load them with
   `{"type":"set_cookies","path":"/tmp/login.json"}` before the `load` of the page.  A page

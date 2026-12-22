@@ -125,6 +125,10 @@ hover, favicon, console, console-error, console-load-error, network,
 document,
 clipboard, background, error, close.
 mock://close-later closes its view half a second after it loads.
+mock://login asks for a user name and a password (protocol section 7), once
+for all views, and takes ada and mock.  The page that a client without
+"authentication" in its hello gets, and one that does not answer the
+question, is titled "Mock: denied" in place of "Mock: logged in".
 
 mock://popup opens a view at mock://popped, as a page that opens a
 window does (protocol section 3.1): when the client's hello had "popups":
@@ -360,6 +364,8 @@ class View:
         self.media_features = dict.fromkeys(MEDIA_FEATURES)
         # The messages of what the page asks beside a dialog, and the ids of those that the client was sent.
         self.pickers = []
+        # The id of the question for a user name and a password that is open, or None.
+        self.login = None
         self.asked = set()
         self.seq = 0
         self.in_flight = None
@@ -467,7 +473,8 @@ class View:
         return {"type": "state", "view": self.id, "url": self.url,
                 "title": self.title, "loading": self.loading,
                 "can_go_back": self.can_go_back,
-                "can_go_forward": self.can_go_forward, "zoom": self.zoom}
+                "can_go_forward": self.can_go_forward, "zoom": self.zoom,
+                **({"covered": True} if self.login else {})}
 
     def describe(self):
         return {"view": self.id, "url": self.url, "title": self.title,
@@ -494,6 +501,7 @@ class Client:
         self.shm = False
         self.viewport = (800, 600, 1.0)
         self.popups = False
+        self.authentication = False
         self.writing = False
         # What the first control_hello of a control connection said: its name, and whether it has the views of that
         # name only.
@@ -626,6 +634,7 @@ class Server:
         # Whether pages are forced dark, and what holds for the sites with a setting of their own.
         self.force_dark = False
         self.force_dark_per_host = {}
+        self.logged_in = False
         # The cookies of the server and, under True, those of its private session.
         self.cookies = {False: {}, True: {}}
         self.next_view = 1
@@ -765,6 +774,8 @@ class Server:
                 view.hints = None
                 view.dirty = True
                 view.damage_all()
+            if view.login and view.owner is not None:
+                self.decline_login(view)
         # The next client gets no answer to what this one asked.
         self.drop_requests()
         self.log({"type": "_disconnected"})
@@ -873,7 +884,8 @@ class Server:
                                              ("control_cookies", self.args.no_control
                                               or not self.args.server_control_cookies),
                                              ("color_scheme", False),
-                                             ("force_dark", False))
+                                             ("force_dark", False),
+                                             ("authentication", False))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1351,6 +1363,8 @@ class Server:
         """Return the title of the page at URL; mock://cookie shows the cookie."""
         if url.startswith("mock://cookie/set/"):
             self.cookie = url[len("mock://cookie/set/"):]
+        if url == "mock://login":
+            return "Mock: logged in" if self.logged_in else "Mock: denied"
         if url == "mock://cookie":
             return "Mock: cookie=" + self.cookie
         return "Mock: " + url
@@ -1396,12 +1410,20 @@ class Server:
         view.pickers = [picker for picker in view.pickers if picker["type"] == "external_url"]
         view.dialog = None
         view.loads += 1
-        load = view.loads
         view.url = url
         view.title = self.title_for(url)
         view.loading = True
         view.can_go_back = True
         view.can_go_forward = False
+        self.end_login(view)
+        if url == "mock://login" and not self.logged_in and self.asks_for_login(view):
+            self.ask_for_login(view)
+            return
+        self.load(view)
+
+    def load(self, view):
+        """Load the page at the URL of VIEW."""
+        url, load = view.url, view.loads
         self.send_state(view)
 
         def loaded():
@@ -1411,6 +1433,45 @@ class Server:
         self.after(0.2, loaded)
         if url.startswith("mock://"):
             self.emit(view, url[len("mock://"):])
+
+    # The question for a user name and a password
+
+    def asks_for_login(self, view):
+        return bool(self.client and self.client.ready and self.client.authentication
+                    and (view.owner is None or view.visible))
+
+    def ask_for_login(self, view):
+        view.login = self.request_id()
+        self.send_state(view)
+        self.send_login(view)
+
+    def send_login(self, view):
+        self.tell({"type": "authentication", "view": view.id, "id": view.login,
+                   "origin": "http://mock.example", "secure": False, "cross_site": False})
+
+    def end_login(self, view):
+        """Withdraw the question that is open for VIEW."""
+        if view.login:
+            self.tell({"type": "request_cancelled", "view": view.id, "id": view.login})
+            view.login = None
+
+    def decline_login(self, view):
+        """End the question that is open for VIEW, as nobody answers it."""
+        self.end_login(view)
+        self.load(view)
+
+    def on_authentication_closed(self, _client, m):
+        view = self.views.get(m.get("view"))
+        if not view or not view.login or m.get("id") != view.login:
+            return
+        view.login = None
+        given = m.get("username"), m.get("password")
+        if all(isinstance(text, str) for text in given) and given != ("ada", "mock"):
+            self.ask_for_login(view)
+            return
+        self.logged_in = given == ("ada", "mock")
+        view.title = self.title_for(view.url)
+        self.load(view)
 
     # Downloads
 
@@ -1662,6 +1723,7 @@ class Server:
     def close_by_page(self, view):
         """Close VIEW as a page does with window.close()."""
         self.cancel_hints(view)
+        self.end_login(view)
         self.fail_evals(view, "the view is closed")
         self.fail_waits(view, "the view is closed")
         del self.views[view.id]
@@ -1729,6 +1791,7 @@ class Server:
             client.encoding = "zstd"
         client.shm = bool(self.args.shm and m.get("shm"))
         client.popups = m.get("popups") is True
+        client.authentication = m.get("authentication") is True
         client.ready = True
         directory = m.get("download_directory")
         self.download_directory = directory if isinstance(directory, str) else None
@@ -1739,6 +1802,10 @@ class Server:
             "views": [{**view.describe(), **self.owner_of(view)} for view in self.views.values()]})
         for view in list(self.views.values()):
             self.send_state(view)
+            if view.login and self.asks_for_login(view):
+                self.send_login(view)
+            elif view.login:
+                self.decline_login(view)
             view.damage_all()
             self.pump(view)
 
@@ -1784,6 +1851,7 @@ class Server:
         view = self.view_of(m)
         if view:
             view.hints = None
+            self.end_login(view)
             self.fail_evals(view, "the view is closed")
             self.fail_waits(view, "the view is closed")
             del self.views[view.id]
@@ -1891,6 +1959,8 @@ class Server:
             shown = bool(m.get("visible")) and not view.visible
             view.visible = bool(m.get("visible"))
             self.ask_client(view)
+            if view.login and not self.asks_for_login(view):
+                self.decline_login(view)
             if not view.visible:
                 self.drop_bands(view, "hidden")
             # A view shown again starts with a full frame.
@@ -1982,6 +2052,7 @@ class Server:
         if view:
             view.loads += 1
             view.loading = False
+            self.end_login(view)
             self.send_state(view)
 
     def on_history(self, _client, m):
@@ -3075,7 +3146,7 @@ def selftest_hints(serve, hello):
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
-                                   "control_media_features", "color_scheme", "force_dark"]
+                                   "control_media_features", "color_scheme", "force_dark", "authentication"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3225,7 +3296,8 @@ def selftest_hints(serve, hello):
                            "--no-source", "--no-control", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["private_views", "color_scheme", "force_dark"] and "downloads" not in welcome
+    assert welcome["features"] == ["private_views", "color_scheme", "force_dark", "authentication"], welcome
+    assert "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")
     client.send({"type": "hints", "view": view, "id": 1, "alphabet": "ab"})
@@ -3239,7 +3311,7 @@ def selftest_hints(serve, hello):
 def selftest_eval(serve, hello):
     client, thread = serve("--views", "1", "--max-views", "2")
     client.loads = True
-    client.send(hello)
+    client.send({**hello, "authentication": True})
     view = client.expect("welcome")["views"][0]["view"]
     client.control("state")
 
@@ -3296,6 +3368,34 @@ def selftest_eval(serve, hello):
     client.control("state")
     client.send({"type": "stop", "view": view})
     assert client.control("state")["loading"] is False
+    client.quiet()
+
+    # A page that asks for a user name and a password covers the one before it.
+    def asked():
+        assert client.control("state")["covered"] is True
+        question = client.control("authentication")
+        assert (question["view"], question["origin"], question["secure"]) == (view, "http://mock.example", False)
+        return question["id"]
+
+    client.send({"type": "load", "view": view, "url": "mock://login"})
+    first = asked()
+    client.send({"type": "authentication_closed", "view": view, "id": first, "username": "ada", "password": "no"})
+    second = asked()
+    assert second != first
+    client.send({"type": "stop", "view": view})
+    assert client.control("request_cancelled")["id"] == second
+    assert "covered" not in client.control("state")
+    for fields, title in (({}, "Mock: denied"), ({"username": "ada", "password": "mock"}, "Mock: logged in")):
+        client.send({"type": "load", "view": view, "url": "mock://login"})
+        client.send({"type": "authentication_closed", "view": view, "id": asked(), **fields})
+        state = client.control("state")
+        assert state["title"] == title and "covered" not in state, state
+        assert client.control("state")["loading"] is False
+        client.control("load_finished")
+    client.send({"type": "load", "view": view, "url": "mock://two"})
+    client.control("state")
+    client.send({"type": "stop", "view": view})
+    client.control("state")
     client.quiet()
 
     # The scheme of the client has an answer only when it is none.

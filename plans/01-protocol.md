@@ -84,6 +84,7 @@ Client sends first:
  "encodings":["zstd","raw"],
  "shm":true,
  "popups":true,
+ "authentication":true,
  "download_directory":null,
  "token":null}
 ```
@@ -103,7 +104,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","authentication"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,9 +117,9 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"authentication"`, §7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
-`hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
+`hello` says the client takes views that pages open (§3.1), and `authentication` that it asks its user for a user name and a password (§7); each is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
 
 After `welcome` the server sends, for every view, a `state` and, for every view that
@@ -206,7 +207,7 @@ input and output until the client disconnects.
 | `view_created` | `view`, `url`, `title`, `width`, `height`, `dpr`, `request` or `opener` | Answer to `create_view` (with its `request`); `url` is `about:blank`, the `state` that follows a `create_view` has the requested URL with `loading` true; a control connection, which gets no `state`, is told both by the answer (§6.7). With `opener`, the id of another view, it announces a view a page of that view opened (§3.1). `owner` is there for a view that has an owner (§6.7), `private` for a private view |
 | `popup_blocked` | `view`, `url` (null when unknown) | A page tried to open a window with user activation (also middle click and "open in new tab") and the server made no view for it (§3.1); the client may offer to `create_view` with that URL, private for a private view (§3). Ladybird drops popups without user activation silently |
 | `view_closed` | `view`, `reason` (`"closed"`, `"crashed"`, `"client"`) | |
-| `state` | `view`, `url`, `title`, `loading`, `can_go_back`, `can_go_forward`, `zoom` | Whole state, sent whenever any of it changes. Sending the whole thing keeps the client stateless |
+| `state` | `view`, `url`, `title`, `loading`, `can_go_back`, `can_go_forward`, `zoom`, `covered` | Whole state, sent whenever any of it changes. Sending the whole thing keeps the client stateless. `covered` is true while the client is not to show the page (§7), and left out otherwise |
 | `load_finished` | `view`, `url` | A load of the page is over; the `state` sent before it has the page's URL and title and `loading` false, unless another load has started. Also sent for a load that was cancelled and for one that ended on an error page, but not after `stop`, nor for a load that another one replaced |
 | `crashed` | `view`, `reason` | WebContent died; the view shows Ladybird's crash page and keeps working |
 
@@ -944,12 +945,12 @@ Rules:
 
 - The history is that of the server's profile, in Ladybird's History database. A page is
   recorded as the Ladybird app records one that a link led to, also one that `load` or
-  `create_view` loads: under its URL without the fragment, once it has finished loading
-  or has a title or a favicon, whichever comes first, and its title again when that
-  changes. A window that the server does not show (`popup_blocked`, §3.1) records
-  nothing, and neither does a private view (§3). Only pages of `http`, `https` and
-  `file` URLs are listed. Clearing the history in `about:settings` of a view clears the
-  server's.
+  `create_view` loads: under its URL without the fragment and without a user name and a
+  password, once it has finished loading or has a title or a favicon, whichever comes
+  first, and its title again when that changes. A window that the server does not show
+  (`popup_blocked`, §3.1) records nothing, and neither does a private view (§3). Only
+  pages of `http`, `https` and `file` URLs are listed. Clearing the history in
+  `about:settings` of a view clears the server's.
 - A server run with `--disable-sql-database` records nothing and lists nothing. A
   server whose History database cannot be opened or is from a newer Ladybird keeps its
   history in memory until it exits.
@@ -1001,7 +1002,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","authentication"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -1643,9 +1644,43 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 | `date_picker` | `view`, `id`, `input_type`, `value`, `min`, `max` | `date_picker_closed` `{view, id, value}` or null |
 | `permission` | `view`, `id`, `name` (`geolocation`, `microphone`, `notifications`), `origin`, `is_file` | `permission_closed` `{view, id, outcome}`: `"allow_once"`, `"allow_always"`, `"deny"`, `"dismiss"` |
 | `permission_cancelled` | `view`, `id` | The page withdrew the request (navigated away); the client closes its prompt, and has none for a request that it was not sent |
-| `request_cancelled` | `view`, `id` | The server withdrew an open `dialog`, `select`, `file_picker`, `color_picker` or `date_picker` (WebContent crashed, another document became active, a newer request of the same kind replaced it, the view closed), or a control connection answered what this table has, a `permission` and an `external_url` too (§6.7); the client closes its prompt and sends no answer, and has none for a request that it was not sent. A withdrawn request is not sent again to a reconnecting client. An alert that blocks a pending `load` stays open: withdrawal happens when the new document is active |
+| `request_cancelled` | `view`, `id` | The server withdrew an open `dialog`, `select`, `file_picker`, `color_picker`, `date_picker` or `authentication` (WebContent crashed, another document became active, a newer request of the same kind replaced it, the view closed), or a control connection answered what this table has, a `permission` and an `external_url` too (§6.7); the client closes its prompt and sends no answer, and has none for a request that it was not sent. A withdrawn request is not sent again to a reconnecting client. An alert that blocks a pending `load` stays open: withdrawal happens when the new document is active |
 | `context_menu` | `view`, `x`, `y`, `kind`, `link_url`, `image_url`, `image_mime_type`, `media_url`, `media`: `{playing, muted, loop, controls}` or null, `selection`, `editable` | nothing; the client builds its own menu from these and sends ordinary commands. v2 adds `context_menu_action` for Ladybird-side actions such as inspect element |
 | `external_url` | `view`, `id`, `url`, `application` | `external_url_closed` `{view, id, open}`; `open` false denies |
+| `authentication`, with `"authentication"` (§2) | `view`, `id`, `origin`, `secure`, `cross_site` | `authentication_closed` `{view, id, username, password}`; without both strings the page gets the response that it has, which is the 401 (below) |
+
+**HTTP authentication.** A server that answers with 401 and a challenge that Ladybird
+can answer wants a user name and a password. The client is asked for them with
+`authentication`, for a navigation of the view or of a frame in it and for what a page
+requests with its cookies, but for an image only if it is of the origin of the view's page.
+
+```json
+{"type":"authentication","view":1,"id":31,"origin":"https://wiki.example.org","secure":true,"cross_site":false}
+{"type":"authentication_closed","view":1,"id":31,"username":"ada","password":"…"}
+```
+
+- `origin` is that of the web server that asks, which the client shows to its user with
+  the question. `secure` is false when others can read the connection to it, and
+  `cross_site` is true for a frame or a request of another site than that of the view's
+  page; the client says so. The text that comes with the challenge, the realm, is not in
+  the message: a web server can write anything there.
+- The server asks for one request of a view at a time. A user name and a password that
+  the web server refuses lead to another `authentication` with a new `id`. Those that it
+  takes hold as long as the session: until the server ends, or for private views as long
+  as their cookies (§3). They are written to no file and to no log.
+- While the question is about the page that the view is going to, `url` of its `state`
+  is that page's and `covered` is true: the client hides the page that the view still
+  has, or its user could take that for the one that asks, and passes it no input.
+  `covered` ends when the next page is there, or when the view stays at the one it has.
+- The server withdraws the question with `request_cancelled` when the navigation or the
+  request ends. A question that is open when the client disconnects is sent to the next
+  one, but for a view with an owner (§6.7): there it ends, and the page gets the 401.
+- Nobody is asked, and the page gets the 401, when the client has no `authentication` in
+  its `hello`, when none is connected, and for a view with an owner that the
+  client does not show. A control connection neither sees the question nor answers it: a
+  `load` of the URL of the page that asks with a user name and a password in it,
+  `https://ada:…@wiki.example.org/notes`, logs its session in, and after that URLs
+  without them do.
 
 ## 8. Errors and logging
 
