@@ -29,6 +29,10 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       {"type":"_frame_sent",...}, {"type":"_connected"} when
                       a connection becomes the client and
                       {"type":"_disconnected"} when the client goes
+  --server-control-cookies
+                      list "control_cookies" in the welcome's features and
+                      let control connections read and set cookies, which
+                      only they set: a mock page has none of its own
   --no-pong           never answer a ping
   --exit-after S      exit after S seconds
   --exit-code N       exit status of --exit-after (default 0)
@@ -212,6 +216,7 @@ import base64
 import functools
 import heapq
 import json
+import math
 import os
 import re
 import selectors
@@ -597,7 +602,7 @@ def outline_part(text, offset, limit):
 # is answered with done.
 CONTROL_REQUESTS = {"request_views", "request_downloads", "create_view", "eval", "click", "fill", "press", "hover",
                     "drag", "wheel", "wait_for", "wait_for_load", "history", "set_viewport",
-                    "set_media_features", "screenshot",
+                    "set_media_features", "request_cookies", "set_cookies", "screenshot",
                     "request_source", "request_selection", "request_console", "request_network",
                     "request_snapshot",
                     "request_browsing_history", "shut_down", "select_closed", "file_picker_closed",
@@ -617,6 +622,8 @@ class Server:
         self.args = args
         self.selector = selectors.DefaultSelector()
         self.views = {}
+        # The cookies of the server and, under True, those of its private session.
+        self.cookies = {False: {}, True: {}}
         self.next_view = 1
         self.cookie = ""
         self.next_id = 1
@@ -858,7 +865,9 @@ class Server:
                                              ("private_views", False),
                                              ("control_pointer", self.args.no_elements or self.args.no_pointer),
                                              ("network_documents", self.args.no_control),
-                                             ("control_media_features", self.args.no_control))
+                                             ("control_media_features", self.args.no_control),
+                                             ("control_cookies", self.args.no_control
+                                              or not self.args.server_control_cookies))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1828,6 +1837,48 @@ class Server:
             return
         self.tell({"type": "error", "view": view.id, "request": m["request"], "message": error})
 
+    def on_request_cookies(self, _client, m):
+        view = self.view_for_cookies(m)
+        if view:
+            self.tell({"type": "cookies", "view": view.id, "request": m["request"],
+                       "cookies": list(self.cookies[view.private].values())})
+
+    def on_set_cookies(self, _client, m):
+        view = self.view_for_cookies(m)
+        if not view:
+            return
+        cookies = m.get("cookies")
+        if not (isinstance(cookies, list)
+                and all(isinstance(cookie, dict) and isinstance(cookie.get(field), str)
+                        for cookie in cookies for field in ("name", "value"))):
+            self.tell({"type": "error", "view": view.id, "request": m["request"],
+                       "message": "set_cookies needs cookies, each with a name and a value"})
+            return
+        refused = []
+        for given in cookies:
+            cookie = {"domain": view.url.partition("://")[2].partition("/")[0], "host_only": "domain" not in given,
+                      "path": "/", "secure": False, "http_only": False, **given}
+            key = tuple(cookie.get(field) for field in ("name", "domain", "host_only", "path", "partition"))
+            if (len((cookie["name"] + cookie["value"]).encode()) not in range(1, 4097)
+                    or cookie.get("same_site") == "none" and not cookie["secure"]):
+                refused.append({"name": cookie["name"], "domain": cookie["domain"]})
+            elif cookie.get("expires", math.inf) < time.time() * 1000:
+                self.cookies[view.private].pop(key, None)
+            else:
+                self.cookies[view.private][key] = cookie
+        self.tell({"type": "done", "view": view.id, "request": m["request"],
+                   **({"refused": refused} if refused else {})})
+
+    def view_for_cookies(self, m):
+        """Return the view of the message M of a control connection, or None, after an error unless M is the client's."""
+        if not isinstance(m.get("request"), ControlRequest):
+            return None
+        if self.args.server_control_cookies:
+            return self.view_of(m)
+        self.tell({"type": "error", "request": m["request"],
+                   "message": "the server was started without --server-control-cookies"})
+        return None
+
     def on_set_visibility(self, _client, m):
         view = self.view_of(m)
         if view:
@@ -2607,6 +2658,7 @@ def selftest():
     selftest_elements(serve, hello)
     selftest_downloads(serve, hello)
     selftest_history(serve, hello)
+    selftest_control_cookies()
     selftest_control(hello)
     selftest_views(serve, hello)
     selftest_popups(serve, hello)
@@ -3360,6 +3412,37 @@ def selftest_history(serve, hello):
     thread.join(5)
 
 
+def selftest_control_cookies():
+    server = Listening("--server-control-cookies")
+    control = lp.ControlConnection(server.path, "selftest")
+    assert "control_cookies" in control.welcome["features"]
+    ordinary, private = (control.ask({"type": "create_view", "url": "mock://page/a", "private": private})["view"]
+                         for private in (False, True))
+
+    def cookies(view):
+        return control.ask({"type": "request_cookies", "view": view})["cookies"]
+
+    def set_cookies(view, *given):
+        return control.ask({"type": "set_cookies", "view": view, "cookies": list(given)})
+
+    assert cookies(ordinary) == []
+    answer = set_cookies(ordinary, {"name": "a", "value": "1"},
+                         {"name": "b", "value": "2", "domain": "site", "same_site": "none"},
+                         {"name": "c", "value": "x" * 4096}, {"name": "d", "value": "", "domain": "site"})
+    assert answer["refused"] == [{"name": "b", "domain": "site"}, {"name": "c", "domain": "page"}], answer
+    rest = {"path": "/", "secure": False, "http_only": False}
+    assert cookies(ordinary) == [{"name": "a", "value": "1", "domain": "page", "host_only": True, **rest},
+                                 {"name": "d", "value": "", "domain": "site", "host_only": False, **rest}]
+    assert cookies(private) == [] and "refused" not in set_cookies(private, *cookies(ordinary))
+    assert cookies(private) == cookies(ordinary)
+    assert "refused" not in set_cookies(private, {"name": "a", "value": "", "expires": 0})
+    assert [cookie["name"] for cookie in cookies(private)] == ["d"] and len(cookies(ordinary)) == 2
+    for wrong in (None, {}, ["a=1"], [{"name": "a"}], [{"name": "a", "value": 1}]):
+        assert control.ask({"type": "set_cookies", "view": private, "cookies": wrong})["type"] == "error", wrong
+    control.close()
+    server.stop()
+
+
 def selftest_control(hello):
     server = Listening("--max-views", "3")
     client = server.connect()
@@ -3524,6 +3607,7 @@ def selftest_control(hello):
     assert media(added, color_scheme="light", contrast=1) == "contrast is more, less, no-preference or null"
     assert media(added, contrast=None) == [None, None, "reduce"]
     assert media(view, color_scheme="dark").startswith("no control connection made the view")
+    assert "without --server-control-cookies" in control.ask({"type": "request_cookies", "view": added})["message"]
     both = control.ask({"type": "press", "view": added, "key": "a", "selector": "input", "ref": "e1"})
     assert both["message"] == "a selector or a ref is needed, not both", both
     # A view has the name of the connection that made it, and a connection that asks for its own has those only.
@@ -3851,6 +3935,7 @@ def parse_arguments(argv):
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("--server-default-socket", action="store_true")
     parser.add_argument("--server-background", action="store_true")
+    parser.add_argument("--server-control-cookies", action="store_true")
     parser.add_argument("--server-log", "--profile-path", metavar="PATH")
     return parser.parse_args(argv)
 

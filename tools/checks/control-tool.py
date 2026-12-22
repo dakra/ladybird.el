@@ -136,6 +136,13 @@ try:
     view = answers[0]["view"]
     assert sent()[-1] == {"type": "wait_for_load", "view": view, "request": 2}
 
+    # A server that lets no control connection at its cookies gets no message about them.
+    before = len(sent())
+    for message in ({"type": "request_cookies"}, {"type": "set_cookies", "cookies": []}):
+        status, answers, errors = tool(json.dumps({**message, "view": view}))
+        assert (status, answers) == (1, []) and "without --server-control-cookies" in errors, (answers, errors)
+    assert len(sent()) == before
+
     # The messages that wait for an element do so for 5 seconds, unless they say for how long.
     outline = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), "--socket", socket_path,
                               json.dumps({"type": "request_snapshot", "view": view}),
@@ -383,6 +390,15 @@ try:
         old.terminate()
         old.wait()
 
+    # A program that does not know --server-control-cookies is started without it.
+    older = os.path.join(work.name, "older")
+    with open(older, "w") as script:
+        script.write(f'#!/bin/sh\ncase "$*" in --help) echo usage; exit;; *--server-control-cookies*) exit 1;; esac\n'
+                     f'exec "{mock}" "$@"\n')
+    os.chmod(older, 0o755)
+    status, path, errors = serving(older, "--start-server")
+    assert status == 0 and serving(older, "--stop-server", path)[0] == 0, (path, errors)
+
     # A server of one's own, with the mock for the program: it runs on after the command that started it.
     for program in (mock, work.name):
         status, path, errors = serving(program, "--start-server")
@@ -391,6 +407,33 @@ try:
         assert os.path.dirname(own) == servers and os.path.isdir(os.path.join(own, "downloads")), own
         status, answers, errors = tool('{"type":"create_view","url":"mock://own"}')
         assert status == 0 and answers[0]["url"] == "mock://own", (answers, errors)
+        # Its cookies go to a file that only the user can read, also over one that others can, and come from there.
+        saved = os.path.join(work.name, "cookies.json")
+        with open(saved, "w") as file:
+            file.write("[]")
+        os.chmod(saved, 0o644)
+        page = answers[0]["view"]
+        status, answers, errors = tool(
+            json.dumps({"type": "set_cookies", "view": page, "cookies": [{"name": "a", "value": "x" * 3000}]}),
+            json.dumps({"type": "request_cookies", "path": saved}))
+        assert status == 0 and "cookies" not in answers[1], (answers, errors)
+        assert (answers[1]["path"], answers[1]["saved"]) == (saved, 1), answers
+        assert os.stat(saved).st_mode & 0o777 == 0o600
+        status, answers, errors = tool("--private", '{"type":"create_view","url":"mock://other"}',
+                                       '{"type":"request_cookies"}', json.dumps({"type": "set_cookies", "path": saved}),
+                                       '{"type":"request_cookies"}')
+        assert (status, answers[1]["cookies"]) == (0, []) and "refused" not in answers[2], (answers, errors)
+        assert answers[3]["cookies"][0]["domain"] == "own" and "cut" in answers[3], answers
+        os.unlink(saved)
+        for wrong, reason in (({"type": "set_cookies", "path": saved}, "no cookies in"),
+                              ({"type": "set_cookies", "path": ""}, "the name of a file"),
+                              ({"type": "set_cookies", "path": saved, "cookies": []}, "not both"),
+                              ({"type": "set_cookies", "cookies": [{"name": "a", "value": "", "httpOnly": True}]},
+                               'a cookie has no "httpOnly"'),
+                              ({"type": "request_cookies", "path": os.path.join(saved, "a")}, "cannot save the cookies")):
+            status, answers, errors = tool(json.dumps({**wrong, "view": page}))
+            assert (status, answers) == (1, []) and reason in errors, (wrong, answers, errors)
+        assert not os.path.exists(saved)
         listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
         assert own in listed, own
         # NB: The path is another spelling of the one that the server was started with.

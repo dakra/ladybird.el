@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -997,6 +997,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_network` (§6.10), `request_browsing_history` (§6.5), and with `"control_pointer"` (§2) `drag` and `wheel` (§6.3) | as for the client, but for a dialog in the way (below) |
 | `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
 | `set_media_features` `{view, request, color_scheme, contrast, reduced_motion}`, with `"control_media_features"` (§2) | `done` with the three as they are now set, null for one that is not (below). An `error`, which changes nothing, for a view without an owner, for a value that is none of those below, and for a message with none of the three |
+| `request_cookies` `{view, request}` and `set_cookies` `{view, request, cookies}`, with `"control_cookies"` (§2) | `cookies` and `done` (§6.11) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 | `select_closed`, `file_picker_closed`, `color_picker_closed`, `date_picker_closed`, `permission_closed`, `external_url_closed` (§7), with `"control_pickers"` (§2) and with `timeout` (optional, as in §6.2) | `done` once the page has taken the answer and has loaded what that led to (below). An `error` at once, which leaves open what the page asks, when the page asks nothing of that kind with the `id`, when `timeout` is not a number, and for a `file_picker_closed` with a path that cannot be read |
 | `shut_down` `{request}`, with `"shut_down"` (§2) | `done` `{request}`, after which the server ends (below). An `error` for a connection that has its own views only (below) |
@@ -1216,8 +1217,8 @@ Rules:
   whose key went down and a `fill` whose events the page has handled are answered `done`
   instead (§6.3), and a dialog that is answered within the 300 ms is in the way of
   nothing. `request_source`, `request_selection`, `request_console`, `request_network`,
-  `set_media_features` and the messages of the first rows of the table are answered as
-  ever. What the client sends waits for the dialog as §6.2 and §6.3 say, since its user
+  `set_media_features`, `request_cookies`, `set_cookies` and the messages of the first
+  rows of the table are answered as ever. What the client sends waits for the dialog as §6.2 and §6.3 say, since its user
   answers it. A dialog of another view whose page is in the same process holds the page
   up as well (§6.3), and what it is in the way of waits as it does for the client.
 - A `shut_down` ends the server as a signal to its process does: its views close, the
@@ -1544,6 +1545,63 @@ Rules:
   `id` gives how it ended.
 - `id`, `since` and `limit` are whole numbers, `limit` at least 1, and `id` comes
   without the other two; anything else is an `error`.
+
+### 6.11 Cookies
+
+A server that was started with `--server-control-cookies` lists `"control_cookies"` in
+`welcome.features` (§2) and lets control connections (§6.7) read and set cookies. For any
+other server both messages are an `error`. Whatever can connect to a server with that
+option can read the logins in its profile, so it is for a server whose profile is no
+user's, as one that a program starts for itself.
+
+| Control connection → server | Fields | Answer |
+| --- | --- | --- |
+| `request_cookies` | `view`, `request` | `cookies` `{view, request, cookies}`: all cookies of the session that the view is in, in no particular order |
+| `set_cookies` | `view`, `request`, `cookies` | `done`, with `refused` when the server did not take all of them: the `{name, domain}` of each that it did not take |
+
+```json
+{"type":"request_cookies","view":1,"request":7}
+{"type":"cookies","view":1,"request":7,"cookies":[
+  {"name":"sid","value":"8f2c","domain":"example.org","host_only":true,"path":"/",
+   "secure":true,"http_only":true,"same_site":"lax","expires":1798761600000}]}
+{"type":"set_cookies","view":1,"request":8,"cookies":[
+  {"name":"sid","value":"8f2c","domain":"example.org","host_only":true,"expires":0},
+  {"name":"theme","value":"dark"}]}
+{"type":"done","view":1,"request":8}
+```
+
+A cookie has these fields. `set_cookies` needs `name` and `value`, and takes the cookies
+of an answer to `request_cookies` as they are:
+
+| Field | Meaning | When `set_cookies` leaves it out |
+| --- | --- | --- |
+| `name`, `value` | Strings; one of them can be empty | an `error` |
+| `domain` | The host that the cookie is for; `set_cookies` ignores a dot before it | that of the page of the view |
+| `host_only` | `false` for a cookie that the subdomains of `domain` get too | `true` without a `domain`, else `false` |
+| `path` | The path that the cookie is for, with what is below it; it begins with `/` | `/` |
+| `secure` | Whether only secure connections get it | `false` |
+| `http_only` | Whether it is kept from scripts | `false` |
+| `same_site` | `"strict"`, `"lax"` or `"none"`; an answer leaves it out for a cookie that has none | none |
+| `expires` | When it ends, in milliseconds since 1970-01-01 00:00 UTC; an answer leaves it out for a cookie that ends with the session | it ends with the session |
+| `partition` | The site of the page around the frame, for a cookie that was set in a frame of another site; an answer leaves it out for any other cookie | none |
+
+Rules:
+
+- The session is that of the server, which all its views share, or for a private view the
+  private one (§3). From the `done` on, the requests of all views of that session have the
+  cookies that were set, and so has `document.cookie` of their pages.
+- A cookie replaces the one with the same `name`, `domain`, `host_only`, `path` and
+  `partition`. One whose `expires` is past only removes it.
+- The server takes a cookie when it would take it from a `Set-Cookie` header of a secure
+  page of its `domain`. So it refuses one with `same_site` `"none"` that is not `secure`,
+  one whose name has a prefix, as `__Host-`, whose demands it does not meet, one whose
+  name and value have more than 4096 bytes, one with a `;` in its name or value or a `=`
+  in its name, and one whose `domain` is no host. The others of the message are set all
+  the same. One whose `domain` is a public suffix, as `localhost`, is always `host_only`.
+- An `error`, which sets no cookie: for a `cookies` that is no array of objects, for a
+  field with a value of another kind than above, and for a cookie without a `domain` when
+  the page of the view has no host. `request_cookies` is an `error` when the cookies do
+  not fit a record.
 
 ## 7. Dialogs and pickers
 

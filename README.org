@@ -1150,7 +1150,8 @@ The server is the program that the environment variable =LADYBIRD= names, else t
 installed one, else =zweipunkt= in =PATH=, started with =--server-background=.  Its socket,
 its profile and its log are in a directory of its own, =ladybird-control-= with a random
 ending, under the one for temporary files, and what its pages download is in =downloads=
-there.  It runs on after the command and after its last page is closed, until
+there.  It is started with =--server-control-cookies= too, unless it is too old to know
+that.  It runs on after the command and after its last page is closed, until
 =--stop-server= with the path ends it and removes the directory; one that was never stopped
 is found by that directory, where the file =pid= has the id of its process.
 
@@ -1414,6 +1415,21 @@ as for a look at it in dark mode: =color_scheme= is ="light"= or ="dark"=, =cont
 the setting of the server.  They stay for the pages that the view loads later and for the
 windows that these open.  =color_scheme= does nothing for a page that the settings of
 Ladybird force dark.  This needs a server that lists the =control_media_features= feature.
+
+=request_cookies= gives the cookies of all sites, also those that scripts do not see, and
+=set_cookies= sets some, for a private page those of the private pages.  With a =path= the
+cookies go to that file, which only you can read, and come from there, so that a login can
+be kept for a later server without being printed:
+
+#+begin_src sh
+python3 -I tools/ladybird-control.py --socket "$S" '{"type":"request_cookies","view":1,"path":"login.json"}'
+python3 -I tools/ladybird-control.py --socket "$S" '{"type":"set_cookies","view":1,"path":"login.json"}'
+#+end_src
+
+What a page keeps in its local storage is not in the file.  Only a server that was started
+with =--server-control-cookies= takes the two messages, as one of =--start-server= is.  The
+server that Emacs starts is not, so that programs do not get at the cookies of your
+logins, unless you add the option to =ladybird-program-arguments=.
 
 A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
 about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one

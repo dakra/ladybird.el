@@ -51,7 +51,9 @@ site can so be tried as another user beside the pages of a run without it.
 and prints the path of its socket, which --socket takes.  The server runs on
 after the command, in a directory that it alone uses, until --stop-server with
 that path ends it and removes the directory.  What its pages download is in
-"downloads" in that directory, and goes with it.  The program is that of the
+"downloads" in that directory, and goes with it.  Its cookies can be read and
+set, which those of a server that was started without --server-control-cookies
+cannot.  The program is that of the
 environment variable LADYBIRD, else the newest installed one, else zweipunkt in
 PATH.
 
@@ -207,6 +209,22 @@ that a message does not take is an error, and nothing is sent):
                                               goes back to the setting of the
                                               server.  It stays for the pages that
                                               the view loads later
+  {"type":"request_cookies"}                  the cookies of all sites, also those
+                                              that are kept from scripts.  With
+                                              "path":FILE they go to that file,
+                                              which only this user can read, and
+                                              the answer has how many it "saved"
+  {"type":"set_cookies","path":FILE}          set the cookies of such a file, or
+                                              with "cookies" in place of "path"
+                                              those of an array.  A cookie has a
+                                              "name" and a "value", and can have a
+                                              "domain", which is else that of the
+                                              page, "host_only", "path", "secure",
+                                              "http_only", "same_site" and
+                                              "expires" in milliseconds since 1970:
+                                              0 removes it.  "refused" in the
+                                              answer names those that the server
+                                              did not take
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed
                                               to.  A promise is waited for.
@@ -355,6 +373,8 @@ FIELDS = {
     "history": {"delta", "timeout"},
     "set_viewport": {"width", "height", "dpr"},
     "set_media_features": {"color_scheme", "contrast", "reduced_motion"},
+    "request_cookies": {"path"},
+    "set_cookies": {"cookies", "path"},
     "eval": {"source", "args", "print", "timeout"},
     "request_source": {"timeout"},
     "request_console": {"since", "limit"},
@@ -375,6 +395,10 @@ FIELDS = {
 # plain click for a click with them.
 POINTER_MESSAGES = {"drag", "wheel"}
 POINTER_FIELDS = {"click": PLACE_FIELDS | {"button", "clicks", "modifiers"}, "hover": PLACE_FIELDS}
+# What needs a server with "control_cookies".  The tool reads and writes the file of their "path".
+COOKIE_MESSAGES = {"request_cookies", "set_cookies"}
+COOKIE_FIELDS = {"name", "value", "domain", "host_only", "path", "secure", "http_only", "same_site", "expires",
+                 "partition"}
 # The fields of a message that the server does not know: the tool searches the answer for what they ask for.
 SEARCH_FIELDS = {"request_snapshot": {"match"}, "request_network": {"match", "initiator", "failed"}}
 # How much of what a search finds is printed without a "limit", and the limit that has all there is to search: the
@@ -405,6 +429,54 @@ def check_fields(message, welcome):
     if new and "control_pointer" not in welcome.get("features", ()):
         what = f'"{kind}"' if kind in new else f'"{min(new)}" of a "{kind}"'
         sys.exit(f"ladybird-control.py: the server is too old for the {what}: {welcome.get('server')}")
+    if kind in COOKIE_MESSAGES and "control_cookies" not in welcome.get("features", ()):
+        sys.exit(f'ladybird-control.py: the server takes no "{kind}": it was started without --server-control-cookies, '
+                 f"which --start-server gives a server that knows it: {welcome.get('server')}")
+
+
+def cookie_file_of(message):
+    """Take the "path" of MESSAGE out of it when that is about cookies, and give a "set_cookies" those of the file.
+    Return the path of the file for the cookies of the answer, or None."""
+    kind = message.get("type")
+    if kind not in COOKIE_MESSAGES:
+        return None
+    path = message.pop("path", None)
+    if path is not None and (not isinstance(path, str) or not path):
+        sys.exit(f'ladybird-control.py: the "path" of a "{kind}" is the name of a file')
+    if kind == "request_cookies":
+        return path
+    if path is not None:
+        if "cookies" in message:
+            sys.exit('ladybird-control.py: a "set_cookies" takes "cookies" or a "path", not both')
+        try:
+            with open(path, encoding="utf-8") as file:
+                message["cookies"] = json.load(file)
+        except (OSError, ValueError) as error:
+            sys.exit(f"ladybird-control.py: no cookies in {path}: {error}")
+    cookies = message.get("cookies")
+    for cookie in cookies if isinstance(cookies, list) else ():
+        if isinstance(cookie, dict) and (unknown := cookie.keys() - COOKIE_FIELDS):
+            sys.exit(f'ladybird-control.py: a cookie has no "{min(unknown)}"; it has '
+                     + ", ".join(f'"{field}"' for field in sorted(COOKIE_FIELDS)))
+    return None
+
+
+def save_cookies(answer, path):
+    """Write the cookies of ANSWER to the file PATH, which only this user can read, and leave their number in ANSWER."""
+    cookies = answer.pop("cookies")
+    path = os.path.abspath(path)
+    try:
+        descriptor, new = tempfile.mkstemp(dir=os.path.dirname(path))
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                json.dump(cookies, file)
+            os.replace(new, path)
+        except BaseException:
+            os.unlink(new)
+            raise
+    except OSError as error:
+        sys.exit(f"ladybird-control.py: cannot save the cookies: {error}")
+    answer["path"], answer["saved"] = path, len(cookies)
 
 
 def search_of(message):
@@ -511,6 +583,7 @@ def shortened(answer, message, all_views):
 def ask(connection, message, args):
     """Send MESSAGE, print its answer as ARGS has it and return it.  An error ends the program."""
     search = search_of(message)
+    cookie_file = cookie_file_of(message)
     try:
         answer = connection.ask(message)
     except (OSError, proto.Desync) as error:
@@ -518,6 +591,8 @@ def ask(connection, message, args):
     del answer["request"]
     if search:
         leave_found(answer, search)
+    if cookie_file and answer["type"] == "cookies":
+        save_cookies(answer, cookie_file)
     if answer["type"] == "snapshot" and (outline := answer.pop("text")):
         print(outline)
     printed = answer if args.full else shortened(answer, message, args.all_views)
@@ -698,6 +773,14 @@ def install_server():
     print(installed_program(SERVER_VERSION))
 
 
+def cookie_option(program):
+    """Return the option that gives a server of PROGRAM its cookie messages, in a list, which an older one lacks."""
+    usage = subprocess.run([program, "--help"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           errors="replace", timeout=30)
+    option = "--server-control-cookies"
+    return [option] if option in usage.stdout + usage.stderr else []
+
+
 def start_server():
     """Start a server in a directory of its own and print the path of its socket."""
     installed = newest_installed()
@@ -716,7 +799,8 @@ def start_server():
         # The program returns once its server, in a session of its own, accepts connections.
         started = subprocess.run(
             [program, f"--server-socket={path}", "--server-background",
-             f"--server-log={directory}/server.log", "--profile-path", f"{directory}/profile"],
+             f"--server-log={directory}/server.log", "--profile-path", f"{directory}/profile",
+             *cookie_option(program)],
             env={**os.environ, "XDG_DATA_HOME": f"{directory}/data", "XDG_DOWNLOAD_DIR": f"{directory}/downloads"},
             stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=90)

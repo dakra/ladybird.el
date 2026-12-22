@@ -26,6 +26,8 @@ python3 -I "$CHECKS_DIR/control-frames.py" "$SOCKET" || fail "control-frames"
 python3 -I "$CHECKS_DIR/control-network.py" "$SOCKET" || fail "control-network"
 python3 -I "$CHECKS_DIR/control-settles.py" "$SOCKET" || fail "control-settles"
 python3 -I "$CHECKS_DIR/control-media-features.py" "$SOCKET" || fail "control-media-features"
+start_socket_server "$WORK/cookies.sock" --server-control-cookies
+python3 -I "$CHECKS_DIR/control-cookies.py" "$WORK/cookies.sock" "$SOCKET" || fail "control-cookies"
 
 # A server with DevTools.
 DEVTOOLS_PORT="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"

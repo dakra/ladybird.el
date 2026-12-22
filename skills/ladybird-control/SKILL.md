@@ -114,6 +114,13 @@ and for no other.
   `{"type":"set_media_features","color_scheme":"dark"}`, or with `contrast` or
   `reduced_motion`, and stays for the pages that the view loads later.  A page that reads
   the setting only while it loads needs a `reload` after it.
+- To log in once and test with that login again, also on a later server, save the cookies
+  with `{"type":"request_cookies","path":"/tmp/login.json"}` and load them with
+  `{"type":"set_cookies","path":"/tmp/login.json"}` before the `load` of the page.  A page
+  that is still not logged in may keep its login in `localStorage`, which `eval` reads and
+  sets.  Without `path` the cookies are printed: use that to look at the flags of a cookie,
+  and delete a file with a login when the task is done.  Only the server of `--start-server`
+  takes these messages; do not start one of your own on the user's profile for them.
 - `fill` puts the text in a field without keys.  A field that a script of the page
   runs, as that of a date picker or an editor, may not take that: its value is gone in
   the next snapshot, or the page did not react.  Fill it again with `"keys":true`, which
