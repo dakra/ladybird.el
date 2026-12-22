@@ -317,9 +317,9 @@
       "eval": "(progn (when (member \"{{server}}\" (quote (\"socket\" \"forward\"))) (let ((ladybird-keep-view-on-kill t)) (mapc (function kill-buffer) (ladybird-live-pages)))) t)"
     },
     {
-      "assert": {
-        "eval": "(or (not (member \"{{server}}\" (quote (\"socket\" \"forward\")))) (and (null ladybird--conns) (ladybird-live-messages-p \"keeps running with 2 pages\")))"
-      }
+      "wait": "until",
+      "pred": "(or (not (member \"{{server}}\" (quote (\"socket\" \"forward\")))) (and (null ladybird--conns) (ladybird-live-messages-p \"keeps running with 2 pages\")))",
+      "comment": "the connection ends once the server has answered for the page closed before"
     },
     {
       "eval": "(progn (setq ladybird-live-saved (ladybird-live-sent-count \"create_view\")) (when (member \"{{server}}\" (quote (\"socket\" \"forward\"))) (ladybird-connect \"live\")) t)"
