@@ -165,6 +165,9 @@ jobs:
       - name: Run the reference client and the control tool against the mock server
         run: tools/checks/run.sh mock
 
+      - name: Check the script that installs the server
+        run: tools/checks/run.sh install
+
   elisp:
     name: Emacs Lisp
     runs-on: ubuntu-latest

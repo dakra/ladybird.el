@@ -142,6 +142,7 @@ assert one.ask({"type": "wait_for", "view": first, "selector": "#blank"})["type"
 assert one.ask({"type": "eval", "view": first, "source": "document.title"})["value"] == "Opener"
 opened = one.ask({"type": "click", "view": first, "selector": "#blank"})["opened"]
 assert views(one)[opened[0]]["owner"] == "own-one" and views(one)[opened[0]]["opener"] == first, views(one)
+assert one.ask({"type": "wait_for_load", "view": opened[0]})["type"] == "done"
 assert one.ask({"type": "eval", "view": opened[0], "source": "document.visibilityState"})["value"] == "visible"
 assert opened[0] not in views(two)
 assert two.ask({"type": "eval", "view": opened[0], "source": "1"})["message"] == "unknown view"

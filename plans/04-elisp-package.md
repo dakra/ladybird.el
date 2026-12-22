@@ -40,7 +40,7 @@ Repo `/Users/daniel/src/dakra/ladybird`, Elisp under `lisp/`:
 | `lisp/ladybird.el` | header (`Package-Requires: ((emacs "32.1"))`, Version 0.2.0), customization, module loading, `ladybird-mode`, `ladybird-command-mode`, buffers/views, rendering, input commands, page UI, `browse-url`. Requires the two files below. |
 | `lisp/ladybird-conn.el` | hosts/endpoints, record framing, connection struct and state machine, send/dispatch, keepalive, redial. No buffer knowledge beyond a view-id → buffer table and a handler table. |
 | `lisp/ladybird-keys.el` | pure functions: Emacs event → protocol key/mouse/wheel message fields, CSS cursor → pointer symbol. No process or buffer state; fully ERT-testable. |
-| `lisp/ladybird-install.el` | `ladybird-install`, `ladybird-update`: the server from the releases of `dakra/zweipunkt`, one directory per version (3.1); the report of a server older than `ladybird--wanted-server-version`. |
+| `lisp/ladybird-install.el` | `ladybird-install`, `ladybird-update`: the server from the releases of `dakra/zweipunkt`, one directory per version (3.1), which the script `install-zweipunkt.sh` downloads; the report of a server older than `ladybird--wanted-server-version`. |
 | `tools/mock-server.py` | protocol mock (section 7). |
 | `test/ladybird-keys-test.el`, `test/ladybird-conn-test.el`, `test/ladybird-render-test.el`, `test/ladybird-fake-module.el` | ERT. |
 | `test/elate/lib/ladybird-setup.el`, `test/elate/matrix/*.json`, `test/elate/run.sh` | elate scenarios, same layout as `/Users/daniel/.emacs.d/lib/rexel/test/elate/`. |

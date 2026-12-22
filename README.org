@@ -79,6 +79,9 @@ Put =lisp/= on the =load-path=.
 (require 'ladybird)
 #+end_src
 
+A package manager that copies the files of a package has to copy
+=install-zweipunkt.sh= too, next to the Lisp files: =M-x ladybird-install= runs it.
+
 ** The native module
 
 The first command that needs the module asks whether to download or to build it when it is
@@ -104,18 +107,18 @@ that the package manager does not delete with an old version of the package.
 
 =M-x ladybird-install= installs the server for this machine, and the native module when it is
 missing.  It downloads the [[https://github.com/dakra/zweipunkt/releases][release]] the package is made for, compares it with the release's
-SHA-256 checksums and unpacks it, with a =tar= that reads xz, into a directory named after
-its version:
+SHA-256 checksums and unpacks it into a directory named after its version:
 
 | System | Directory                                                                          |
 |--------+------------------------------------------------------------------------------------|
 | Linux  | =$XDG_DATA_HOME/zweipunkt/VERSION=, by default =~/.local/share/zweipunkt/VERSION=      |
 | macOS  | =~/Library/Application Support/zweipunkt/VERSION=                                    |
 
-The newest version there is the local server, before a =zweipunkt= in =PATH=;
-=ladybird-program= names another program and comes before both.  Releases are for macOS 14.4
-or later on arm64 and for Linux with glibc 2.39 or later on x86_64, where pages over https
-need the certificates of the system (=ca-certificates= on Debian and Ubuntu).
+This takes =curl= and a =tar= that reads xz.  The newest version there is the local server,
+before a =zweipunkt= in =PATH=; =ladybird-program= names another program and comes before
+both.  Releases are for macOS 14.4 or later on arm64 and for Linux with glibc 2.39 or later
+on x86_64, where pages over https need the certificates of the system (=ca-certificates= on
+Debian and Ubuntu).
 
 An installation that is killed can leave a directory =new-...= there.  The next installation
 that runs an hour or more later deletes it.
@@ -133,9 +136,21 @@ neither.
 A server refuses a package that speaks another version of the protocol, and Emacs then says
 to update the package or the server.
 
-On another machine, unpack the archive of a release anywhere; the program is
-=bin/zweipunkt= in it.  Where no release fits, build the fork on the machine that is to run
-the server, since an upstream Ladybird does not have the server the package talks to:
+Without Emacs, a script installs the newest release in the same place, for the user who runs
+it.  It works for another machine too:
+
+#+begin_src sh
+curl -fsSL https://raw.githubusercontent.com/dakra/ladybird.el/main/install-zweipunkt.sh | sh
+ssh devbox sh < install-zweipunkt.sh           # from a checkout of the package
+ssh devbox sh -s 0.2.0 < install-zweipunkt.sh  # that version
+#+end_src
+
+The last line that it prints is the path of the program, which an endpoint for another
+machine takes as its =:program= (see [[*Other hosts]]).  Where that version or a newer one is
+installed it downloads no server, and it neither stops one nor deletes an older version.
+
+Where no release fits, build the fork on the machine that is to run the server, since an
+upstream Ladybird does not have the server the package talks to:
 
 #+begin_src sh
 git clone --branch zweipunkt https://github.com/dakra/zweipunkt
@@ -495,8 +510,8 @@ The =local=, =ssh:HOST= and =(:ssh HOST ...)= endpoints, =:command= and the loca
 input and output: =PROGRAM= here or on the ssh host.  For the local
 server the echo area says once for that connection that its pages end with Emacs.
 
-To try a server on another machine without setting anything up there, name its program,
-which ssh starts and which ends with the connection:
+To try a server on another machine without setting anything up there but the server (see
+[[*The server]]), name its program, which ssh starts and which ends with the connection:
 
 #+begin_src emacs-lisp
 (setq ladybird-hosts
@@ -1210,8 +1225,8 @@ that.  It runs on after the command and after its last page is closed, until
 is found by that directory, where the file =pid= has the id of its process.
 
 =--install-server= installs the same release as =M-x ladybird-install=, in the same place
-(see [[*The server]]), and needs only Python, with its =lzma= module.  It prints the path of the
-program, and neither stops a server nor deletes an older version.
+and with the same script (see [[*The server]]).  It prints the path of the program, and neither
+stops a server nor deletes an older version.
 
 Every answer about a page that is open says how that page is: its =url= and =title=,
 whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
@@ -1698,6 +1713,8 @@ python3 -I tools/mock-server.py --help
   the dispatch of incoming records.
 - =lisp/ladybird.el= has the major mode, the canvas and its sizing, input, the page's
   dialogs, the commands and the functions for Lisp.
+- =install-zweipunkt.sh= downloads and installs a release of the server, for Emacs, the
+  control tool and shells.
 - =lisp/ladybird-date.el= reads the dates and times for a page.
 - =lisp/ladybird-org.el= has the Org links, capture and attached screenshots.
 - =src/= is the native module: it parses the stream, decodes zstd and shared memory
