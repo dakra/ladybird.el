@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'map)
 (require 'ladybird-conn-test)
@@ -2255,17 +2256,20 @@ A key press is (KEY MODIFIERS), an edit message its operation."
 
 (defun ladybird-render-test-read-date (type value min max &rest texts)
   "Read an input of TYPE with VALUE, MIN and MAX, typing TEXTS one by one.
-A text that is a function is called with the prompt and returns the
-text.  Return the value and the prompts of the texts after the first."
-  (let (prompts)
-    (cl-letf (((symbol-function 'read-string)
-               (lambda (prompt &rest _)
-                 (push prompt prompts)
-                 (let ((text (or (pop texts) (ert-fail (list "asked again" prompt)))))
-                   (if (functionp text) (funcall text prompt) text)))))
-      (let ((read (ladybird-date-read type value min max)))
-        (should-not texts)
-        (cons read (cdr (nreverse prompts)))))))
+A text is a string or a vector of keys, typed after what the prompt has
+already, and RET follows it.  Return the value and the prompts of the
+texts after the first."
+  (let* ((prompts nil)
+         (minibuffer-setup-hook
+          (list (lambda ()
+                  (push (minibuffer-prompt) prompts)
+                  (when (length> prompts (length texts))
+                    (throw 'asked-again nil)))))
+         (read (catch 'asked-again
+                 (ert-simulate-keys (mapcan (lambda (text) (append text (list ?\r))) texts)
+                   (ladybird-date-read type value min max)))))
+    (should (length= prompts (length texts)))
+    (cons read (cdr (nreverse prompts)))))
 
 (ert-deftest ladybird-render-test-read-date ()
   (require 'ladybird-date)
@@ -2290,60 +2294,63 @@ text.  Return the value and the prompts of the texts after the first."
         (label "Date from 2026-12-20 to 2026-12-31: Date+time [2026-12-24]: "))
     (should (equal (ladybird-render-test-read-date
                     "date" "2026-12-24" "2026-12-20" "2026-12-31"
-                    "foo" "2027-01-01" "2026-12-31")
+                    "foo" "\C-a\C-k2027-01-01" "\C-a\C-k2026-12-31")
                    (list "2026-12-31"
                          (concat "Not understood.  " label)
                          (concat "Out of range.  " label)))))
   ;; Times can start before midnight and end after it.
   (should (equal (ladybird-render-test-read-date
-                  "time" "23:00" "22:00" "02:00" "12:00" "1:00")
+                  "time" "23:00" "22:00" "02:00" "12:00" "\C-a\C-k1:00")
                  '("01:00" "Out of range.  Time from 22:00 to 02:00 (default 23:00): "))))
 
 (defvar org-ans1)
-(defvar org-ans2)
-(defvar org-def)
-(defvar org-defdecode)
+(defvar org-read-date-minibuffer-local-map)
 (declare-function org-read-date "org" (&optional with-time to-time from-string prompt
                                                  default-time default-input inactive))
-(declare-function org-read-date-analyze "org" (ans def defdecode))
 
 (ert-deftest ladybird-render-test-read-date-calendar ()
   (require 'ladybird-date)
-  (let ((org-read-date-popup-calendar t))
+  (let* ((org-read-date-popup-calendar t)
+         (enable-recursive-minibuffers t)
+         (nested nil)
+         (org-read-date-minibuffer-local-map
+          (make-composed-keymap
+           (define-keymap
+             ;; What a click on the day does.
+             "<f5>" (lambda ()
+                      (interactive)
+                      (setq org-ans1 "2026-12-25")
+                      (exit-minibuffer))
+             "<f6>" (lambda ()
+                      (interactive)
+                      (setq nested
+                            (cons (org-read-date nil nil "2027-12-31")
+                                  (ladybird-render-test-read-date
+                                   "datetime-local" "2026-12-24T00:00" "" ""
+                                   "31.12.27 14:30")))))
+           org-read-date-minibuffer-local-map)))
+    (pcase-dolist
+        (`(,value . ,texts)
+         '(("2026-12-25" [S-right])
+           ;; The last thing done counts.
+           ("2026-12-25" [?3 ?1 S-right])
+           ("2026-12-31" [S-right ?3 ?1])
+           ("2026-12-25" [S-right ?3 ?1 f5])
+           ("2026-12-25" [?f ?o ?o f5])
+           ;; The calendar works on when the text is refused.
+           ("2026-12-25" "31.11.2026" [S-right])
+           ;; Another prompt for a date can be open inside this one.
+           ("2026-12-25" [f6 ?+ ?+ ?1 ?d])))
+      (should (equal (car (apply #'ladybird-render-test-read-date
+                                 "date" "2026-12-24" "" "" texts))
+                     value)))
+    (should (equal nested '("2027-12-31" "2027-12-31T14:30")))
     ;; The prompt goes on from the date chosen in the calendar when the
-    ;; time is refused, and the calendar works on when the date is.
+    ;; time is refused.
     (should (equal (car (ladybird-render-test-read-date
                          "datetime-local" "2026-12-24T09:00" "" "2026-12-31T12:00"
-                         (lambda (_) (setq org-ans2 "2026-12-31") "14:30") "11:30"))
-                   "2026-12-31T11:30"))
-    (should (equal (car (ladybird-render-test-read-date
-                         "date" "2026-12-24" "" "" "31.11.2026"
-                         (lambda (_)
-                           (org-read-date-analyze "31.11.2026 " org-def org-defdecode)
-                           (setq org-ans2 "2026-11-30")
-                           "31.11.2026")))
-                   "2026-11-30"))
-    ;; A click in the calendar ends the prompt, whatever is typed.
-    (should (equal (car (ladybird-render-test-read-date
-                         "date" "2026-12-24" "" ""
-                         (lambda (_)
-                           (setq org-ans2 "2026-12-25")
-                           (org-read-date-analyze "foo 2026-12-25" org-def org-defdecode)
-                           (setq org-ans1 "2026-12-25")
-                           "foo")))
-                   "2026-12-25"))
-    ;; Another prompt for a date can be open inside this one.
-    (should (equal (car (ladybird-render-test-read-date
-                         "date" "2026-12-24" "" ""
-                         (lambda (_)
-                           (should (equal (org-read-date nil nil "2027-12-31")
-                                          "2027-12-31"))
-                           (should (equal (car (ladybird-render-test-read-date
-                                                "datetime-local" "2026-12-24T00:00" "" ""
-                                                "31.12.27 14:30"))
-                                          "2027-12-31T14:30"))
-                           "++1d")))
-                   "2026-12-25"))))
+                         [S-down ?1 ?4 ?: ?3 ?0] "\C-a\C-k11:30"))
+                   "2026-12-31T11:30"))))
 
 (defmacro ladybird-render-test-answering (answer &rest body)
   "Run BODY with `ladybird--read-answer' prompts answered by ANSWER.
@@ -2435,6 +2442,7 @@ https://example.org? (allow once, allow always, deny) "))
 (ert-deftest ladybird-render-test-request-cancelled ()
   ;; A withdrawn request closes whichever kind of prompt is open, and one
   ;; that waits to be opened never opens; no answer is sent.
+  (require 'ladybird-date)
   (ladybird-render-test-with-view
     (let ((ladybird--queued-prompts nil))
       (ladybird-render-test-prompting
@@ -2460,7 +2468,8 @@ https://example.org? (allow once, allow always, deny) "))
                       ((symbol-function 'read-string) withdraw)
                       ((symbol-function 'completing-read) withdraw)
                       ((symbol-function 'read-file-name) withdraw)
-                      ((symbol-function 'read-color) withdraw))
+                      ((symbol-function 'read-color) withdraw)
+                      ((symbol-function 'ladybird-date-read) withdraw))
               (ladybird-test-receive conn request)))
           (should-not (ladybird-test-sent))))
       ;; Queued, then withdrawn before the timer ran.
