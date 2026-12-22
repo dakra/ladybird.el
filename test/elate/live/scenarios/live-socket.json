@@ -30,7 +30,7 @@
     {"wait": "until", "pred": "(equal (ladybird-live-field \"value\") \"kept on\")", "comment": "and typing goes on"},
 
     {"group": "control", "comment": "a page that an agent opens has no buffer until it is attached, and the agent leaves this client connected"},
-    {"assert": {"eval": "(eql 0 (call-process ladybird-live-python nil nil nil \"-I\" (expand-file-name \"tools/ladybird-control.py\" ladybird-live-repo) \"--socket\" ladybird-live-socket \"{\\\"type\\\": \\\"create_view\\\"}\" \"{\\\"type\\\": \\\"load_html\\\", \\\"html\\\": \\\"<title>Agent</title>\\\"}\" \"{\\\"type\\\": \\\"wait_for_load\\\"}\"))"}},
+    {"assert": {"eval": "(eql 0 (call-process ladybird-live-python nil nil nil \"-I\" (expand-file-name \"tools/zweipunkt.py\" ladybird-live-repo) \"--socket\" ladybird-live-socket \"{\\\"type\\\": \\\"create_view\\\"}\" \"{\\\"type\\\": \\\"load_html\\\", \\\"html\\\": \\\"<title>Agent</title>\\\"}\" \"{\\\"type\\\": \\\"wait_for_load\\\"}\"))"}},
     {"wait": "until", "pred": "(equal (mapcar (lambda (kept) (alist-get 'title (cdr kept))) (ladybird--conn-kept (ladybird-live-conn))) '(\"Agent\"))"},
     {"assert": {"eval": "(and (ladybird--ready-p (ladybird-live-conn)) (= (length (ladybird--buffers)) 1))"}},
     {"keys": "M-x", "delivery": "events"},
@@ -40,7 +40,7 @@
     {"wait": "until", "pred": "(string-prefix-p \"Attach page of \" (or (minibuffer-prompt) \"\"))"},
     {"keys": "RET", "delivery": "events"},
     {"wait": "until", "pred": "(and (string-search \"Agent\" (buffer-name (window-buffer))) (buffer-local-value 'ladybird--canvas (window-buffer)) t)"},
-    {"assert": {"eval": "(eql 0 (call-process ladybird-live-python nil nil nil \"-I\" (expand-file-name \"tools/ladybird-control.py\" ladybird-live-repo) \"--socket\" ladybird-live-socket (format \"{\\\"type\\\":\\\"close_view\\\",\\\"view\\\":%d}\" (buffer-local-value 'ladybird--view (window-buffer)))))"}},
+    {"assert": {"eval": "(eql 0 (call-process ladybird-live-python nil nil nil \"-I\" (expand-file-name \"tools/zweipunkt.py\" ladybird-live-repo) \"--socket\" ladybird-live-socket (format \"{\\\"type\\\":\\\"close_view\\\",\\\"view\\\":%d}\" (buffer-local-value 'ladybird--view (window-buffer)))))"}},
     {"wait": "until", "pred": "(and (= (length (ladybird--buffers)) 1) (eq (window-buffer) (ladybird-live-buffer)) (null (ladybird--conn-kept (ladybird-live-conn))))"},
     {"group": "replaced", "comment": "a second client takes over from this one, which takes the page back on request"},
     {"eval": "(progn (ladybird-live-intrude) t)"},

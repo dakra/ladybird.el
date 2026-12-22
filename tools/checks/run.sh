@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs every acceptance check of the server work package against a built zweipunkt, which LADYBIRD names.
-# Usage: tools/checks/run.sh [CHECK...]   (default: all; names are t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark authentication views popups background activation mock install)
+# Usage: tools/checks/run.sh [CHECK...]   (default: all; names are t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark authentication views popups background activation mock install package)
 set -u
 . "$(dirname "$0")/common.sh"
 
@@ -40,7 +40,7 @@ mock_check() {
     echo "mock: ok"
 }
 
-[ $# -eq 0 ] && set -- t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark authentication views popups background activation mock install
+[ $# -eq 0 ] && set -- t4 reattach t5 t6 t7 t8 t9 bands hints eval elements downloads history source control dark authentication views popups background activation mock install package
 for check in "$@"; do
     case "$check" in
         t4) shell_check t4-handshake ;;
@@ -71,6 +71,10 @@ for check in "$@"; do
         install)
             echo "== install"
             python3 -I "$CHECKS_DIR/install.py" || FAILED+=("install")
+            ;;
+        package)
+            echo "== package"
+            python3 -I "$CHECKS_DIR/package.py" || FAILED+=("package")
             ;;
         *) echo "unknown check $check" >&2; exit 2 ;;
     esac

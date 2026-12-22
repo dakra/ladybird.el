@@ -1,14 +1,13 @@
 ---
-name: ladybird-control
-description: Work on a website in a real browser from the shell, with ladybird-control.py and the Ladybird server zweipunkt. It opens pages, reads them as an outline, clicks, fills in forms, presses keys, runs JavaScript, reads the console and takes screenshots. Use when a task needs a page as a browser shows it, such as testing or debugging a web app, checking what a user sees, or reading a site that needs JavaScript, and when asked to use Ladybird. Needs the program zweipunkt. Not for pages that need the user's own logins, and not for what a plain HTTP request reads.
+name: zweipunkt
+description: Work on a website in a real browser from the shell, with zweipunkt, a server and a command for pages in Ladybird. It opens pages, reads them as an outline, clicks, fills in forms, presses keys, runs JavaScript, reads the console and takes screenshots. Use when a task needs a page as a browser shows it, such as testing or debugging a web app, checking what a user sees, or reading a site that needs JavaScript, and when asked to use Ladybird or zweipunkt. Not for pages that need the user's own logins, and not for what a plain HTTP request reads.
 ---
 
 # Pages in Ladybird, from the shell
 
-`ladybird-control.py`, in the directory of this skill, sends messages to a Ladybird server
-and prints the answers, each a line of JSON.  Run it as
-`python3 -I DIR/ladybird-control.py`, with the directory of this skill for `DIR`; it needs
-Python 3.11.
+`uvx zweipunkt` sends messages to a Ladybird server and prints the answers, each a line of
+JSON.  It needs [uv](https://docs.astral.sh/uv/); without that `pipx run zweipunkt` does the
+same.
 
 Read its `--help` first.  It lists every message and is the reference; this skill only
 says how to work with them.
@@ -19,14 +18,14 @@ Do not use the default socket unless the user tells you to: the server there is 
 user's browser, with their logins, pages and history.  Start a server for the task:
 
 ```sh
-python3 -I DIR/ladybird-control.py --start-server
+uvx zweipunkt --start-server
 ```
 
 It prints the path of the server's socket.  Every command of yours is a process of its
 own, so write the path down and give it to each run of the tool as `--socket PATH`.  The
-program is that of `LADYBIRD`, else an installed one, else `zweipunkt` in `PATH`.  "cannot
-connect to the server" with "No such file or directory" or "Connection refused" means
-that no server listens on the socket.
+program is that of `LADYBIRD`, else an installed one.  "cannot connect to the server" with
+"No such file or directory" or "Connection refused" means that no server listens on the
+socket.
 
 When the tool finds no program and names `--install-server`, ask the user whether to
 install the server, and do so only after a yes: it downloads 54 to 75 MB from GitHub into
@@ -34,7 +33,7 @@ the user's data directory, which can take minutes.  It needs macOS 14.4 or later
 arm64, or Linux with glibc 2.39 or later on x86_64.
 
 ```sh
-python3 -I DIR/ladybird-control.py --install-server
+uvx zweipunkt --install-server
 ```
 
 When the tool says that there is no release for the machine, or that the release does not
@@ -45,7 +44,7 @@ When the task is done, copy out what the user is to keep and stop the server, wh
 removes the directory of its socket:
 
 ```sh
-python3 -I DIR/ladybird-control.py --stop-server PATH
+uvx zweipunkt --stop-server PATH
 ```
 
 The tool lists and reaches the pages that it opened, and those that they opened.  On a
@@ -62,7 +61,7 @@ and for no other.
   unless it opens a page.
 
   ```sh
-  python3 -I DIR/ladybird-control.py --socket PATH <<'EOF'
+  uvx zweipunkt --socket PATH <<'EOF'
   {"type":"create_view","url":"http://localhost:8000/","width":1280,"height":800}
   {"type":"wait_for_load"}
   {"type":"request_snapshot"}

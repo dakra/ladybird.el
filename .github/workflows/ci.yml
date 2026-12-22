@@ -160,13 +160,18 @@ jobs:
         run: make fixtures
 
       # The reference client checks every frame of the mock server, once
-      # with raw, zstd and shared memory frames, and tools/ladybird-control.py
+      # with raw, zstd and shared memory frames, and tools/zweipunkt.py
       # is run against it.
       - name: Run the reference client and the control tool against the mock server
         run: tools/checks/run.sh mock
 
       - name: Check the script that installs the server
         run: tools/checks/run.sh install
+
+      - name: Build, install and check the Python package
+        run: |
+          python3 -m pip install --quiet uv==0.14.0
+          tools/checks/run.sh package
 
   elisp:
     name: Emacs Lisp

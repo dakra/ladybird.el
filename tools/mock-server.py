@@ -62,6 +62,7 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       "elements_in_frames", "fill_keys", "covered_by" and
                       "control_pointer" and ignore request_snapshot, press,
                       hover, drag, wheel and the request of a history
+  --no-private        leave "private_views" out of the welcome's features
   --no-pointer        leave "control_pointer" out of the welcome's features,
                       answer drag and wheel with an error and ignore the
                       fields that a click and a hover have with it
@@ -877,7 +878,7 @@ class Server:
                                              ("network_requests", self.args.no_control),
                                              ("fill_keys", self.args.no_elements),
                                              ("covered_by", self.args.no_elements),
-                                             ("private_views", False),
+                                             ("private_views", self.args.no_private),
                                              ("control_pointer", self.args.no_elements or self.args.no_pointer),
                                              ("network_documents", self.args.no_control),
                                              ("control_media_features", self.args.no_control),
@@ -4071,6 +4072,7 @@ def parse_arguments(argv):
     parser.add_argument("--no-hints", action="store_true")
     parser.add_argument("--no-eval", action="store_true")
     parser.add_argument("--no-elements", action="store_true")
+    parser.add_argument("--no-private", action="store_true")
     parser.add_argument("--no-pointer", action="store_true")
     parser.add_argument("--no-downloads", action="store_true")
     parser.add_argument("--no-history", action="store_true")

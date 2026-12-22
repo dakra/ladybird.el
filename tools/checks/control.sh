@@ -35,7 +35,7 @@ start_socket_server "$WORK/devtools.sock" --devtools="$DEVTOOLS_PORT"
 python3 -I "$CHECKS_DIR/control-devtools.py" "$WORK/devtools.sock" "$DEVTOOLS_PORT" || fail "control-devtools"
 
 # The tool, without a client.
-CONTROL=(python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$SOCKET")
+CONTROL=(python3 -I "$TOOLS_DIR/zweipunkt.py" --socket "$SOCKET")
 printf '%s\n' "{\"type\":\"create_view\",\"url\":\"$(page text.html)\",\"width\":300,\"height\":200}" \
     '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}' '{"type":"close_view"}' \
     | "${CONTROL[@]}" >"$WORK/tool.out" || fail "the tool: $(cat "$WORK/tool.out")"
@@ -46,11 +46,11 @@ printf '%s\n' "{\"type\":\"create_view\",\"url\":\"$(page text.html)\",\"width\"
     || fail "the tool: $(cat "$WORK/tool.out")"
 
 # A server that the tool starts and stops: nothing of it is left.
-OWN=$(LADYBIRD="$LADYBIRD" python3 -I "$TOOLS_DIR/ladybird-control.py" --start-server) || fail "--start-server"
+OWN=$(LADYBIRD="$LADYBIRD" python3 -I "$TOOLS_DIR/zweipunkt.py" --start-server) || fail "--start-server"
 stop_own() {
-    python3 -I "$TOOLS_DIR/ladybird-control.py" --stop-server "$OWN" >/dev/null
+    python3 -I "$TOOLS_DIR/zweipunkt.py" --stop-server "$OWN" >/dev/null
 }
-python3 -I "$TOOLS_DIR/ladybird-control.py" --socket "$OWN" "{\"type\":\"create_view\",\"url\":\"$(page text.html)\"}" \
+python3 -I "$TOOLS_DIR/zweipunkt.py" --socket "$OWN" "{\"type\":\"create_view\",\"url\":\"$(page text.html)\"}" \
     '{"type":"wait_for_load"}' >"$WORK/tool.out" || { stop_own; fail "the tool's own server: $(cat "$WORK/tool.out")"; }
 # What its pages download is in its directory.
 python3 -I "$CHECKS_DIR/control-downloads.py" "$OWN" || { stop_own; fail "control-downloads"; }

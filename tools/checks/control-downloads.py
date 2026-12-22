@@ -1,6 +1,6 @@
 """What a control connection is told of the downloads of its pages (protocol sections 6.4 and 6.7).
 
-Usage: control-downloads.py SOCKET, with the server on SOCKET started by ladybird-control.py --start-server,
+Usage: control-downloads.py SOCKET, with the server on SOCKET started by zweipunkt.py --start-server,
 which gives it the directory downloads beside the socket, and no client connected.
 """
 

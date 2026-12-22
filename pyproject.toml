@@ -1,0 +1,78 @@
+# The Python package zweipunkt: tools/zweipunkt.py and what it uses of the repository.
+[project]
+name = "zweipunkt"
+dynamic = ["version"]
+description = "Install the Ladybird server zweipunkt, and drive its pages from a shell or a coding agent"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Daniel Kraus", email = "daniel@kraus.my" }]
+keywords = ["ladybird", "browser", "automation", "agent", "testing"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Internet :: WWW/HTTP :: Browsers",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.readme]
+content-type = "text/markdown"
+text = """
+# zweipunkt
+
+`zweipunkt` lets a coding agent or a shell script use web pages in a real browser: a
+[Ladybird](https://ladybird.org) server without a window.
+
+```sh
+uvx zweipunkt install
+```
+
+installs the server, and the skill that tells an agent how to work with it in the project
+of the current directory; with `--global` it is for all projects. The server is for macOS
+14.4 or later on arm64 and for Linux with glibc 2.39 or later on x86_64.
+
+```sh
+S=$(uvx zweipunkt --start-server)
+uvx zweipunkt --socket "$S" '{"type":"create_view","url":"https://example.org"}' \\
+    '{"type":"wait_for_load"}' '{"type":"request_snapshot"}'
+uvx zweipunkt --stop-server "$S"
+```
+
+`uvx zweipunkt --help` lists the messages. The server also shows its pages in Emacs, with
+the package [ladybird](https://github.com/dakra/ladybird.el), whose README tells more.
+"""
+
+[project.urls]
+Homepage = "https://github.com/dakra/ladybird.el"
+Server = "https://github.com/dakra/zweipunkt"
+
+[project.scripts]
+zweipunkt = "zweipunkt:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "tools/zweipunkt.py"
+pattern = 'SERVER_VERSION = "(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "install-zweipunkt.sh",
+    "skills/zweipunkt/SKILL.md",
+    "tools/ladybird_protocol.py",
+    "tools/zweipunkt.py",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["tools/ladybird_protocol.py", "tools/zweipunkt.py"]
+sources = ["tools"]
+
+# An editable install copies these, and the tool takes those of the checkout.
+[tool.hatch.build.targets.wheel.force-include]
+"install-zweipunkt.sh" = "zweipunkt_files/install-zweipunkt.sh"
+"skills/zweipunkt/SKILL.md" = "zweipunkt_files/skills/zweipunkt/SKILL.md"

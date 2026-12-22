@@ -136,8 +136,9 @@ neither.
 A server refuses a package that speaks another version of the protocol, and Emacs then says
 to update the package or the server.
 
-Without Emacs, a script installs the newest release in the same place, for the user who runs
-it.  It works for another machine too:
+Without Emacs, =uvx zweipunkt install= installs the server in the same place, together with
+the skill for coding agents (see [[*Pages for agents and shell scripts]]).  A script installs
+the newest release of the server alone, for the user who runs it, on another machine too:
 
 #+begin_src sh
 curl -fsSL https://raw.githubusercontent.com/dakra/ladybird.el/main/install-zweipunkt.sh | sh
@@ -1130,25 +1131,52 @@ there: =ladybird-eval= works, =ladybird-eval-sync= signals an error.
 
 * Pages for agents and shell scripts
 
-=tools/ladybird-control.py= lets a program that is not Emacs, such as a coding agent, use the
-pages of a server while Emacs stays connected to it.  It needs Python 3.11 and a server on
-a socket; without =--socket= it uses the default socket, where a server started with
-=--server-default-socket= listens.  Each argument, or line of standard input, is a message in
-JSON, and each answer a line of JSON:
+The Python package =zweipunkt= has a tool of that name that lets a program that is not Emacs,
+such as a coding agent, use the pages of a server while Emacs stays connected to it.
+[[https://docs.astral.sh/uv/][uv]] runs it without an installation:
 
 #+begin_src sh
-python3 -I tools/ladybird-control.py '{"type":"request_views"}'
-python3 -I tools/ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \
+uvx zweipunkt install           # the server, and the skill for the agents in this project
+uvx zweipunkt install --global  # the skill for all projects
+#+end_src
+
+=install= installs the same release of the server as =M-x ladybird-install=, in the same place
+(see [[*The server]]), unless =LADYBIRD= names a program.  The skill tells an agent when the tool
+fits a task and how to work with it, on a server of its own.  It goes to each of these agents
+that is on the machine, or to those that are named, as in =install claude codex=:
+
+| Agent         | In the project     | With =--global=                                        |
+|---------------+--------------------+------------------------------------------------------|
+| =claude=      | =.claude/skills=   | =~/.claude/skills=, or =skills= in =CLAUDE_CONFIG_DIR=     |
+| =codex=       | =.agents/skills=   | =~/.agents/skills=                                     |
+| =opencode=    | =.opencode/skills= | =~/.config/opencode/skills=, or that in =XDG_CONFIG_HOME= |
+| =pi=          | =.pi/skills=       | =~/.pi/agent/skills=                                   |
+| =antigravity= | =.agents/skills=   | =~/.gemini/skills=                                     |
+
+The project is the nearest directory with a =.git=, an =AGENTS.md=, a =CLAUDE.md= or a
+directory of an agent, else the current one; in the home directory =install= does as with
+=--global=.  =uvx zweipunkt@latest install= brings the newest version of all of it.  In a
+checkout of this repository =python3 -I tools/zweipunkt.py= is the tool, with Python 3.11 or
+later, and =uv tool install --editable .= has =uvx zweipunkt= run it.
+
+Each argument of the tool, or line of standard input, is a message in JSON, and each answer
+a line of JSON.  It uses the server on the socket of =--socket=, or without that on the
+default socket, where a server started with =--server-default-socket= listens:
+
+#+begin_src sh
+uvx zweipunkt '{"type":"request_views"}'
+uvx zweipunkt '{"type":"create_view","url":"https://example.org"}' \
     '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}' \
     '{"type":"screenshot","kind":"full"}' '{"type":"close_view"}'
 #+end_src
 
 A message without a =view= is about the page of the answer before it, so in a run that
 opens a page none needs one.  On standard input a message needs no quoting for the
-shell, where as an argument the quotes of a script in it have to be escaped:
+shell, where as an argument the quotes of a script in it have to be escaped.  They are read
+from there when =-= is the only argument, or when there are only options:
 
 #+begin_src sh
-python3 -I tools/ladybird-control.py <<'EOF'
+uvx zweipunkt - <<'EOF'
 {"type":"create_view","url":"https://example.org"}
 {"type":"wait_for_load"}
 {"type":"eval","source":"document.querySelector('h1').textContent"}
@@ -1160,6 +1188,11 @@ page, run JavaScript, click, fill, press keys, move the pointer over an element,
 an element, go back, read the source, the selection and the console, take screenshots,
 answer dialogs.  An error ends the program with status 1.  When standard input ends
 without a message, the tool prints the pages that it has.
+
+Without an argument, unless it is typed at a terminal, or with an option of the server
+first, =zweipunkt= is the server: it runs the program that =--start-server= starts, with the
+same arguments.  So Emacs, here or over ssh, finds the server when the =zweipunkt= in =PATH=
+is that of =uv tool install zweipunkt=.
 
 The tool keeps what it prints short.  In an answer, a string that is longer than 2000
 characters, such as the source of a page or the value of an =eval=, is cut to them, and a
@@ -1186,7 +1219,7 @@ with a misspelt =button=.
 
 The tool has the pages that were opened under its name, by the tool or by a page of
 those, and no others: it lists them alone, and a page that you opened in Emacs is an
-=unknown view= for it, as is one of another name.  The name is =ladybird-control.py=, or
+=unknown view= for it, as is one of another name.  The name is =zweipunkt=, or
 that of =--name=, with which two programs on one server keep their pages apart.  With
 =--all-views= it has every page of the server, also those that you opened, where what it
 does shows; =request_views= then gives the =owner= of a page that a name opened, and
@@ -1195,7 +1228,8 @@ does shows; =request_views= then gives the =owner= of a page that a name opened,
 
 With =--private= the pages that the tool opens are private (see [[*Several pages]]): their
 cookies and storage are apart from those of the pages opened without it, so a site can be
-tried as another user beside them, and they add nothing to the server's history.
+tried as another user beside them, and they add nothing to the server's history.  This needs
+a server that lists the =private_views= feature.
 
 A page it opens is hidden and gets no buffer in Emacs: =M-x ladybird-attach= and
 =M-x ladybird-switch-to-page= offer it, with the name of the tool (see
@@ -1210,23 +1244,22 @@ opened or that opened it and that has the permission.
 and history, and prints the path of its socket:
 
 #+begin_src sh
-S=$(python3 -I tools/ladybird-control.py --start-server)
-python3 -I tools/ladybird-control.py --socket "$S" '{"type":"create_view","url":"https://example.org"}'
-python3 -I tools/ladybird-control.py --stop-server "$S"
+S=$(uvx zweipunkt --start-server)
+uvx zweipunkt --socket "$S" '{"type":"create_view","url":"https://example.org"}'
+uvx zweipunkt --stop-server "$S"
 #+end_src
 
 The server is the program that the environment variable =LADYBIRD= names, else the newest
-installed one, else =zweipunkt= in =PATH=, started with =--server-background=.  Its socket,
-its profile and its log are in a directory of its own, =ladybird-control-= with a random
-ending, under the one for temporary files, and what its pages download is in =downloads=
+installed one, started with =--server-background=.  Its socket, its profile and its log are
+in a directory of its own, =zweipunkt-control-= with a random ending, under the one for
+temporary files, and what its pages download is in =downloads=
 there.  It is started with =--server-control-cookies= too, unless it is too old to know
 that.  It runs on after the command and after its last page is closed, until
 =--stop-server= with the path ends it and removes the directory; one that was never stopped
 is found by that directory, where the file =pid= has the id of its process.
 
-=--install-server= installs the same release as =M-x ladybird-install=, in the same place
-and with the same script (see [[*The server]]).  It prints the path of the program, and neither
-stops a server nor deletes an older version.
+=--install-server= installs the server as =install= does, without the skill, and prints the
+path of the program.  Neither stops a server or deletes an older version.
 
 Every answer about a page that is open says how that page is: its =url= and =title=,
 whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
@@ -1358,7 +1391,7 @@ expression finds something, whatever the case of the letters, each below the lin
 is in:
 
 #+begin_example
-$ python3 -I tools/ladybird-control.py '{"type":"request_snapshot","view":3,"match":"send|remember"}'
+$ uvx zweipunkt '{"type":"request_snapshot","view":3,"match":"send|remember"}'
 main ref=e3
   form ref=e5
     checkbox "Remember me" ref=e8 checked
@@ -1429,8 +1462,8 @@ of a =press=.  This needs a server that lists the =fill_keys= feature: one witho
 as without =keys=.
 
 #+begin_src sh
-  ladybird-control.py '{"type":"fill","selector":"input[name=q]","text":"ladybird"}' \
-                      '{"type":"press","selector":"input[name=q]","key":"Return"}'
+  uvx zweipunkt '{"type":"fill","selector":"input[name=q]","text":"ladybird"}' \
+                '{"type":"press","selector":"input[name=q]","key":"Return"}'
 #+end_src
 
 =hover= moves the pointer over an element and leaves it there, which opens a menu that
@@ -1456,10 +1489,10 @@ from 0, 0 at its top left.  Without them the server chooses a point of the eleme
 covers the place is an error that names it.
 
 #+begin_src sh
-  ladybird-control.py '{"type":"click","view":3,"ref":"e7","button":"right"}' \
-                      '{"type":"drag","ref":"e4","to":{"ref":"e9"}}' \
-                      '{"type":"click","selector":"#map","x":120,"y":80}' \
-                      '{"type":"wheel","selector":"#map","dy":-240}'
+  uvx zweipunkt '{"type":"click","view":3,"ref":"e7","button":"right"}' \
+                '{"type":"drag","ref":"e4","to":{"ref":"e9"}}' \
+                '{"type":"click","selector":"#map","x":120,"y":80}' \
+                '{"type":"wheel","selector":"#map","dy":-240}'
 #+end_src
 
 =drag=, =wheel= and these fields need a server that lists the =control_pointer= feature, and
@@ -1497,8 +1530,8 @@ cookies go to that file, which only you can read, and come from there, so that a
 be kept for a later server without being printed:
 
 #+begin_src sh
-python3 -I tools/ladybird-control.py --socket "$S" '{"type":"request_cookies","view":1,"path":"login.json"}'
-python3 -I tools/ladybird-control.py --socket "$S" '{"type":"set_cookies","view":1,"path":"login.json"}'
+uvx zweipunkt --socket "$S" '{"type":"request_cookies","view":1,"path":"login.json"}'
+uvx zweipunkt --socket "$S" '{"type":"set_cookies","view":1,"path":"login.json"}'
 #+end_src
 
 What a page keeps in its local storage is not in the file.  Only a server that was started
@@ -1533,8 +1566,8 @@ has those that are open as =pickers=, each with its =type= and =id=, and the mes
 that type with =_closed= answers it, as Emacs does for its own pages:
 
 #+begin_src sh
-  ladybird-control.py '{"type":"click","selector":"input[type=file]"}'
-  ladybird-control.py '{"type":"file_picker_closed","view":3,"id":12,"paths":["/tmp/logo.png"]}'
+  uvx zweipunkt '{"type":"click","selector":"input[type=file]"}'
+  uvx zweipunkt '{"type":"file_picker_closed","view":3,"id":12,"paths":["/tmp/logo.png"]}'
 #+end_src
 
 =file_picker_closed= takes the =paths= of the files, which the server reads on its machine,
@@ -1558,7 +1591,7 @@ answers about the page tell of the download in =downloads=, with its =status= an
 one more then.
 
 #+begin_src sh
-python3 -I tools/ladybird-control.py '{"type":"click","view":3,"selector":"#export"}'
+uvx zweipunkt '{"type":"click","view":3,"selector":"#export"}'
 # {"type": "done", "view": 3, …, "downloads": [{"id": 4, "name": "report.csv",
 #   "path": "/home/me/Downloads/report.csv", "status": "completed", …}]}
 #+end_src
@@ -1584,15 +1617,6 @@ tool opens has your logins as every page of the server has.
 The server has to list the =control= feature; an older one refuses the connection.  The
 messages are described in [[file:plans/01-protocol.md][plans/01-protocol.md]], section 6.7, for programs that speak the
 protocol themselves.
-
-=skills/ladybird-control= is a skill for coding agents.  Its =SKILL.md= tells an agent when
-the tool fits a task and how to work with it, on a server of its own, and the directory
-has the tool as =ladybird-control.py=.  Link it to where the agent looks for skills, as for
-Claude Code:
-
-#+begin_src sh
-ln -s "$PWD/skills/ladybird-control" ~/.claude/skills/
-#+end_src
 
 * Display resolution
 
@@ -1714,12 +1738,13 @@ python3 -I tools/mock-server.py --help
 - =lisp/ladybird.el= has the major mode, the canvas and its sizing, input, the page's
   dialogs, the commands and the functions for Lisp.
 - =install-zweipunkt.sh= downloads and installs a release of the server, for Emacs, the
-  control tool and shells.
+  Python package and shells.
 - =lisp/ladybird-date.el= reads the dates and times for a page.
 - =lisp/ladybird-org.el= has the Org links, capture and attached screenshots.
 - =src/= is the native module: it parses the stream, decodes zstd and shared memory
   frames and copies pixels into the canvas.
-- =tools/ladybird-control.py= sends the messages of agents and shell scripts to a server.
+- =tools/zweipunkt.py= sends the messages of agents and shell scripts to a server.  It is the
+  Python package =zweipunkt=, which =pyproject.toml= describes, with the skill in =skills/=.
 - =test/ladybird-fake-module.el= implements the module's functions in Lisp; the ERT tests
   of the package run with it.
 - =test/elate/= has the scenarios of the mock matrix and, under =live/=, those of the

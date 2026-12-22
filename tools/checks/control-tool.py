@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What tools/ladybird-control.py does with messages and answers, against the mock server.
+"""What tools/zweipunkt.py does with messages and answers, against the mock server.
 
   control-tool.py
 """
@@ -32,7 +32,7 @@ server = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, "mock-serve
 
 def tool(*arguments, stdin=""):
     """Run the tool and return its status, the lines it printed as JSON and its standard error."""
-    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), "--socket", socket_path,
+    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "zweipunkt.py"), "--socket", socket_path,
                           *arguments], input=stdin, capture_output=True, text=True, timeout=60)
     return run.returncode, [json.loads(line) for line in run.stdout.splitlines()], run.stderr
 
@@ -40,7 +40,7 @@ def tool(*arguments, stdin=""):
 def searching(message):
     """Run the tool with MESSAGE, which has a search, and return the lines of an outline that it printed, and the
     answer behind them."""
-    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), "--socket", socket_path,
+    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "zweipunkt.py"), "--socket", socket_path,
                           json.dumps(message)], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run
     *lines, answer = run.stdout.splitlines()
@@ -56,7 +56,7 @@ def serving(program, *arguments, cwd=None):
         environment["PATH"] = program
     else:
         environment["LADYBIRD"] = program
-    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), *arguments],
+    run = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "zweipunkt.py"), *arguments],
                          env=environment, cwd=cwd, capture_output=True, text=True, timeout=60)
     return run.returncode, run.stdout.strip(), run.stderr
 
@@ -99,6 +99,8 @@ try:
     assert (status, len(answers)) == (1, 1) and "request_views" in errors, (status, answers, errors)
 
     # The view of an answer is that of the messages after it, also from standard input.
+    status, answers, errors = tool("-", stdin='{"type":"request_views"}\n')
+    assert (status, answers[0]["type"], errors) == (0, "views", ""), (status, answers, errors)
     status, answers, errors = tool(stdin='{"type":"create_view","url":"mock://one"}\n\n{"type":"wait_for_load"}\n')
     assert status == 0 and [answer["type"] for answer in answers] == ["view_created", "done"], (answers, errors)
     view = answers[0]["view"]
@@ -112,7 +114,7 @@ try:
     assert len(sent()) == before
 
     # The messages that wait for an element do so for 5 seconds, unless they say for how long.
-    outline = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "ladybird-control.py"), "--socket", socket_path,
+    outline = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "zweipunkt.py"), "--socket", socket_path,
                               json.dumps({"type": "request_snapshot", "view": view}),
                               json.dumps({"type": "request_snapshot", "selector": "form"})],
                              capture_output=True, text=True)
@@ -299,7 +301,7 @@ try:
     status, answers, errors = tool(json.dumps({"type": "eval", "view": other, "source": "document.title"}),
                                    '{"type":"request_views"}')
     assert status == 1 and answers == [{"type": "error", "view": other, "message": "unknown view"}], answers
-    assert "the name ladybird-control.py" in errors and "--all-views" in errors and len(sent()) == before + 1, errors
+    assert "the name zweipunkt" in errors and "--all-views" in errors and len(sent()) == before + 1, errors
     status, answers, errors = tool("--name", "other", '{"type":"request_browsing_history","limit":1}')
     assert status == 1 and "own views only" in answers[0]["message"] and "--all-views" in errors, (answers, errors)
     status, answers, errors = tool("--name", "third", '{"type":"request_views"}')
@@ -311,11 +313,11 @@ try:
                                    json.dumps({"type": "eval", "view": other, "source": "document.title"}),
                                    '{"type":"request_browsing_history","limit":1}')
     assert status == 0 and [(page["view"], page["owner"]) for page in answers[0]["views"]] == [
-        (mine, "ladybird-control.py"), (other, "other")], (answers, errors)
+        (mine, "zweipunkt"), (other, "other")], (answers, errors)
     assert answers[1]["value"] == "Mock: mock://other" and answers[2]["type"] == "browsing_history", answers
     assert "these are the open pages" in tool("--all-views")[2]
     assert "under the name other" in tool("--name", "other")[2]
-    for page, name in ((mine, "ladybird-control.py"), (other, "other")):
+    for page, name in ((mine, "zweipunkt"), (other, "other")):
         assert tool("--name", name, json.dumps({"type": "close_view", "view": page}))[0] == 0
 
     mock = os.path.join(work.name, "zweipunkt")
@@ -325,9 +327,14 @@ try:
 
     # A server without "control_pointer" would do a plain click, so it gets no click with more than that.
     old_path, old_log = os.path.join(work.name, "plain.sock"), os.path.join(work.name, "plain.log")
-    old = subprocess.Popen([mock, "--socket", old_path, "--no-pointer", "--log", old_log])
+    old = subprocess.Popen([mock, "--socket", old_path, "--no-pointer", "--no-private", "--log", old_log])
     try:
         wait_for(old, old_path)
+        # Without "private_views" it would open a page that is not private.
+        for arguments in (("--private", '{"type":"create_view","url":"mock://old"}'),
+                          ('{"type":"create_view","url":"mock://old","private":true}',)):
+            status, said, errors = serving(mock, "--socket", old_path, *arguments)
+            assert status == 1 and not said and "too old for private pages: " in errors, (said, errors)
         for message, new in (({"type": "click", "button": "right"}, '"button" of a "click"'),
                              ({"type": "click", "x": 1, "y": 1}, '"x" of a "click"'),
                              ({"type": "hover", "x": 1, "y": 1}, '"x" of a "hover"'),
@@ -368,57 +375,59 @@ try:
     assert status == 0 and serving(older, "--stop-server", path)[0] == 0, (path, errors)
 
     # A server of one's own, with the mock for the program: it runs on after the command that started it.
-    for program in (mock, work.name):
-        status, path, errors = serving(program, "--start-server")
-        assert status == 0 and os.path.basename(path) == "server.sock" and os.path.exists(path), (path, errors)
-        socket_path, own = path, os.path.dirname(path)
-        assert os.path.dirname(own) == servers and os.path.isdir(os.path.join(own, "downloads")), own
-        status, answers, errors = tool('{"type":"create_view","url":"mock://own"}')
-        assert status == 0 and answers[0]["url"] == "mock://own", (answers, errors)
-        # Its cookies go to a file that only the user can read, also over one that others can, and come from there.
-        saved = os.path.join(work.name, "cookies.json")
-        with open(saved, "w") as file:
-            file.write("[]")
-        os.chmod(saved, 0o644)
-        page = answers[0]["view"]
-        status, answers, errors = tool(
-            json.dumps({"type": "set_cookies", "view": page, "cookies": [{"name": "a", "value": "x" * 3000}]}),
-            json.dumps({"type": "request_cookies", "path": saved}))
-        assert status == 0 and "cookies" not in answers[1], (answers, errors)
-        assert (answers[1]["path"], answers[1]["saved"]) == (saved, 1), answers
-        assert os.stat(saved).st_mode & 0o777 == 0o600
-        status, answers, errors = tool("--private", '{"type":"create_view","url":"mock://other"}',
-                                       '{"type":"request_cookies"}', json.dumps({"type": "set_cookies", "path": saved}),
-                                       '{"type":"request_cookies"}')
-        assert (status, answers[1]["cookies"]) == (0, []) and "refused" not in answers[2], (answers, errors)
-        assert answers[3]["cookies"][0]["domain"] == "own" and "cut" in answers[3], answers
-        os.unlink(saved)
-        for wrong, reason in (({"type": "set_cookies", "path": saved}, "no cookies in"),
-                              ({"type": "set_cookies", "path": ""}, "the name of a file"),
-                              ({"type": "set_cookies", "path": saved, "cookies": []}, "not both"),
-                              ({"type": "set_cookies", "cookies": [{"name": "a", "value": "", "httpOnly": True}]},
-                               'a cookie has no "httpOnly"'),
-                              ({"type": "request_cookies", "path": os.path.join(saved, "a")}, "cannot save the cookies")):
-            status, answers, errors = tool(json.dumps({**wrong, "view": page}))
-            assert (status, answers) == (1, []) and reason in errors, (wrong, answers, errors)
-        assert not os.path.exists(saved)
-        listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
-        assert own in listed, own
-        # NB: The path is another spelling of the one that the server was started with.
-        status, said, errors = serving(mock, "--stop-server", os.path.join(os.path.basename(own), "server.sock"),
-                                       cwd=os.path.realpath(servers))
-        assert status == 0 and said.startswith("stopped the server and removed "), (said, errors)
-        listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
-        assert not os.path.exists(own) and own not in listed, [line for line in listed.splitlines() if own in line]
+    status, path, errors = serving(mock, "--start-server")
+    assert status == 0 and os.path.basename(path) == "server.sock" and os.path.exists(path), (path, errors)
+    socket_path, own = path, os.path.dirname(path)
+    assert os.path.dirname(own) == servers and os.path.isdir(os.path.join(own, "downloads")), own
+    status, answers, errors = tool('{"type":"create_view","url":"mock://own"}')
+    assert status == 0 and answers[0]["url"] == "mock://own", (answers, errors)
+    # Its cookies go to a file that only the user can read, also over one that others can, and come from there.
+    saved = os.path.join(work.name, "cookies.json")
+    with open(saved, "w") as file:
+        file.write("[]")
+    os.chmod(saved, 0o644)
+    page = answers[0]["view"]
+    status, answers, errors = tool(
+        json.dumps({"type": "set_cookies", "view": page, "cookies": [{"name": "a", "value": "x" * 3000}]}),
+        json.dumps({"type": "request_cookies", "path": saved}))
+    assert status == 0 and "cookies" not in answers[1], (answers, errors)
+    assert (answers[1]["path"], answers[1]["saved"]) == (saved, 1), answers
+    assert os.stat(saved).st_mode & 0o777 == 0o600
+    status, answers, errors = tool("--private", '{"type":"create_view","url":"mock://other"}',
+                                   '{"type":"request_cookies"}', json.dumps({"type": "set_cookies", "path": saved}),
+                                   '{"type":"request_cookies"}')
+    assert (status, answers[1]["cookies"]) == (0, []) and "refused" not in answers[2], (answers, errors)
+    assert answers[3]["cookies"][0]["domain"] == "own" and "cut" in answers[3], answers
+    os.unlink(saved)
+    for wrong, reason in (({"type": "set_cookies", "path": saved}, "no cookies in"),
+                          ({"type": "set_cookies", "path": ""}, "the name of a file"),
+                          ({"type": "set_cookies", "path": saved, "cookies": []}, "not both"),
+                          ({"type": "set_cookies", "cookies": [{"name": "a", "value": "", "httpOnly": True}]},
+                           'a cookie has no "httpOnly"'),
+                          ({"type": "request_cookies", "path": os.path.join(saved, "a")}, "cannot save the cookies")):
+        status, answers, errors = tool(json.dumps({**wrong, "view": page}))
+        assert (status, answers) == (1, []) and reason in errors, (wrong, answers, errors)
+    assert not os.path.exists(saved)
+    listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
+    assert own in listed, own
+    # NB: The path is another spelling of the one that the server was started with.
+    status, said, errors = serving(mock, "--stop-server", os.path.join(os.path.basename(own), "server.sock"),
+                                   cwd=os.path.realpath(servers))
+    assert status == 0 and said.startswith("stopped the server and removed "), (said, errors)
+    listed = subprocess.run(["ps", "-ww", "-o", "pid=,args=", "-A"], capture_output=True, text=True).stdout
+    assert not os.path.exists(own) and own not in listed, [line for line in listed.splitlines() if own in line]
 
-    # Without a program the tool says what to do, and one that starts no server leaves no directory.
+    # Without a program the tool says what to do, also with a zweipunkt in PATH, which can be the tool.
     empty = os.path.join(work.name, "empty")
     os.mkdir(empty)
+    with open(os.path.join(empty, "zweipunkt"), "w") as file:
+        file.write("#!/bin/sh\nexit 1\n")
+    os.chmod(file.name, 0o755)
     status, said, errors = serving(empty, "--start-server")
     assert status == 1 and not said, (status, said, errors)
-    assert errors.startswith("ladybird-control.py: no server to start: --install-server installs"), errors
+    assert errors.startswith("zweipunkt: no server to start: --install-server installs"), errors
 
-    loaded = importlib.util.spec_from_file_location("ladybird_control", os.path.join(TOOLS, "ladybird-control.py"))
+    loaded = importlib.util.spec_from_file_location("zweipunkt", os.path.join(TOOLS, "zweipunkt.py"))
     control = importlib.util.module_from_spec(loaded)
     loaded.loader.exec_module(control)
     with open(os.path.join(os.path.dirname(TOOLS), "lisp", "ladybird-install.el")) as file:
@@ -468,7 +477,7 @@ try:
                 assert control.servers_directory() == expected, (system, data, control.servers_directory())
         directory = control.servers_directory()
         assert directory.startswith(home) and directory.endswith("/zweipunkt"), directory
-        # What is installed comes before the one in PATH, but after LADYBIRD.
+        # What is installed comes after LADYBIRD.
         program = os.path.join(directory, wanted, "bin", "zweipunkt")
         for version, installed in (("0.0.1", "/usr/bin/false"), (wanted, mock)):
             os.makedirs(os.path.join(directory, version, "bin"))
@@ -476,9 +485,6 @@ try:
         # The install script tells where it is.
         status, said, errors = serving(mock, "--install-server")
         assert (status, said) == (0, program), (status, said, errors)
-        with open(os.path.join(empty, "zweipunkt"), "w") as file:
-            file.write("#!/bin/sh\nexit 1\n")
-        os.chmod(file.name, 0o755)
         status, path, errors = serving(empty, "--start-server")
         assert status == 0 and serving(empty, "--stop-server", path)[0] == 0, (path, errors)
         assert "/usr/bin/false started no server" in serving("/usr/bin/false", "--start-server")[2]
@@ -500,17 +506,18 @@ try:
             if value is not None:
                 os.environ[key] = value
 
+    # A program that starts no server leaves no directory.
     for program in ("/usr/bin/false", "/usr/bin/true", os.path.join(work.name, "none")):
         status, said, errors = serving(program, "--start-server")
         assert status == 1 and not said and "started no server" in errors, (status, said, errors)
     assert os.listdir(servers) == []
 
     # Only a directory that --start-server made is removed, and only the server on its socket is stopped.
-    notes = os.path.join(servers, "ladybird-control-notes")
+    notes = os.path.join(servers, "zweipunkt-control-notes")
     os.mkdir(notes, 0o700)
     ended = subprocess.Popen(["/usr/bin/true"])
     ended.wait()
-    linked, hard, open_to_all, lost, stale = (tempfile.mkdtemp(prefix="ladybird-control-", dir=servers)
+    linked, hard, open_to_all, lost, stale = (tempfile.mkdtemp(prefix="zweipunkt-control-", dir=servers)
                                               for _ in range(5))
     for directory, process in ((linked, server), (hard, ended), (open_to_all, ended), (lost, server), (stale, ended)):
         with open(os.path.join(directory, "pid"), "w") as mark:
@@ -521,11 +528,11 @@ try:
     except OSError:
         pass  # The two directories are on file systems of their own.
     os.chmod(open_to_all, 0o755)
-    os.symlink(stale, os.path.join(servers, "ladybird-control-link"))
+    os.symlink(stale, os.path.join(servers, "zweipunkt-control-link"))
     for other in (path, os.path.join(work.name, "mock.sock"), os.path.join(work.name, "server.sock"),
                   os.path.join(notes, "server.sock"), os.path.join(linked, "server.sock"),
                   os.path.join(hard, "server.sock"), os.path.join(open_to_all, "server.sock"),
-                  os.path.join(stale, "other.sock"), os.path.join(servers, "ladybird-control-link", "server.sock")):
+                  os.path.join(stale, "other.sock"), os.path.join(servers, "zweipunkt-control-link", "server.sock")):
         status, said, errors = serving(mock, "--stop-server", other)
         assert status == 1 and not said and "--start-server" in errors, (other, status, said, errors)
     # One whose process is there without its socket is not taken for stopped.
@@ -535,7 +542,7 @@ try:
     assert len(os.listdir(servers)) == 7, os.listdir(servers)
     status, said, errors = serving(mock, "--stop-server", os.path.join(stale, "server.sock"))
     assert status == 0 and said == f"no server ran there; removed {stale}" and server.poll() is None, (said, errors)
-    os.unlink(os.path.join(servers, "ladybird-control-link"))
+    os.unlink(os.path.join(servers, "zweipunkt-control-link"))
     for directory in (linked, hard, open_to_all, lost):
         shutil.rmtree(directory)
 
@@ -580,7 +587,7 @@ finally:
     server.terminate()
     server.wait()
     try:
-        for left in glob.glob(os.path.join(servers, "ladybird-control-*", "server.sock")):
+        for left in glob.glob(os.path.join(servers, "zweipunkt-control-*", "server.sock")):
             serving(sys.executable, "--stop-server", left)
     finally:
         shutil.rmtree(servers)

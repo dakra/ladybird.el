@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Drive Ladybird pages on a zweipunkt server from a shell or an agent.
 
-  ladybird-control.py [--socket PATH] [--name NAME] [--all-views] [--private]
-                      [--full] [MESSAGE...]
-  ladybird-control.py --start-server
-  ladybird-control.py --stop-server PATH
-  ladybird-control.py --install-server
+  zweipunkt install [AGENT...] [--global]
+  zweipunkt [--socket PATH] [--name NAME] [--all-views] [--private] [--full]
+            [MESSAGE...]
+  zweipunkt --start-server
+  zweipunkt --stop-server PATH
+  zweipunkt --install-server
 
 MESSAGE is a JSON object, a request of plans/01-protocol.md section 6.7;
-without any, they are read from standard input, one in a line.  Each is sent
-once the one before is answered, and its answer is printed as a line of JSON.
-The "text" of a "snapshot" is printed as it is, before the line with the rest
-of that answer.  An "error" ends the program with status 1.  When standard
-input ends without a message, the pages are printed.
+with - in place of them, or with options alone, they are read from standard
+input, one in a line.  Each is sent once the one before is answered, and its
+answer is printed as a line of JSON.  The "text" of a "snapshot" is printed as
+it is, before the line with the rest of that answer.  An "error" ends the
+program with status 1.  When standard input ends without a message, the pages
+are printed.
 
 In an answer, a string that is longer than 2000 characters is cut to them and
 a list that is longer than 100 items to those, and "cut" in the answer names
@@ -33,12 +35,11 @@ socket, by default the default socket, where a server started with
 
 The tool lists and reaches the pages that were opened under its name, by it or
 by a page of those, and no others: a page that the server's user opened is an
-"unknown view", and so is one of another name.  The name is
-ladybird-control.py, or NAME, with which two programs on one server keep their
-pages apart.  --all-views is for the others: every page of the server is
-listed, with its "owner" when a name opened it, and reached, and
-"request_browsing_history" and "shut_down", which ends the server, are
-answered.
+"unknown view", and so is one of another name.  The name is zweipunkt, or NAME,
+with which two programs on one server keep their pages apart.  --all-views is
+for the others: every page of the server is listed, with its "owner" when a
+name opened it, and reached, and "request_browsing_history" and "shut_down",
+which ends the server, are answered.
 
 --private makes the pages that "create_view" opens private, as "private":true
 in it does: they have the cookies and storage of the server's private session,
@@ -53,9 +54,8 @@ after the command, in a directory that it alone uses, until --stop-server with
 that path ends it and removes the directory.  What its pages download is in
 "downloads" in that directory, and goes with it.  Its cookies can be read and
 set, which those of a server that was started without --server-control-cookies
-cannot.  The program is that of the
-environment variable LADYBIRD, else the newest installed one, else zweipunkt in
-PATH.
+cannot.  The program is that of the environment variable LADYBIRD, else the
+newest installed one.
 
 --install-server downloads the server for this machine from
 https://github.com/dakra/zweipunkt/releases, 54 MB for macOS 14.4 or later on
@@ -66,6 +66,16 @@ in a directory named after its version in ~/Library/Application
 Support/zweipunkt on macOS, and in zweipunkt in XDG_DATA_HOME, by default
 ~/.local/share, on Linux.  When that version or a newer one is there, nothing is
 downloaded.
+
+install does the same, unless LADYBIRD names a server, and installs the skill
+that tells a coding agent how to work with this tool.  AGENT is claude, codex,
+opencode, pi or antigravity; without any it is each of them that is here.  The
+skill goes into the project of the current directory, and with --global, or in
+the home directory, to where the agent looks for the skills of all projects.
+
+Without arguments, unless it is typed at a terminal, or with an option of the
+server first, such as --server-default-socket, zweipunkt is the server: it runs
+the program that --start-server starts, with these arguments.
 
 An answer about a page that is open has its "url" and "title", whether it is
 "loading", the "dialog" that is open in it or null, the "status" or
@@ -308,14 +318,14 @@ that says that the click or the drag was made, the field was filled, the text
 was typed, the key was pressed or the wheel was turned, "wait_for_load" waits
 for the page: the same message again would do it twice.
 
-  ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
+  zweipunkt '{"type":"create_view","url":"https://example.org"}' \\
       '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'
-  ladybird-control.py '{"type":"request_snapshot","view":3}' \\
+  zweipunkt '{"type":"request_snapshot","view":3}' \\
       '{"type":"click","ref":"e2"}' '{"type":"request_snapshot"}'
 
 On standard input a message needs no quoting for the shell:
 
-  ladybird-control.py <<'EOF'
+  zweipunkt - <<'EOF'
   {"type":"create_view","url":"https://example.org"}
   {"type":"wait_for_load"}
   {"type":"eval","source":"document.querySelector('h1').textContent"}
@@ -335,6 +345,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ladybird_protocol as proto  # noqa: E402
@@ -405,7 +416,11 @@ SEARCH_LIMIT = {"request_snapshot": 16000, "request_network": 100}
 WHOLE_LIMIT = {"request_snapshot": 16 << 20, "request_network": 1000}
 VIEW_FIELDS = {"view", "url", "title", "loading", "visible", "dialog"}
 VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error", "private"}
+# The options, beside which every other one is one of the server.
+OPTIONS = {"-h", "--help", "--socket", "--name", "--all-views", "--private", "--full", "--start-server", "--stop-server",
+           "--install-server", "--global"}
 # The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
+# It is the version of the Python package too.
 SERVER_VERSION = "0.2.0"
 
 
@@ -416,18 +431,20 @@ def check_fields(message, welcome):
         return
     takes = FIELDS[kind] | {"type", "request"} | (set() if kind in WITHOUT_VIEW else {"view"})
     if unknown := message.keys() - takes:
-        sys.exit(f'ladybird-control.py: a "{kind}" takes no "{min(unknown)}"; it takes '
+        sys.exit(f'zweipunkt: a "{kind}" takes no "{min(unknown)}"; it takes '
                  + (", ".join(f'"{field}"' for field in sorted(FIELDS[kind])) or "nothing"))
     to = message.get("to")
     if isinstance(to, dict) and (unknown := to.keys() - PLACE_FIELDS - {"selector", "ref"}):
-        sys.exit(f'ladybird-control.py: the "to" of a "drag" takes no "{min(unknown)}"; '
+        sys.exit(f'zweipunkt: the "to" of a "drag" takes no "{min(unknown)}"; '
                  'it takes "ref", "selector", "x", "y"')
     new = {kind} if kind in POINTER_MESSAGES else message.keys() & POINTER_FIELDS.get(kind, set())
     if new and "control_pointer" not in welcome.get("features", ()):
         what = f'"{kind}"' if kind in new else f'"{min(new)}" of a "{kind}"'
-        sys.exit(f"ladybird-control.py: the server is too old for the {what}: {welcome.get('server')}")
+        sys.exit(f"zweipunkt: the server is too old for the {what}: {welcome.get('server')}")
+    if message.get("private") and "private_views" not in welcome.get("features", ()):
+        sys.exit(f"zweipunkt: the server is too old for private pages: {welcome.get('server')}")
     if kind in COOKIE_MESSAGES and "control_cookies" not in welcome.get("features", ()):
-        sys.exit(f'ladybird-control.py: the server takes no "{kind}": it was started without --server-control-cookies, '
+        sys.exit(f'zweipunkt: the server takes no "{kind}": it was started without --server-control-cookies, '
                  f"which --start-server gives a server that knows it: {welcome.get('server')}")
 
 
@@ -439,21 +456,21 @@ def cookie_file_of(message):
         return None
     path = message.pop("path", None)
     if path is not None and (not isinstance(path, str) or not path):
-        sys.exit(f'ladybird-control.py: the "path" of a "{kind}" is the name of a file')
+        sys.exit(f'zweipunkt: the "path" of a "{kind}" is the name of a file')
     if kind == "request_cookies":
         return path
     if path is not None:
         if "cookies" in message:
-            sys.exit('ladybird-control.py: a "set_cookies" takes "cookies" or a "path", not both')
+            sys.exit('zweipunkt: a "set_cookies" takes "cookies" or a "path", not both')
         try:
             with open(path, encoding="utf-8") as file:
                 message["cookies"] = json.load(file)
         except (OSError, ValueError) as error:
-            sys.exit(f"ladybird-control.py: no cookies in {path}: {error}")
+            sys.exit(f"zweipunkt: no cookies in {path}: {error}")
     cookies = message.get("cookies")
     for cookie in cookies if isinstance(cookies, list) else ():
         if isinstance(cookie, dict) and (unknown := cookie.keys() - COOKIE_FIELDS):
-            sys.exit(f'ladybird-control.py: a cookie has no "{min(unknown)}"; it has '
+            sys.exit(f'zweipunkt: a cookie has no "{min(unknown)}"; it has '
                      + ", ".join(f'"{field}"' for field in sorted(COOKIE_FIELDS)))
     return None
 
@@ -472,7 +489,7 @@ def save_cookies(answer, path):
             os.unlink(new)
             raise
     except OSError as error:
-        sys.exit(f"ladybird-control.py: cannot save the cookies: {error}")
+        sys.exit(f"zweipunkt: cannot save the cookies: {error}")
     answer["path"], answer["saved"] = path, len(cookies)
 
 
@@ -484,17 +501,17 @@ def search_of(message):
     if not search:
         return None
     if other := {"offset", "id"} & message.keys():
-        sys.exit(f'ladybird-control.py: "{min(search)}" does not go with "{min(other)}"')
+        sys.exit(f'zweipunkt: "{min(search)}" does not go with "{min(other)}"')
     for field in search.keys() - {"failed"}:
         try:
             search[field] = re.compile(search[field], re.IGNORECASE)
         except (re.error, TypeError) as error:
-            sys.exit(f'ladybird-control.py: "{field}" is not a regular expression: {error}')
+            sys.exit(f'zweipunkt: "{field}" is not a regular expression: {error}')
     if type(search.setdefault("failed", False)) is not bool:
-        sys.exit('ladybird-control.py: "failed" is true or false')
+        sys.exit('zweipunkt: "failed" is true or false')
     search["limit"] = message.get("limit", SEARCH_LIMIT[kind])
     if type(search["limit"]) is not int or search["limit"] < 1:
-        sys.exit('ladybird-control.py: "limit" is a whole number of at least 1')
+        sys.exit('zweipunkt: "limit" is a whole number of at least 1')
     message["limit"] = WHOLE_LIMIT[kind]
     return search
 
@@ -584,7 +601,7 @@ def ask(connection, message, args):
     try:
         answer = connection.ask(message)
     except (OSError, proto.Desync) as error:
-        sys.exit(f"ladybird-control.py: {error}")
+        sys.exit(f"zweipunkt: {error}")
     del answer["request"]
     if search:
         leave_found(answer, search)
@@ -596,15 +613,15 @@ def ask(connection, message, args):
     print(json.dumps(printed, ensure_ascii=False), flush=True)
     if answer["type"] == "error":
         if answer.get("message") == "unknown view" and not args.all_views:
-            sys.exit(f"ladybird-control.py: the page is closed, or it was not opened under the name {args.name}: "
+            sys.exit(f"zweipunkt: the page is closed, or it was not opened under the name {args.name}: "
                      "--name has the pages of another name, --all-views every page of the server")
         if message.get("type") == "request_browsing_history" and not args.all_views:
-            sys.exit("ladybird-control.py: --all-views has the history of the server")
+            sys.exit("zweipunkt: --all-views has the history of the server")
         sys.exit(1)
     return answer
 
 
-SERVER_DIRECTORY = "ladybird-control-"
+SERVER_DIRECTORY = "zweipunkt-control-"
 SERVER_SOCKET = "server.sock"
 # The file that --start-server leaves in the directory of a server, with the id of its process.
 SERVER_MARK = "pid"
@@ -701,10 +718,107 @@ def newest_installed():
                key=version_key, default=None)
 
 
-def install_server():
-    """Run the script that installs the server of SERVER_VERSION, unless it or a newer one is, in place of the tool."""
-    script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "install-zweipunkt.sh")
-    os.execlp("sh", "sh", script, SERVER_VERSION)
+def server_program():
+    """Return the program of the server, or end with an error that says how to get one."""
+    installed = newest_installed()
+    # NB: Not zweipunkt in PATH, which can be this tool.
+    program = os.environ.get("LADYBIRD") or installed and installed_program(installed)
+    if not program:
+        sys.exit("zweipunkt: no server to start: --install-server installs it, as M-x ladybird-install does in Emacs, "
+                 "and LADYBIRD names a program that is elsewhere")
+    return program
+
+
+def run_server(arguments):
+    """Run the server with ARGUMENTS in place of the tool."""
+    program = server_program()
+    # NB: Where it names this tool, the next one looks elsewhere.
+    os.environ.pop("LADYBIRD", None)
+    # Python ignores this signal, and the server would too.
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    try:
+        os.execvp(program, [program, *arguments])
+    except OSError as error:
+        sys.exit(f"zweipunkt: cannot run {program}: {error}")
+
+
+def shipped(name):
+    """Return the path of the file NAME of the repository, which the Python package has in zweipunkt_files."""
+    tools = Path(__file__).resolve().parent
+    package = tools / "zweipunkt_files"
+    return (package if package.exists() else tools.parent) / name
+
+
+def installer():
+    """Return the command that installs the server of SERVER_VERSION, unless it or a newer one is."""
+    return ["sh", str(shipped("install-zweipunkt.sh")), SERVER_VERSION]
+
+
+def agents():
+    """Return what is known of each agent: its own directory, and those of its skills, for all projects and in one."""
+    home = Path.home()
+
+    def directory(variable, default):
+        return Path(os.environ.get(variable) or home / default).expanduser()
+
+    claude, opencode = directory("CLAUDE_CONFIG_DIR", ".claude"), directory("XDG_CONFIG_HOME", ".config") / "opencode"
+    return {
+        "claude": (claude, claude / "skills", ".claude/skills"),
+        "codex": (directory("CODEX_HOME", ".codex"), home / ".agents/skills", ".agents/skills"),
+        "opencode": (opencode, opencode / "skills", ".opencode/skills"),
+        "pi": (home / ".pi", home / ".pi/agent/skills", ".pi/skills"),
+        "antigravity": (home / ".gemini/antigravity", home / ".gemini/skills", ".agents/skills"),
+    }
+
+
+def project():
+    """Return the root of the project of the current directory, or None in the home directory."""
+    here, home = Path.cwd(), Path.home().resolve()
+    if here == home:
+        return None
+    marks = {".git", "AGENTS.md", "CLAUDE.md", *(skills.split("/")[0] for _, _, skills in agents().values())}
+    for directory in (here, *here.parents):
+        if directory == home:
+            break
+        if any((directory / mark).exists() for mark in marks):
+            return directory
+    return here
+
+
+def install(arguments):
+    """Install the server, and the skill for the agents that ARGUMENTS name."""
+    known = agents()
+    parser = argparse.ArgumentParser(prog="zweipunkt install", description="Install the server and the skill for "
+                                     "coding agents, in the project of the current directory.")
+    parser.add_argument("agents", nargs="*", metavar="AGENT",
+                        help=f"{', '.join(known)}; by default those that are here")
+    parser.add_argument("--global", dest="everywhere", action="store_true", help="install the skill for all projects")
+    args = parser.parse_args(arguments)
+    if unknown := set(args.agents) - set(known):
+        parser.error(f"no agent {min(unknown)}: the agents are {', '.join(known)}")
+    names = args.agents or [name for name, (own, _, _) in known.items() if own.is_dir() or shutil.which(name)]
+    if not names:
+        parser.error(f"no agent is here: name one of {', '.join(known)}")
+    if program := os.environ.get("LADYBIRD"):
+        if not shutil.which(program):
+            sys.exit(f"zweipunkt: LADYBIRD names no program: {program}")
+        print(f"zweipunkt: the server is that of LADYBIRD, {program}")
+    elif status := subprocess.run(installer(), stdin=subprocess.DEVNULL).returncode:
+        sys.exit(status)
+    root = None if args.everywhere else project()
+    # Some agents have a directory in common.
+    for skills in dict.fromkeys(root / known[name][2] if root else known[name][1] for name in names):
+        skill = skills / "zweipunkt"
+        try:
+            # NB: A link leads to a checkout, whose file is not to be written.
+            if skill.is_symlink():
+                skill.unlink()
+            skill.mkdir(parents=True, exist_ok=True)
+            (skill / "SKILL.md").unlink(missing_ok=True)
+            shutil.copyfile(shipped("skills/zweipunkt/SKILL.md"), skill / "SKILL.md")
+        except OSError as error:
+            sys.exit(f"zweipunkt: cannot install the skill: {error}")
+        print(f"zweipunkt: the skill is in {skill}")
 
 
 def cookie_option(program):
@@ -717,12 +831,7 @@ def cookie_option(program):
 
 def start_server():
     """Start a server in a directory of its own and print the path of its socket."""
-    installed = newest_installed()
-    program = (os.environ.get("LADYBIRD") or installed and installed_program(installed)
-               or shutil.which("zweipunkt"))
-    if not program:
-        sys.exit("ladybird-control.py: no server to start: --install-server installs zweipunkt, and LADYBIRD names a "
-                 "program that is elsewhere")
+    program = server_program()
     directory = tempfile.mkdtemp(prefix=SERVER_DIRECTORY)
     path = os.path.join(directory, SERVER_SOCKET)
     server = None
@@ -752,7 +861,7 @@ def start_server():
         if server:
             end(server)
         shutil.rmtree(directory, ignore_errors=True)
-        sys.exit(f"ladybird-control.py: {program} started no server: {failure}")
+        sys.exit(f"zweipunkt: {program} started no server: {failure}")
     print(path)
 
 
@@ -772,30 +881,39 @@ def stop_server(path):
     except OSError:
         taken = False
     if not taken:
-        sys.exit(f"ladybird-control.py: {path} is not the socket of a server that --start-server started "
+        sys.exit(f"zweipunkt: {path} is not the socket of a server that --start-server started "
                  "and that is not stopped yet")
     try:
         server = listener(path)
         with open(mark) as file:
             started = file.read().strip()
     except OSError as error:
-        sys.exit(f"ladybird-control.py: cannot tell which process listens on {path}: {error}")
+        sys.exit(f"zweipunkt: cannot tell which process listens on {path}: {error}")
     if server and str(server) != started:
-        sys.exit(f"ladybird-control.py: the process {server} listens on {path}, "
+        sys.exit(f"zweipunkt: the process {server} listens on {path}, "
                  f"and not {started}, which --start-server started")
     # NB: A server whose socket was removed, or that takes no connection, is not found through the socket.
     if not server and started.isdecimal() and alive(int(started)):
-        sys.exit(f"ladybird-control.py: nothing listens on {path}, but the process {started}, which did, is there; "
+        sys.exit(f"zweipunkt: nothing listens on {path}, but the process {started}, which did, is there; "
                  f"once it has ended, this removes {directory}")
     if server and (left := end(server)):
-        sys.exit(f"ladybird-control.py: these processes of the server did not end: {left}")
+        sys.exit(f"zweipunkt: these processes of the server did not end: {left}")
     shutil.rmtree(directory)
     print(f"stopped the server and removed {directory}" if server else f"no server ran there; removed {directory}")
 
 
 def main():
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["install"]:
+        return install(arguments[1:])
+    if not arguments and sys.stdin and sys.stdin.isatty():
+        arguments = ["--help"]
+    # NB: Emacs runs the server without an argument.
+    if not arguments or (arguments[0].startswith("-") and arguments[0] != "-"
+                         and arguments[0].split("=")[0] not in OPTIONS):
+        return run_server(arguments)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-                                     usage=argparse.SUPPRESS)
+                                     usage=argparse.SUPPRESS, allow_abbrev=False)
     parser.add_argument("--socket", help=argparse.SUPPRESS)
     parser.add_argument("--name", help=argparse.SUPPRESS)
     parser.add_argument("--all-views", action="store_true", help=argparse.SUPPRESS)
@@ -805,7 +923,7 @@ def main():
     parser.add_argument("--stop-server", metavar="PATH", help=argparse.SUPPRESS)
     parser.add_argument("--install-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("messages", nargs="*", help=argparse.SUPPRESS)
-    args = parser.parse_intermixed_args()
+    args = parser.parse_intermixed_args(arguments)
     # NB: An empty path, as of a variable that was to have one, is not the default socket.
     if args.socket == "" or args.stop_server == "":
         parser.error("the path of the socket is empty")
@@ -815,7 +933,8 @@ def main():
                 or len([option for option in servers if option]) > 1):
             parser.error("--start-server, --stop-server and --install-server go alone")
         if args.install_server:
-            return install_server()
+            command = installer()
+            os.execvp(command[0], command)
         # NB: `listener' knows how these two systems tell which process listens on a socket.
         if sys.platform not in ("darwin", "linux"):
             parser.error("--start-server and --stop-server are for macOS and Linux")
@@ -823,43 +942,43 @@ def main():
     if args.name == "":
         parser.error("--name needs a name")
     if args.name is None:
-        args.name = "ladybird-control.py"
+        args.name = "zweipunkt"
     try:
         connection = proto.ControlConnection(args.socket or proto.default_socket(), args.name, not args.all_views)
     except OSError as error:
-        sys.exit(f"ladybird-control.py: cannot connect to the server: {error}")
+        sys.exit(f"zweipunkt: cannot connect to the server: {error}")
     if not args.all_views and "control_own_views" not in connection.welcome.get("features", ()):
-        sys.exit("ladybird-control.py: the server cannot keep the tool to the pages of its name; "
+        sys.exit("zweipunkt: the server cannot keep the tool to the pages of its name; "
                  "--all-views works on every page of the server")
     view = None
     asked = False
-    for text in args.messages or sys.stdin:
+    for text in sys.stdin if args.messages in ([], ["-"]) else args.messages:
         if not text.strip():
             continue
         try:
             message = json.loads(text)
         except ValueError as error:
-            sys.exit(f"ladybird-control.py: not JSON: {error}: {text.strip()}")
+            sys.exit(f"zweipunkt: not JSON: {error}: {text.strip()}")
         if not isinstance(message, dict):
-            sys.exit(f"ladybird-control.py: not an object: {text.strip()}")
+            sys.exit(f"zweipunkt: not an object: {text.strip()}")
         kind = message.get("type")
+        if kind == "create_view" and args.private:
+            message.setdefault("private", True)
         check_fields(message, connection.welcome)
         if kind not in WITHOUT_VIEW:
             if view is not None:
                 message.setdefault("view", view)
             if "view" not in message:
-                sys.exit(f'ladybird-control.py: no "view" in {text.strip()}, and no answer before it had one; '
+                sys.exit(f'zweipunkt: no "view" in {text.strip()}, and no answer before it had one; '
                          '{"type":"request_views"} lists the pages')
         if kind in WAIT_FOR_AN_ELEMENT and ("selector" in message or "ref" in message):
             message.setdefault("timeout", ELEMENT_TIMEOUT)
-        if kind == "create_view" and args.private:
-            message.setdefault("private", True)
         view = ask(connection, message, args).get("view", view)
         asked = True
     if not asked:
         ask(connection, {"type": "request_views"}, args)
         which = "open pages" if args.all_views else f"pages that were opened under the name {args.name}"
-        print(f"ladybird-control.py: no message, so these are the {which}; --help lists the messages",
+        print(f"zweipunkt: no message, so these are the {which}; --help lists the messages",
               file=sys.stderr)
 
 
