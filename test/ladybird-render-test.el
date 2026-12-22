@@ -2147,7 +2147,15 @@ A key press is (KEY MODIFIERS), an edit message its operation."
                        '(((type . "file_picker_closed") (view . 1) (id . 5)
                           (paths . ["/srv/file"])))))))))
 
+(defvar org-read-date-popup-calendar)
+(declare-function ladybird-date-read "ladybird-date" (type value min max))
+(declare-function ladybird-date--text "ladybird-date"
+                  (text type default now &optional chosen instead))
+(declare-function ladybird-date--parse "ladybird-date" (value type now))
+(declare-function ladybird-date--value "ladybird-date" (decoded type))
+
 (ert-deftest ladybird-render-test-color-and-date ()
+  (require 'ladybird-date)
   (ladybird-render-test-with-view
     (should (equal (ladybird--color-hex "#00ff00") "#00ff00"))
     (should (equal (ladybird--color-hex "#0000ffff0000") "#00ff00"))
@@ -2159,16 +2167,19 @@ A key press is (KEY MODIFIERS), an edit message its operation."
       (cl-letf (((symbol-function 'read-color)
                  (lambda (&rest _) (signal 'quit nil))))
         (ladybird-test-receive conn (ladybird-render-test-request "color_picker")))
-      (let ((dates '("2026-11-09" "")))
-        (cl-letf (((symbol-function 'read-string)
-                   (lambda (_prompt &optional initial &rest _)
-                     (should (equal initial "2026-01-02"))
-                     (pop dates))))
+      (let ((dates '("2026-11-09" ""))
+            (org-read-date-popup-calendar nil))
+        (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop dates))))
           (dotimes (_ 2)
             (ladybird-test-receive
              conn (ladybird-render-test-request
-                   "date_picker" '(input_type . "date")
-                   '(value . "2026-01-02")))))))
+                   "date_picker" '(input_type . "date") '(value . "2026-01-02")
+                   '(min . "") '(max . "")))))
+        (cl-letf (((symbol-function 'read-string)
+                   (lambda (&rest _) (signal 'quit nil))))
+          (ladybird-test-receive
+           conn (ladybird-render-test-request
+                 "date_picker" '(input_type . "date") '(value . "2026-01-02"))))))
     (should (equal (ladybird-test-sent)
                    '(((type . "color_picker_closed") (view . 1) (id . 5)
                       (color . "#00ff00"))
@@ -2177,7 +2188,162 @@ A key press is (KEY MODIFIERS), an edit message its operation."
                      ((type . "date_picker_closed") (view . 1) (id . 5)
                       (value . "2026-11-09"))
                      ((type . "date_picker_closed") (view . 1) (id . 5)
+                      (value . "2026-01-02"))
+                     ((type . "date_picker_closed") (view . 1) (id . 5)
                       (value)))))))
+
+(ert-deftest ladybird-render-test-date-text ()
+  ;; What a text stands for, on a Tuesday.
+  (require 'ladybird-date)
+  (pcase-dolist
+      (`(,type ,default ,now . ,texts)
+       '(("date" "2026-12-24" "2026-12-22T13:00"
+          ("" "2026-12-24") ("2026-12-31" "2026-12-31") ("2026/12/31" "2026-12-31")
+          ("31.12.2026" "2026-12-31") ("31.12.26" "2026-12-31") ("31.12" "2026-12-31")
+          ("12/31/2026" "2026-12-31") ("31/12/2026" "2026-12-31") ("5/6" "2027-05-06")
+          ("5.6." "2027-06-05") ("12.5.1965" "1965-05-12") ("12.5.2041" "2041-05-12")
+          ("31 Dec" "2026-12-31") ("dec 31 2027" "2027-12-31") ("21 dec" "2027-12-21")
+          ("29.2." "2028-02-29") ("Fri, 1 Jan 2027" "2027-01-01") ("fri 25" "2026-12-25")
+          ("fri" "2026-12-25") ("tue" "2026-12-29") ("-tue" "2026-12-15")
+          ("+2tue" "2027-01-05") ("today" "2026-12-22") ("." "2026-12-22")
+          ("Tomorrow" "2026-12-23") ("yesterday" "2026-12-21") ("+2d" "2026-12-24")
+          ("+2" "2026-12-24") ("++2d" "2026-12-26") ("-1w" "2026-12-15")
+          ("+1m" "2027-01-22") ("+1y" "2027-12-22") ("22" "2026-12-22")
+          ("5" "2027-01-05") ("w53" "2026-12-28") ("w3" "2027-01-18")
+          ("nonsense") ("tomorow") ("+") ("+90min") ("2026-13-01") ("31.2.2026")
+          ("32") ("0") ("32.5.") ("dec 32") ("12/32") ("mon 25") ("fri tomorrow")
+          ("5 6 2026") ("2026") ("jan 2027") ("31 dec 1430") ("14:30") ("w54")
+          ("2027-w53") ("2026-12/31"))
+         ("time" "09:15" "2026-12-22T13:00"
+          ("" "09:15") ("14:30" "14:30") ("2:30 PM" "14:30") ("2pm" "14:00")
+          ("12am" "00:00") ("12 pm" "12:00") ("1430" "14:30") ("930" "09:30")
+          ("9" "09:00") ("14:30:15" "14:30:15") ("+2h" "11:15") ("-1h" "08:15")
+          ("24:00") ("2570") ("13pm") ("0am") ("tomorrow") ("+1d") ("9 10") ("9 +2h"))
+         ("datetime-local" "2026-12-24T09:00" "2026-12-22T13:00"
+          ("" "2026-12-24T09:00") ("2026-12-31T14:30" "2026-12-31T14:30")
+          ("31.12. 14:30" "2026-12-31T14:30") ("14:30" "2026-12-24T14:30")
+          ("14:30 tomorrow" "2026-12-23T14:30") ("fri 9:15" "2026-12-25T09:15")
+          ("fri 1.1.2027 2 pm" "2027-01-01T14:00") ("+1d" "2026-12-23T09:00")
+          ("+20h" "2026-12-25T05:00") ("28.3.2027 2:30" "2027-03-28T02:30")
+          ("tomorrow 1430") ("1430") ("5 jan 1430") ("fri 9") ("fri 8")
+          ("14:00 15:00"))
+         ("month" "2026-05" "2026-12-31T13:00"
+          ("" "2026-05") ("2027-02" "2027-02") ("2/2027" "2027-02") ("02.2027" "2027-02")
+          ("feb 2027" "2027-02") ("2 2027" "2027-02") ("dec" "2026-12") ("nov" "2027-11")
+          ("3" "2027-03") ("+2m" "2027-02") ("++1m" "2026-06") ("24.5.2027" "2027-05")
+          ("5 jan 2027" "2027-01") ("31 dec" "2026-12") ("13") ("12/28"))
+         ("week" "2026-W52" "2026-12-22T13:00"
+          ("" "2026-W52") ("2027-W03" "2027-W03") ("w3" "2027-W03") ("3" "2027-W03")
+          ("53" "2026-W53") ("+1w" "2026-W53") ("1.1.2027" "2026-W53")
+          ("Fri, 1 Jan 2027" "2026-W53") ("60") ("3/27"))))
+    (let* ((now (ladybird-date--parse now "datetime-local" (decode-time)))
+           (default (ladybird-date--parse default type now)))
+      (pcase-dolist (`(,text ,value) texts)
+        (ert-info ((format "%S for a %s" text type))
+          (let ((time (ladybird-date--text text type default now)))
+            (should (equal (and time (ladybird-date--value time type)) value)))))
+      (when (equal type "datetime-local")
+        ;; The calendar gives the date that the text has not, or the one
+        ;; that was chosen after the text was typed.
+        (pcase-dolist (`(,text ,instead ,value)
+                       '(("" nil "2026-12-26T09:00") ("14:30" nil "2026-12-26T14:30")
+                         ("+1d" nil "2026-12-23T09:00") ("+1d" t "2026-12-26T09:00")
+                         ("31.12. 14:30" t "2026-12-26T14:30") ("14;30" t nil)))
+          (ert-info ((format "%S with a date of the calendar" text))
+            (let ((time (ladybird-date--text text type default now "2026-12-26" instead)))
+              (should (equal (and time (ladybird-date--value time type)) value)))))))))
+
+(defun ladybird-render-test-read-date (type value min max &rest texts)
+  "Read an input of TYPE with VALUE, MIN and MAX, typing TEXTS one by one.
+A text that is a function is called with the prompt and returns the
+text.  Return the value and the prompts of the texts after the first."
+  (let (prompts)
+    (cl-letf (((symbol-function 'read-string)
+               (lambda (prompt &rest _)
+                 (push prompt prompts)
+                 (let ((text (or (pop texts) (ert-fail (list "asked again" prompt)))))
+                   (if (functionp text) (funcall text prompt) text)))))
+      (let ((read (ladybird-date-read type value min max)))
+        (should-not texts)
+        (cons read (cdr (nreverse prompts)))))))
+
+(ert-deftest ladybird-render-test-read-date ()
+  (require 'ladybird-date)
+  (dolist (org-read-date-popup-calendar '(t nil))
+    ;; An empty text keeps the value as it is.
+    (pcase-dolist (`(,type . ,value) '(("date" . "2026-12-24") ("month" . "2026-12")
+                                       ("week" . "2026-W52") ("time" . "09:15:20.250")
+                                       ("datetime-local" . "2026-12-24T09:15:20")))
+      (should (equal (ladybird-render-test-read-date type value "" "" "") (list value))))
+    (should (equal (ladybird-render-test-read-date "date" "" "" "" "31.12.2027")
+                   '("2027-12-31")))
+    ;; Without a value it is a day that the page takes, and what the page
+    ;; has for a limit may be anything.
+    (should (equal (ladybird-render-test-read-date "date" "" "" "2020-05-01" "")
+                   '("2020-05-01")))
+    (should (equal (ladybird-render-test-read-date "date" "" "%s" "2020" "31.12.2027")
+                   '("2027-12-31")))
+    (should (equal (ladybird-render-test-read-date "date" "" "0001-01-01" "" "1.6.1990")
+                   '("1990-06-01"))))
+  ;; A text that is no date, or none that the page takes, is asked for again.
+  (let ((org-read-date-popup-calendar t)
+        (label "Date from 2026-12-20 to 2026-12-31: Date+time [2026-12-24]: "))
+    (should (equal (ladybird-render-test-read-date
+                    "date" "2026-12-24" "2026-12-20" "2026-12-31"
+                    "foo" "2027-01-01" "2026-12-31")
+                   (list "2026-12-31"
+                         (concat "Not understood.  " label)
+                         (concat "Out of range.  " label)))))
+  ;; Times can start before midnight and end after it.
+  (should (equal (ladybird-render-test-read-date
+                  "time" "23:00" "22:00" "02:00" "12:00" "1:00")
+                 '("01:00" "Out of range.  Time from 22:00 to 02:00 (default 23:00): "))))
+
+(defvar org-ans1)
+(defvar org-ans2)
+(defvar org-def)
+(defvar org-defdecode)
+(declare-function org-read-date "org" (&optional with-time to-time from-string prompt
+                                                 default-time default-input inactive))
+(declare-function org-read-date-analyze "org" (ans def defdecode))
+
+(ert-deftest ladybird-render-test-read-date-calendar ()
+  (require 'ladybird-date)
+  (let ((org-read-date-popup-calendar t))
+    ;; The prompt goes on from the date chosen in the calendar when the
+    ;; time is refused, and the calendar works on when the date is.
+    (should (equal (car (ladybird-render-test-read-date
+                         "datetime-local" "2026-12-24T09:00" "" "2026-12-31T12:00"
+                         (lambda (_) (setq org-ans2 "2026-12-31") "14:30") "11:30"))
+                   "2026-12-31T11:30"))
+    (should (equal (car (ladybird-render-test-read-date
+                         "date" "2026-12-24" "" "" "31.11.2026"
+                         (lambda (_)
+                           (org-read-date-analyze "31.11.2026 " org-def org-defdecode)
+                           (setq org-ans2 "2026-11-30")
+                           "31.11.2026")))
+                   "2026-11-30"))
+    ;; A click in the calendar ends the prompt, whatever is typed.
+    (should (equal (car (ladybird-render-test-read-date
+                         "date" "2026-12-24" "" ""
+                         (lambda (_)
+                           (setq org-ans2 "2026-12-25")
+                           (org-read-date-analyze "foo 2026-12-25" org-def org-defdecode)
+                           (setq org-ans1 "2026-12-25")
+                           "foo")))
+                   "2026-12-25"))
+    ;; Another prompt for a date can be open inside this one.
+    (should (equal (car (ladybird-render-test-read-date
+                         "date" "2026-12-24" "" ""
+                         (lambda (_)
+                           (should (equal (org-read-date nil nil "2027-12-31")
+                                          "2027-12-31"))
+                           (should (equal (car (ladybird-render-test-read-date
+                                                "datetime-local" "2026-12-24T00:00" "" ""
+                                                "31.12.27 14:30"))
+                                          "2027-12-31T14:30"))
+                           "++1d")))
+                   "2026-12-25"))))
 
 (defmacro ladybird-render-test-answering (answer &rest body)
   "Run BODY with `ladybird--read-answer' prompts answered by ANSWER.

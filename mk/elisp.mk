@@ -7,7 +7,7 @@ EMACSFLAGS ?=
 
 ELISP_SOURCES := lisp/ladybird-keys.el lisp/ladybird-module-load.el \
                  lisp/ladybird-conn.el lisp/ladybird-install.el \
-                 lisp/ladybird.el lisp/ladybird-org.el
+                 lisp/ladybird.el lisp/ladybird-date.el lisp/ladybird-org.el
 ELISP_TESTS   := test/ladybird-keys-test.el test/ladybird-conn-test.el \
                  test/ladybird-render-test.el
 ELISP_ELC_DIR := .build/elc

@@ -784,8 +784,10 @@ All handlers below run via `ladybird--later` with an `on-quit` that cancels (3.8
    `completing-read-multiple` over repeated `read-file-name` when `multiple`), paths
    expanded and sent as `paths`; for remote kinds → `read-string "Path on HOST: "` with a
    prompt noting the server's filesystem (TRAMP-based completion `/ssh:HOST:` is v2).
-4. `color_picker` → `read-color` → `#rrggbb`. `date_picker` → `read-string` with `value`
-   as default; no validation beyond non-empty.
+4. `color_picker` → `read-color` → `#rrggbb`. `date_picker` →
+   `ladybird-date-read`: `org-read-date` for the calendar and the preview, with a parser of
+   its own that refuses what it does not understand; a value outside of `min` and `max` is
+   asked for again.
 5. `permission` → `ladybird--read-answer` with the choices `allow once`, `allow always`,
    `deny` → `allow_once`/`allow_always`/`deny`; empty input or quit → `dismiss`;
    `permission_cancelled` closes the prompt (protocol §7). `ladybird--read-answer` is

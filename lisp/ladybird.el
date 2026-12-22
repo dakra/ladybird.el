@@ -59,6 +59,7 @@
 (declare-function ladybird-module-repaint "ext:ladybird-module" (session view))
 
 (declare-function browse-url-interactive-arg "browse-url" (prompt))
+(declare-function ladybird-date-read "ladybird-date" (type value min max))
 (declare-function bookmark-prop-get "bookmark" (bookmark-name-or-record prop))
 
 (defvar tooltip-mode)
@@ -5007,10 +5008,11 @@ The paths name files on the server's machine."
     (ladybird--prompt-later
      conn msg
      (lambda ()
-       (let ((value (read-string (format "%s: " (or (alist-get 'input_type msg)
-                                                    "date"))
-                                 (alist-get 'value msg))))
-         (funcall close (and (not (string-empty-p value)) value))))
+       (require 'ladybird-date)
+       (funcall close (ladybird-date-read (alist-get 'input_type msg)
+                                          (alist-get 'value msg)
+                                          (alist-get 'min msg)
+                                          (alist-get 'max msg))))
      (lambda () (funcall close nil)))))
 
 (defun ladybird--read-answer (prompt choices)

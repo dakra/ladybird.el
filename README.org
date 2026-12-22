@@ -792,6 +792,25 @@ client, without an answer: a server on a socket asks them again when a client co
 One of them open around another question, or around the minibuffer of a command run in it,
 closes once that one ends; neither its answer nor its decline is sent.
 
+A date is read with the date prompt of Org: with its calendar, and with the date that the
+text stands for beside it, or the one in brackets for a text that is not understood.  With
+=org-read-date-popup-calendar= set to nil, and for a time alone, there is neither.  An empty
+text takes what is in brackets: the value of the field, or else today or now, or a limit of
+the page if it does not take that.
+
+| Field         | Examples                                                                        |
+|---------------+---------------------------------------------------------------------------------|
+| date          | =2026-12-31=, =31.12.2026=, =31.12.=, =31 dec=, =fri=, =tomorrow=, =+2d=, =-1w= |
+| time          | =14:30=, =1430=, =2:30 pm=, =9=, =+2h=                                          |
+| date and time | =31.12. 14:30=, =tomorrow 2pm=, =fri 9:15=                                      |
+| month         | =2027-02=, =2/2027=, =feb=, or a date in it                                     |
+| week          | =2027-W03=, =w3=, or a date in it                                               |
+
+=+2d= counts from today, =++2d= from the date in brackets and =+2h= from the time there; =w=,
+=m= and =y= are weeks, months and years.  In =5/6= the month comes first and in =5.6.= the
+day.  A date without a year is the next one.  Anything else, a day that does not exist and
+a date that the page does not take are asked for again.
+
 A permission and a URL for another program are answered with a word typed or completed in
 full (=allow once=, =allow always=, =deny=; =open on server=, =open here=, =deny=), and
 keys typed before the question appeared are discarded.  =RET= on a part of a choice, or on
@@ -1662,6 +1681,7 @@ python3 -I tools/mock-server.py --help
   the dispatch of incoming records.
 - =lisp/ladybird.el= has the major mode, the canvas and its sizing, input, the page's
   dialogs, the commands and the functions for Lisp.
+- =lisp/ladybird-date.el= reads the dates and times for a page.
 - =lisp/ladybird-org.el= has the Org links, capture and attached screenshots.
 - =src/= is the native module: it parses the stream, decodes zstd and shared memory
   frames and copies pixels into the canvas.
