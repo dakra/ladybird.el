@@ -109,7 +109,8 @@ as the view; none is dropped.
 The network requests of a view (protocol section 6.10) are those of
 mock://network, a page that asks for mock://data.json and gets it and
 sends mock://save something that gets no answer, and the one of
-mock://console-load-error; none is dropped.
+mock://console-load-error; none is dropped.  A view with an owner has the
+one for the document of mock://document too.
 At most 8 connections wait for their hello; a ninth closes the oldest.
 A second hello of the client is answered with an error.
 
@@ -117,6 +118,7 @@ Loading a mock:// URL makes the server emit a request or event:
 mock://alert, confirm, prompt, beforeunload, select, file, files, color,
 date, permission, permission-cancel, external, context, popup, crash,
 hover, favicon, console, console-error, console-load-error, network,
+document,
 clipboard, background, error, close.
 mock://close-later closes its view half a second after it loads.
 
@@ -849,7 +851,8 @@ class Server:
                                              ("fill_keys", self.args.no_elements),
                                              ("covered_by", self.args.no_elements),
                                              ("private_views", False),
-                                             ("control_pointer", self.args.no_elements or self.args.no_pointer))
+                                             ("control_pointer", self.args.no_elements or self.args.no_pointer),
+                                             ("network_documents", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1009,7 +1012,8 @@ class Server:
 
     def note_request(self, view, method, url, initiator, kept, **fields):
         """Keep a request that VIEW's page made.  KEPT is what the server keeps of it for a view with an owner."""
-        view.network.append({"id": len(view.network) + 1, "method": method, "url": url, "initiator": initiator,
+        view.network.append({"id": len(view.network) + 1, "method": method, "url": url,
+                             **({"initiator": initiator} if initiator else {}),
                              "time": int(time.time() * 1000), "page": view.url, **fields, "duration": 1,
                              "kept": {"request_headers": [["Accept", "*/*"]], **kept}})
 
@@ -1615,6 +1619,10 @@ class Server:
                 self.note_request(view, "GET", "mock://missing.js", "script",
                                   {"response_headers": [["Content-Type", "text/plain"]], "body": "gone"},
                                   status=404, mime="text/plain", size=4)
+        elif name == "document" and view.owner is not None:
+            self.note_request(view, "GET", view.url, None,
+                              {"response_headers": [["Set-Cookie", "id=1; HttpOnly"]], "body": "<title>Document</title>"},
+                              document=True, status=200, mime="text/html", size=23)
         elif name == "network":
             self.note_request(view, "GET", "mock://data.json", "fetch",
                               {"response_headers": [["Content-Type", "application/json"]], "body": '{"ok": true}'},
@@ -2958,7 +2966,7 @@ def selftest_hints(serve, hello):
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
-                                   "covered_by", "private_views", "control_pointer"]
+                                   "covered_by", "private_views", "control_pointer", "network_documents"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3401,7 +3409,13 @@ def selftest_control(hello):
     for fields in ({"id": 2, "limit": 1}, {"id": 2, "limit": "x"}, {"id": None}, {"id": "2"}, {"since": "x"}):
         assert "whole number" in control.ask({"type": "request_network", "view": added, **fields})["message"], fields
     assert "whole number" in control.ask({"type": "request_network", "view": added, "limit": 0})["message"]
+    assert control.ask({"type": "load", "view": added, "url": "mock://document"})["type"] == "done"
+    one = control.ask({"type": "request_network", "view": added, "id": 4})["requests"][0]
+    assert one["document"] is True and "initiator" not in one and "page" not in one, one
+    assert one["response_headers"] == [["Set-Cookie", "id=1; HttpOnly"]], one
     # NB: The view that the client made has no owner.
+    assert control.ask({"type": "load", "view": view, "url": "mock://document"})["type"] == "done"
+    assert control.ask({"type": "request_network", "view": view})["requests"] == []
     assert control.ask({"type": "load", "view": view, "url": "mock://network"})["type"] == "done"
     assert "request_headers" not in control.ask({"type": "request_network", "view": view, "id": 1})["requests"][0]
     assert control.ask({"type": "load", "view": view, "url": "mock://one"})["type"] == "done"

@@ -20,7 +20,7 @@ each and says how long it is.  "request_views" prints of each page its "view",
 "url" and "title", whether it is "loading" and "visible", its "dialog", and
 its "opener", "pickers", "downloads" and "load_error" when it has them, and
 "private" for a private page.  A list of "request_network" has of each request
-its "id", "method", "url", "initiator", "status", "size", "error" and
+its "id", "method", "url", "initiator", "document", "status", "size", "error" and
 "pending", those it has, and none is longer than 200 characters.  The answer to
 a "load" has no "title", "status" or "load_error" while the page is "loading":
 they come with "wait_for_load".  --full prints every answer whole.  A message
@@ -216,7 +216,9 @@ that a message does not take is an error, and nothing is sent):
   {"type":"request_network"}                  what the page asked the network
                                               for and how each request ended,
                                               the latest 100; "since" and
-                                              "limit" as for the console.
+                                              "limit" as for the console.  That
+                                              for the page itself or for a frame
+                                              has "document":true.
                                               "match":REGEXP for those with a URL
                                               in which it finds something,
                                               "initiator":REGEXP for those that
@@ -319,7 +321,7 @@ ELEMENT_TIMEOUT = 5000
 STRING_LIMIT = 2000
 LIST_LIMIT = 100
 REQUEST_STRING_LIMIT = 200
-REQUEST_FIELDS = {"id", "method", "url", "initiator", "status", "size", "error", "pending"}
+REQUEST_FIELDS = {"id", "method", "url", "initiator", "document", "status", "size", "error", "pending"}
 # What the messages take beside "type", "view" and "request".  The server ignores what it does not know.
 ELEMENT_FIELDS = {"selector", "ref", "timeout"}
 PLACE_FIELDS = {"x", "y"}

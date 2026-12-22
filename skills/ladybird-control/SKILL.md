@@ -143,11 +143,14 @@ and for no other.
 - `request_network` lists what the page asked the network for: method, `url`, `status`,
   size, and `error` for a request that got no answer.  With the `id` of one, as
   `{"type":"request_network","id":14}`, it has the headers and bodies of that request,
-  for a page that you opened.  The page itself is not in the list, nor what a frame of
-  another site asks for.  A list is long on many sites, so ask for what you look for:
-  `"match":"/api/"` for a regular expression that finds something in the URL,
-  `"initiator":"fetch|xmlhttprequest"` for what scripts asked for, `"failed":true` for
-  what ended with an error or a status of 400 or more.
+  for a page that you opened.  The request for the page itself and those for its frames
+  have `"document":true`: look there for the steps of a redirect after a login, for the
+  cookies that an answer sets and for the headers of the page, as its
+  `Content-Security-Policy`.  What a frame of another site asks for is not in the list,
+  and no request shows the `Cookie` header that was sent.  A list is long on many sites,
+  so ask for what you look for: `"match":"/api/"` for a regular expression that finds
+  something in the URL, `"initiator":"fetch|xmlhttprequest"` for what scripts asked for,
+  `"failed":true` for what ended with an error or a status of 400 or more.
 - A click that opens a dialog is answered with it, in `dialog`.  Answer the dialog with
   `dialog_closed` before anything else: until then most messages are an error.
 - A click on a file input, or on the button that stands for one, is answered with a

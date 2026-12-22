@@ -1099,9 +1099,9 @@ long it is.  =request_views= prints of each page its =view=, =url= and =title=, 
 =loading= and =visible=, its =dialog=, its =opener= and =load_error= when it has them, and
 =private= for a private page.
 A list of =request_network= has of each request its =id=, =method=, =url=, =initiator=,
-=status=, =size=, =error= and =pending=, with at most 200 characters of each.  =--full= prints
-every answer whole.  A message that is sent again for that does again what it does: where an
-=eval= changes the page, let its script return less instead.
+=document=, =status=, =size=, =error= and =pending=, with at most 200 characters of each.
+=--full= prints every answer whole.  A message that is sent again for that does again what
+it does: where an =eval= changes the page, let its script return less instead.
 
 A message with a =selector= or a =ref= waits for 5 seconds when it has no =timeout=, where
 the server waits for 30, so that a selector that finds nothing is an error soon: =click=,
@@ -1219,10 +1219,15 @@ went to.  The answer has the latest 100 of them, or as many as =limit= says, and
 that one request with its =request_headers=, =response_headers=, =request_body= and =body=,
 or =body_base64= for a body that is no text.  The server keeps those for the pages that a
 program opened, of a body its first MiB and 32 MiB for a page, and not for the pages that
-Emacs opened.  The request for the page itself and for the page of a frame is not listed,
-and neither is what a frame of another site asks for and what the browser's cache in
-memory answered.  A request that the page gave up stays =pending=.  This needs a server
-that lists the =network_requests= feature.
+Emacs opened.  What a frame of another site asks for is not listed, and neither is what
+the browser's cache in memory answered.  A request that the page gave up stays =pending=.
+This needs a server that lists the =network_requests= feature.
+
+The requests for the page itself and for the pages of its frames have ="document":true=,
+with each step of a redirect, for the pages that a program opened.  Their headers have
+what the server set, such as cookies and a =Content-Security-Policy=.  The =Cookie= header
+that the browser sent is in no request.  One whose answer became a download stays
+=pending=.  This needs a server that lists the =network_documents= feature.
 
 A =request_network= can ask the tool for some of the requests: ="match":"/api/"= for those
 with a URL in which the regular expression finds something, ="initiator":"fetch|xmlhttprequest"=

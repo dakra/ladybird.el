@@ -86,6 +86,16 @@ fetch("/api/save", {method: "POST", body: "secret"}).then(r => r.text()).then(()
 """
 
 
+LOGIN = """<!DOCTYPE html><title>Login</title>
+<form method=post action="/session"><input name=user value=me><button id=go>Go</button></form>"""
+
+HOME = """<!DOCTYPE html><title>Home</title><style>a, button { display: block }</style>
+<a id=file href="/file">file</a>
+<button id=frame onclick="document.body.append(Object.assign(document.createElement('iframe'), {src: '/slow'}))">f</button>
+<iframe src="/leaf?same" width=50 height=20></iframe>
+<iframe src="http://localhost:PORT/leaf?other" width=50 height=20></iframe>"""
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -106,6 +116,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/session":
+            self.answer(b"", status=303, headers=[("Location", "/home"), ("Set-Cookie", "id=1; HttpOnly")])
+            return
         self.answer(b"saved " + body, "text/plain", headers=[("X-Saved", "yes")])
 
     def do_GET(self):
@@ -118,6 +131,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(PLAIN.encode())
         elif route == "/inner":
             self.answer(f"<!DOCTYPE html><script>fetch('/api/data?{query}')</script>".encode())
+        elif route == "/login":
+            self.answer(LOGIN.encode(), headers=[("Content-Security-Policy", "img-src 'self'")])
+        elif route == "/home":
+            self.answer(HOME.replace("PORT", port).encode())
+        elif route == "/leaf":
+            self.answer(b"<!DOCTYPE html>leaf")
+        elif route == "/refuses":
+            self.answer(b"<!DOCTYPE html>secret", headers=[("X-Frame-Options", "DENY")])
+        elif route == "/refusing":
+            self.answer(b"<!DOCTYPE html><iframe src='/refuses'></iframe>")
+        elif route == "/file":
+            self.answer(b"x" * 100, "application/octet-stream", headers=[("Content-Disposition", "attachment")])
         elif route == "/style.css":
             self.answer(b"body { color: black }", "text/css")
         elif route == "/app.js":
@@ -171,7 +196,7 @@ site = f"http://127.0.0.1:{port}"
 
 control = proto.ControlConnection(path, "control-network.py", True)
 control.sock.settimeout(60)
-assert "network_requests" in control.welcome["features"], control.welcome
+assert {"network_requests", "network_documents"} <= set(control.welcome["features"]), control.welcome
 view = control.ask({"type": "create_view", "url": site + "/", "width": 300, "height": 200})["view"]
 
 
@@ -226,7 +251,8 @@ answer = requests()
 listed = answer["requests"]
 assert [each["id"] for each in listed] == list(range(1, len(listed) + 1)), listed
 assert (answer["next"], answer["total"], answer["dropped"]) == (len(listed), len(listed), 0), answer
-assert all(each["url"].startswith("http://127.0.0.1:") and "page" not in each for each in listed), listed
+assert listed[0]["url"] == site + "/" and listed[0]["page"] == "about:blank", listed[0]
+assert all("page" not in each for each in listed[1:]), listed
 assert all(before - 60000 < each["time"] <= before + 1000 for each in listed), listed
 
 
@@ -274,10 +300,12 @@ assert len(again) >= 2 and "cache" not in again[0], again
 over(again[-1], method="GET", url=site + "/etag", initiator="fetch", status=200, mime="text/plain", cache="validated",
      size=9)
 assert one(again[-1]["id"])["body"] == "etag body"
-# The frame of the same site is in the process of the page, that of the other site is not.  The documents
-# themselves are not among the requests.
+# The frame of the same site is in the process of the page, that of the other site is not: only its document is
+# among the requests.
 assert found("/api/data?name=same")["status"] == 200, listed
-assert not [each for each in listed if "name=other" in each["url"] or each["url"] in (site + "/", site + "/inner?name=same")]
+assert [each["url"] for each in listed if "name=other" in each["url"]] == [f"http://localhost:{port}/inner?name=other"]
+assert sorted(each["url"] for each in listed if "document" in each) == sorted(
+    (site + "/", site + "/inner?name=same", f"http://localhost:{port}/inner?name=other")), listed
 
 # since and limit, as for the console.
 assert requests(since=answer["next"])["requests"] == [] and requests(since=answer["next"])["total"] == 0
@@ -321,10 +349,11 @@ first_count = len(listed)
 assert control.ask({"type": "load", "view": view, "url": site + "/plain"})["type"] == "done"
 finished("plain:1")
 both = requests()["requests"]
-assert len(both) == first_count + 1 and all(each["page"] == site + "/" for each in both[:first_count]), both
+assert len(both) == first_count + 2 and all(each["page"] == site + "/" for each in both[1:first_count + 1]), both
+assert both[first_count]["url"] == site + "/plain" and both[first_count]["document"] is True, both[first_count]
 assert both[-1]["url"] == site + "/api/save" and "page" not in both[-1], both[-1]
-assert one(1)["page"] == site + "/"
-first_count += 1
+assert one(1)["page"] == "about:blank" and one(1)["body"].startswith("<!DOCTYPE html><title>Network"), one(1)
+first_count += 2
 assert control.ask({"type": "load", "view": view, "url": site + "/second"})["type"] == "done"
 finished("second:1")
 
@@ -369,6 +398,84 @@ assert one(1, everything, users) == {**plain[0], "reason": "OK"}, one(1, everyth
 everything.ask({"type": "close_view", "view": users})
 everything.close()
 client.close()
+
+control.ask({"type": "close_view", "view": view})
+
+# The requests for documents: a login that leads on, from its form to the page and the frames of that.
+view = control.ask({"type": "create_view", "url": site + "/login", "width": 300, "height": 200})["view"]
+
+
+def act(**fields):
+    answer = control.ask({"view": view, **fields})
+    assert answer["type"] == "done", answer
+    return answer
+
+
+def documents(count, since=0):
+    """Return the requests after SINCE once there are COUNT and all are over."""
+    for _ in range(100):
+        got = requests(since=since)["requests"]
+        if len(got) >= count and not any("pending" in each for each in got):
+            break
+        time.sleep(0.05)
+    assert len(got) == count and all(each["document"] is True for each in got), got
+    return got
+
+
+act(type="wait_for_load")
+over(documents(1)[0], method="GET", url=site + "/login", document=True, page="about:blank", status=200, mime="text/html",
+     size=len(LOGIN))
+assert ["Content-Security-Policy", "img-src 'self'"] in one(1)["response_headers"] and one(1)["body"] == LOGIN, one(1)
+act(type="click", selector="#go")
+steps = documents(5)
+over(steps[1], method="POST", url=site + "/session", document=True, page=site + "/login", status=303, mime="text/html",
+     size=0)
+session = one(2)
+assert session["request_body"] == "user=me" and ["Set-Cookie", "id=1; HttpOnly"] in session["response_headers"], session
+assert ["Location", "/home"] in session["response_headers"] and "body" not in session, session
+home = HOME.replace("PORT", port)
+over(steps[2], method="GET", url=site + "/home", document=True, page=site + "/login", status=200, mime="text/html",
+     size=len(home))
+leaves = {each["url"]: each for each in steps[3:]}
+for url in (site + "/leaf?same", f"http://localhost:{port}/leaf?other"):
+    over(leaves[url], method="GET", url=url, initiator="iframe", document=True, status=200, mime="text/html", size=19)
+    assert one(leaves[url]["id"])["body"] == "<!DOCTYPE html>leaf", leaves[url]
+# A click does not wait for the document of a frame as for what a script asks for.
+began = time.monotonic()
+assert "settled" not in act(type="click", selector="#frame") and time.monotonic() - began < 2
+frame = requests(since=5)["requests"]
+assert [(each["url"], each["initiator"], each["pending"]) for each in frame] == [(site + "/slow", "iframe", True)], frame
+# What became a download has no end.
+assert act(type="click", selector="#file")["downloads"], "no download"
+file = requests(since=6)["requests"]
+assert [(each["url"], each["status"], each["pending"]) for each in file] == [(site + "/file", 200, True)], file
+# A page of another site comes from another process, which goes on with the request.  One that is not there has a
+# request that failed, and what is not asked of the network has none.
+act(type="load", url=f"http://localhost:{port}/leaf")
+over(documents(1, 7)[0], method="GET", url=f"http://localhost:{port}/leaf", document=True, page=site + "/home", status=200,
+     mime="text/html", size=19)
+control.ask({"type": "load", "view": view, "url": f"http://127.0.0.1:{closed}/closed"})
+refused = documents(1, 8)[0]
+assert refused["error"] == "Unable to connect" and "status" not in refused, refused
+act(type="load", url="data:text/html,here")
+assert requests()["next"] == 9, requests(since=9)
+# One that is given up has no end, and does not keep the next one from its own.
+act(type="load", url=site + "/slow")
+for _ in range(100):
+    if requests()["next"] == 10:
+        break
+    time.sleep(0.05)
+act(type="load", url=site + "/leaf")
+act(type="wait_for_load")
+last = requests(since=9)["requests"]
+assert [(each["url"], each.get("pending")) for each in last] == [(site + "/slow", True), (site + "/leaf", None)], last
+
+# A frame that may not show its document has a request that failed.
+act(type="load", url=site + "/refusing")
+act(type="wait_for_load")
+denied = one(documents(2, 11)[1]["id"])
+assert denied["url"] == site + "/refuses" and denied["status"] == 200 and denied["error"] and "body" not in denied, denied
+assert ["X-Frame-Options", "DENY"] in denied["response_headers"], denied
 
 control.ask({"type": "close_view", "view": view})
 control.close()

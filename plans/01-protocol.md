@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -976,7 +976,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -1449,8 +1449,9 @@ A request has these fields:
 | `id` | The number of the request in the view |
 | `method`, `url` | What was asked for; of `url` at most its first 2048 bytes |
 | `initiator` | What asked, as the page tells it: `script`, `css`, `img`, `fetch`, `xmlhttprequest` and the like. Left out when the page tells none, as for what the parser asks for ahead of the elements |
+| `document` | `true` for the request of a document, of the page or of a frame, with `"network_documents"` (§2). Left out otherwise |
 | `time` | When it began, in milliseconds since 1970-01-01 00:00 UTC |
-| `page` | The URL of the page that the view showed then, at most its first 2048 bytes. Left out when that is the `url` that the view has now |
+| `page` | The URL of the page that the view showed then, which for the document of a page is the page before it, at most its first 2048 bytes. Left out when that is the `url` that the view has now |
 | `status` | The status of the answer, once its headers have come |
 | `mime` | The `Content-Type` of the answer without its parameters, when it has one |
 | `cache` | `"local"` when the answer is from the cache of the server, `"validated"` when the server first asked whether what it has still holds. Left out otherwise |
@@ -1474,11 +1475,26 @@ Rules:
 - The requests are those that the process of the top-level document makes for its
   documents: for the scripts, style sheets, images and the like of the page and of
   its frames in the same process, and for what their scripts ask for, as with
-  `fetch`. The request for a document itself, of the page or of a frame, is not
-  among them: how the load of the page ended is the `status` or `load_error` of the
-  view (§6.7), and what came is its source (§6.6). Neither are the requests of a
-  frame that another process hosts, nor what the page answers from the cache that
-  it has in memory.
+  `fetch`. The requests of a frame that another process hosts are not among them, nor
+  is what the page answers from the cache that it has in memory.
+- With `"network_documents"` (§2) the requests for the documents of a view that has an
+  owner (§6.7) are listed too: for that of the page, and for those of its frames, also
+  of the ones that another process hosts. One that the document around a frame asked for
+  has the `initiator` `iframe` or the like. The others have none, as those of the page
+  and those of a link or a form in a frame. The `Sec-Fetch-Dest` among the
+  `request_headers` tells a page from a frame, where there is one: it is sent to
+  `https:` URLs and to this machine. A view without an owner has none of these requests,
+  and what is not asked of the network, as a `file:` or `data:` URL, is in no list. How
+  the load of the page ended is the `status` or `load_error` of the view in any case
+  (§6.7).
+- A document that the page may not show, as a frame whose answer has an
+  `X-Frame-Options` that forbids it, has a `status` and an `error`, and no body. The
+  request of a document that became a download (§6.4) stays `pending`: the `downloads`
+  of the answer to the click tell of it (§6.7). A click, a `fill` and the like do not
+  wait for the request of a document as for one of a script (§6.3), but for the load of
+  the page that it belongs to; that of a frame is not waited for.
+- `request_headers` has no `Cookie`, which the server adds after the page has asked.
+  `Set-Cookie` is among the `response_headers`, also with `HttpOnly`.
 - Each step of a redirect is a request: the one that was redirected has the status
   of the redirect, and the next one the URL that it led to.
 - A request that the page gives up, as with `abort()` or by going to another page,
