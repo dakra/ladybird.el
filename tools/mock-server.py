@@ -55,9 +55,12 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
   --no-elements       leave "elements" and "click_load" out of the welcome's
                       features and ignore click, fill and wait_for; also
                       leave out "snapshot", "control_input",
-                      "elements_in_frames", "fill_keys" and "covered_by" and
-                      ignore request_snapshot, press, hover and the request
-                      of a history
+                      "elements_in_frames", "fill_keys", "covered_by" and
+                      "control_pointer" and ignore request_snapshot, press,
+                      hover, drag, wheel and the request of a history
+  --no-pointer        leave "control_pointer" out of the welcome's features,
+                      answer drag and wheel with an error and ignore the
+                      fields that a click and a hover have with it
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
   --no-history        leave "history" out of the welcome's features and
@@ -524,6 +527,43 @@ def whole_number(value, least=0):
     return (type(value) is int or type(value) is float and value.is_integer()) and least <= value < 2 ** 64
 
 
+def number(value):
+    """Whether VALUE is a number of JSON."""
+    return type(value) in (int, float)
+
+
+def pointer_error(m):
+    """Return what is wrong with what M says of the pointer (protocol section 6.3), or None."""
+    kind, to = m["type"], m.get("to")
+    if kind == "drag":
+        if not isinstance(to, dict) or ("selector" in to) == ("ref" in to):
+            return "drag needs a to, which is an object with a selector or a ref"
+        if "ref" in to and not is_ref(to["ref"]):
+            return "a ref is e and a number, as a snapshot gives it"
+        if "selector" in to and not isinstance(to["selector"], str):
+            return "the selector is not a string"
+    for place in [m] + ([to] if kind == "drag" else []):
+        if ("x" in place or "y" in place) and not (whole_number(place.get("x")) and whole_number(place.get("y"))):
+            return "a place in an element needs an x and a y, which are whole numbers from 0 on"
+    if kind == "click" and m.get("button", "left") not in ("left", "middle", "right"):
+        return "the button of a click is left, middle or right"
+    if kind == "click" and not (whole_number(m.get("clicks", 1), 1) and m.get("clicks", 1) <= 3):
+        return "the clicks of a click are 1, 2 or 3"
+    if kind == "wheel":
+        deltas = [m[key] for key in ("dx", "dy") if key in m]
+        if not all(number(delta) and abs(delta) <= MAXIMUM_WHEEL_DELTA for delta in deltas):
+            return "the dx and dy of a wheel are numbers of at most 1000000"
+        if not any(deltas):
+            return "wheel needs a dx or a dy that is not 0"
+    if kind != "hover" and not (whole_number(m.get("modifiers", 0)) and m.get("modifiers", 0) <= 31):
+        return "the modifiers are a sum of 1, 2, 4, 8 and 16"
+    return None
+
+
+def is_ref(ref):
+    return isinstance(ref, str) and re.fullmatch("e[0-9]+", ref) is not None and int(ref[1:]) < 2 ** 64
+
+
 def outline_part(text, offset, limit):
     """Return TEXT, the part of it that a snapshot with OFFSET and LIMIT has, and where the rest begins.
 
@@ -553,11 +593,12 @@ def outline_part(text, offset, limit):
 # What a control connection may send: what has an answer of its own, and what
 # is answered with done.
 CONTROL_REQUESTS = {"request_views", "request_downloads", "create_view", "eval", "click", "fill", "press", "hover",
-                    "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
+                    "drag", "wheel", "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
                     "request_source", "request_selection", "request_console", "request_network",
                     "request_snapshot",
                     "request_browsing_history", "shut_down", "select_closed", "file_picker_closed",
                     "color_picker_closed", "date_picker_closed", "permission_closed", "external_url_closed"}
+MAXIMUM_WHEEL_DELTA = 1000000
 # The keys that a press can name, beside any one character.
 KEY_NAMES = {"Return", "Tab", "Backspace", "Escape", "Delete", "Space", "Left", "Right", "Up", "Down",
              "Home", "End", "PageUp", "PageDown", *(f"F{n}" for n in range(1, 13))}
@@ -807,7 +848,8 @@ class Server:
                                              ("network_requests", self.args.no_control),
                                              ("fill_keys", self.args.no_elements),
                                              ("covered_by", self.args.no_elements),
-                                             ("private_views", False))
+                                             ("private_views", False),
+                                             ("control_pointer", self.args.no_elements or self.args.no_pointer))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -837,7 +879,8 @@ class Server:
             getattr(self, "on_" + kind)(client, m)
             if self.command:
                 self.tell({"type": "done", "view": m.get("view"), "request": request})
-        elif kind in CONTROL_REQUESTS and not (kind == "shut_down" and self.args.no_shut_down):
+        elif (kind in CONTROL_REQUESTS and not (kind == "shut_down" and self.args.no_shut_down)
+              and not (kind in ("drag", "wheel") and self.args.no_pointer)):
             getattr(self, "on_" + kind)(client, m)
         else:
             self.tell({"type": "error", "request": request,
@@ -2058,6 +2101,9 @@ class Server:
         view = None if self.args.no_elements and kind != "screenshot" else self.view_of(m)
         if not view or (kind in ("press", "hover") and self.args.no_control):
             return
+        wrong_pointer = None
+        if kind in ("click", "hover", "drag", "wheel") and not self.args.no_pointer:
+            wrong_pointer = pointer_error(m)
         request, selector, ref = m.get("request"), m.get("selector"), m.get("ref")
         is_snapshot = kind == "request_snapshot"
         needs_no_element = is_snapshot or kind == "press"
@@ -2095,7 +2141,7 @@ class Server:
             fail(f"{kind} needs a request")
         elif "ref" in m and "selector" in m:
             fail("a selector or a ref is needed, not both")
-        elif "ref" in m and not (isinstance(ref, str) and re.fullmatch("e[0-9]+", ref) and int(ref[1:]) < 2 ** 64):
+        elif "ref" in m and not is_ref(ref):
             fail("a ref is e and a number, as a snapshot gives it")
         elif needs_no_element and "selector" in m and not isinstance(selector, str):
             fail("the selector is not a string")
@@ -2111,6 +2157,8 @@ class Server:
             fail("press needs a key")
         elif kind == "press" and len(key) != 1 and key not in KEY_NAMES:
             fail("the key of a press is the name of a key, such as Return, or one character")
+        elif wrong_pointer:
+            fail(wrong_pointer)
         elif is_snapshot and not (whole_number(m.get("offset", 0)) and whole_number(m.get("limit", 1), 1)):
             fail("request_snapshot needs whole numbers for offset and limit, and a limit of at least 1")
         elif "ref" in m:
@@ -2143,7 +2191,7 @@ class Server:
         else:
             found()
 
-    on_click = on_fill = on_press = on_hover = on_wait_for = on_request_snapshot = on_element
+    on_click = on_fill = on_press = on_hover = on_drag = on_wheel = on_wait_for = on_request_snapshot = on_element
 
     # Hints
 
@@ -2910,7 +2958,7 @@ def selftest_hints(serve, hello):
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
-                                   "covered_by", "private_views"]
+                                   "covered_by", "private_views", "control_pointer"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3390,6 +3438,28 @@ def selftest_control(hello):
     assert control.ask({"type": "press", "view": added})["message"] == "press needs a key"
     assert "name of a key" in control.ask({"type": "press", "view": added, "key": "NoSuchKey"})["message"]
     assert control.ask({"type": "hover", "view": added})["message"] == "a selector or a ref is needed"
+    # The pointer has a place, and what it does there.
+    assert "control_pointer" in control.welcome["features"]
+    for message in ({"type": "click", "button": "right"}, {"type": "click", "clicks": 2, "modifiers": 3},
+                    {"type": "click", "x": 0, "y": 8}, {"type": "hover", "x": 1.0, "y": 8},
+                    {"type": "drag", "to": {"selector": "#b"}},
+                    {"type": "drag", "x": 1, "y": 2, "to": {"ref": "e9", "x": 3, "y": 4}, "modifiers": 4},
+                    {"type": "wheel", "dy": -240}, {"type": "wheel", "dx": 0.5, "dy": 0, "x": 1, "y": 2}):
+        assert control.ask({**message, "view": added, "selector": "a"})["type"] == "done", message
+    for message, reason in (({"type": "click", "x": 1}, "an x and a y"),
+                            ({"type": "hover", "x": 1, "y": -1}, "an x and a y"),
+                            ({"type": "wheel", "dy": 1, "x": 1.5, "y": 1}, "an x and a y"),
+                            ({"type": "drag", "to": {"ref": "e9", "y": 4}}, "an x and a y"),
+                            ({"type": "click", "button": "back"}, "left, middle or right"),
+                            ({"type": "click", "clicks": 4}, "1, 2 or 3"),
+                            ({"type": "click", "clicks": True}, "1, 2 or 3"),
+                            ({"type": "click", "modifiers": 32}, "a sum of"), ({"type": "drag"}, "needs a to"),
+                            ({"type": "drag", "to": {"ref": "e9", "selector": "a"}}, "needs a to"),
+                            ({"type": "drag", "to": {"ref": "9"}}, "a ref is e"), ({"type": "wheel"}, "not 0"),
+                            ({"type": "wheel", "dy": "1"}, "at most 1000000"),
+                            ({"type": "wheel", "dy": 1000001}, "at most 1000000")):
+        refused = control.ask({**message, "view": added, "selector": "a"})
+        assert refused["type"] == "error" and reason in refused["message"], (message, refused)
     assert control.ask({"type": "history", "view": added, "delta": -1})["type"] == "done"
     assert control.ask({"type": "history", "view": added, "delta": -1})["message"] == "the history has no page 1 back"
     assert control.ask({"type": "history", "view": added})["message"] == "history needs a delta that is not 0"
@@ -3717,6 +3787,7 @@ def parse_arguments(argv):
     parser.add_argument("--no-hints", action="store_true")
     parser.add_argument("--no-eval", action="store_true")
     parser.add_argument("--no-elements", action="store_true")
+    parser.add_argument("--no-pointer", action="store_true")
     parser.add_argument("--no-downloads", action="store_true")
     parser.add_argument("--no-history", action="store_true")
     parser.add_argument("--no-source", action="store_true")

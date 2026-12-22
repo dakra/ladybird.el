@@ -279,6 +279,33 @@ try:
         assert (status, answers) == (1, []) and f'"{complaint}"' in errors and "Traceback" not in errors, errors
     assert len(sent()) == before
 
+    # What the pointer does has its fields, and the tool waits 5 seconds for its element too.
+    pointer = [{"type": "click", "selector": "a", "button": "right", "clicks": 2, "modifiers": 1, "x": 3, "y": 4},
+               {"type": "drag", "selector": "a", "to": {"ref": "e9", "x": 1, "y": 2}, "modifiers": 4},
+               {"type": "wheel", "selector": "a", "dy": -120}, {"type": "hover", "selector": "a", "x": 3, "y": 4}]
+    status, answers, errors = tool(*(json.dumps({**message, "view": view}) for message in pointer))
+    assert status == 0 and [answer["type"] for answer in answers] == ["done"] * 4, (answers, errors)
+    assert [{key: value for key, value in message.items() if key not in ("view", "request")}
+            for message in sent()[-4:]] == [{**message, "timeout": 5000} for message in pointer], sent()[-4:]
+
+    assert tool(json.dumps({"type": "reload", "view": view, "bypass_cache": True}))[0] == 0
+
+    # A field that a message does not take is not sent, nor is what is behind it.
+    before = len(sent())
+    for message, field in (({"type": "click", "selector": "a", "count": 2}, "count"),
+                           ({"type": "wait_for", "selector": "a", "x": 1, "y": 1}, "x"),
+                           ({"type": "drag", "selector": "a", "to": {"selector": "b", "button": "left"}}, "button"),
+                           ({"type": "wait_for_load", "selector": "a"}, "selector"),
+                           ({"type": "eval", "script": "1"}, "script")):
+        status, answers, errors = tool(json.dumps({**message, "view": view}), '{"type":"request_source"}')
+        assert (status, answers) == (1, []) and f'takes no "{field}"' in errors and "Traceback" not in errors, errors
+    status, answers, errors = tool(json.dumps({"type": "request_views", "view": view}))
+    assert (status, answers) == (1, []) and 'takes no "view"; it takes nothing' in errors, errors
+    assert len(sent()) == before
+    # What the tool does not know at all, the server answers.
+    status, answers, errors = tool(json.dumps({"type": "zoom", "op": "in", "view": view}))
+    assert status == 1 and "not a message for a control connection" in answers[0]["message"], (answers, errors)
+
     # An error ends the run, and what was open stays open.
     status, answers, errors = tool(json.dumps({"type": "eval", "view": view, "source": "mock.throw"}),
                                    '{"type":"close_view"}')
@@ -320,6 +347,25 @@ try:
     with open(mock, "w") as script:
         script.write(f'#!/bin/sh\nexec "{sys.executable}" -I "{os.path.join(TOOLS, "mock-server.py")}" --fps 0 "$@"\n')
     os.chmod(mock, 0o755)
+
+    # A server without "control_pointer" would do a plain click, so it gets no click with more than that.
+    old_path, old_log = os.path.join(work.name, "plain.sock"), os.path.join(work.name, "plain.log")
+    old = subprocess.Popen([mock, "--socket", old_path, "--no-pointer", "--log", old_log])
+    try:
+        wait_for(old, old_path)
+        for message, new in (({"type": "click", "button": "right"}, '"button" of a "click"'),
+                             ({"type": "click", "x": 1, "y": 1}, '"x" of a "click"'),
+                             ({"type": "hover", "x": 1, "y": 1}, '"x" of a "hover"'),
+                             ({"type": "drag", "to": {"selector": "b"}}, '"drag"'), ({"type": "wheel", "dy": 1}, '"wheel"')):
+            status, said, errors = serving(mock, "--socket", old_path, '{"type":"create_view","url":"mock://old"}',
+                                           json.dumps({**message, "selector": "a"}))
+            assert status == 1 and said.count("\n") == 0 and f"too old for the {new}: " in errors, (message, said, errors)
+        status, said, errors = serving(mock, "--socket", old_path, '{"type":"create_view","url":"mock://old"}',
+                                       '{"type":"click","selector":"a"}', '{"type":"press","key":"a","modifiers":1}')
+        assert status == 0, (said, errors)
+    finally:
+        old.kill()
+        old.wait()
 
     # A server that keeps no connection to the pages of its name gets no message, unless all pages are asked for.
     old_path, old_log = os.path.join(work.name, "old.sock"), os.path.join(work.name, "old.log")

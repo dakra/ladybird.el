@@ -103,6 +103,13 @@ and for no other.
   first, or read the `href` of the link with `eval` and `load` it.  What a page shows
   only under the pointer, as the button that deletes a row, is in the outline after a
   `hover` over the row.
+- `click` takes `"button":"right"`, `"clicks":2` and `modifiers`; `drag` moves the pointer
+  with the button pressed from one element to that of its `to`, as
+  `{"type":"drag","ref":"e4","to":{"ref":"e9"}}`; `wheel` turns the wheel over an element.
+  For a spot in a canvas, a map or a slider take a `screenshot` of the element, with
+  `"kind":"element"`, and give the pixel that you see there as `x` and `y`.  A `drag` needs
+  both places in view at the same time: `set_viewport` makes the page larger.  Look at
+  the page after it, since a page may leave a drag without an effect and without an error.
 - `fill` puts the text in a field without keys.  A field that a script of the page
   runs, as that of a date picker or an editor, may not take that: its value is gone in
   the next snapshot, or the page did not react.  Fill it again with `"keys":true`, which

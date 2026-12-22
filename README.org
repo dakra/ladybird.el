@@ -1105,10 +1105,15 @@ every answer whole.  A message that is sent again for that does again what it do
 
 A message with a =selector= or a =ref= waits for 5 seconds when it has no =timeout=, where
 the server waits for 30, so that a selector that finds nothing is an error soon: =click=,
-=fill=, =hover=, =wait_for=, a =press= in an element, and a =request_snapshot= and a
-=screenshot= of one.  A click on a link to a page that takes longer to load needs a
-=timeout=.  After an error that says that the click was made or the key was pressed,
-=wait_for_load= waits for the page: the same message again would click or press twice.
+=fill=, =hover=, =drag=, =wheel=, =wait_for=, a =press= in an element, and a
+=request_snapshot= and a =screenshot= of one.  A click on a link to a page that takes
+longer to load needs a =timeout=.  After an error that says that the click or the drag was
+made, the key was pressed or the wheel was turned, =wait_for_load= waits for the page: the
+same message again would do it twice.
+
+A field that a message does not take is an error of the tool, which sends nothing then: the
+server ignores what it does not know, and would click with the left button for a =click=
+with a misspelt =button=.
 
 The tool has the pages that were opened under its name, by the tool or by a page of
 those, and no others: it lists them alone, and a page that you opened in Emacs is an
@@ -1356,6 +1361,35 @@ as without =keys=.
 =hover= moves the pointer over an element and leaves it there, which opens a menu that
 shows while the pointer is over it; a =click= on an entry of the menu then finds it.
 
+A =click= takes ="button":"right"= or ="middle"=, ="clicks":2= for a double click or 3 for a
+triple one, and the =modifiers= of a =press=.  A right click that the page leaves to the
+browser opens no menu, also in the Emacs that shows the page.
+
+=drag= presses the button on an element, moves the pointer to the one that =to= names and
+releases it there: it moves an entry of a list, drops a card on a column, moves the thumb
+of a slider and selects text.  Both elements are in the same document, and both have to be
+in view at the same time; a larger =set_viewport= helps when they are not.  When a dialog
+opens before the release, the time is over or the page goes to another one, the press is
+cancelled and the answer is an error.
+
+=wheel= turns the wheel over an element by =dx= and =dy=, where 120 is about a notch and more
+than 0 scrolls to the right and down.  It is answered when the scrolling is over.
+
+A =click=, a =hover=, a =drag=, a =wheel= and the =to= of a =drag= take =x= and =y=, a place in the
+element, as a spot on a map or in a canvas: the pixel of a =screenshot= of that element,
+from 0, 0 at its top left.  Without them the server chooses a point of the element.  What
+covers the place is an error that names it.
+
+#+begin_src sh
+  ladybird-control.py '{"type":"click","view":3,"ref":"e7","button":"right"}' \
+                      '{"type":"drag","ref":"e4","to":{"ref":"e9"}}' \
+                      '{"type":"click","selector":"#map","x":120,"y":80}' \
+                      '{"type":"wheel","selector":"#map","dy":-240}'
+#+end_src
+
+=drag=, =wheel= and these fields need a server that lists the =control_pointer= feature, and
+the tool sends none of them to one that does not.
+
 =history= with a =delta= of -1 goes back and with 1 forward, and is answered when the page
 that this leads to is there; a step that the history does not have is an error.
 
@@ -1365,7 +1399,8 @@ and =dpr=, as for a look at a layout at the width of a phone.  The answer has th
 that the page took.  That goes for a page that Emacs does not show: the size of one in
 a window is that of the window, and the message is an error.
 
-These four need a server that lists the =control_input= feature.
+=press=, =hover=, =history= and =set_viewport= need a server that lists the =control_input=
+feature.
 
 A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
 about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one
@@ -1374,8 +1409,8 @@ the click would have: for the script behind the dialog and the page it leads to.
 
 Once the dialog has been open for 300 ms, a message that needs the page to run a script
 or to draw is an error, which says that a dialog holds the page up: =eval=, =click=, =fill=,
-=press=, =hover=, =wait_for=, =request_snapshot=, and a =screenshot= of a hidden page, of a =full=
-page or of an element.  A script
+=press=, =hover=, =drag=, =wheel=, =wait_for=, =request_snapshot=, and a =screenshot= of a hidden
+page, of a =full= page or of an element.  A script
 of an =eval= that opens a dialog itself is such an error too; it goes on when the dialog is
 answered, and its value is lost.  =request_source= and =request_selection= are answered.
 With a server that does not list the =answer_state= feature, =eval=, =click=, =fill= and

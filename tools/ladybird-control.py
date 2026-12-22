@@ -88,7 +88,8 @@ that takes longer than the message waits is an error that names it: it goes
 on, so do not click again.  A server that was not started with --start-server
 saves the file where its user has downloads saved.
 
-Messages ("view" may be left out for the view of the answer before):
+Messages ("view" may be left out for the view of the answer before; a field
+that a message does not take is an error, and nothing is sent):
 
   {"type":"request_views"}                    the pages, each with the
                                               "opener" whose page opened it
@@ -139,7 +140,16 @@ Messages ("view" may be left out for the view of the answer before):
                                               when it was not done by then.
                                               "opened" has the views of the
                                               pages that it opened in new tabs,
-                                              "popup_blocked" why it could not
+                                              "popup_blocked" why it could not.
+                                              "button":"right" or "middle" for
+                                              another button, "clicks":2 for a
+                                              double click, "modifiers":N as for
+                                              a "press", and "x" and "y" for a
+                                              place in the element: a pixel of
+                                              its "screenshot", from 0, 0 at the
+                                              top left.  No menu opens for a
+                                              right click that the page leaves
+                                              alone
   {"type":"fill","selector":CSS,"text":TEXT}  put TEXT in a field in place of
                                               what it holds, or choose the
                                               option of a select that TEXT
@@ -165,7 +175,24 @@ Messages ("view" may be left out for the view of the answer before):
                                               "modifiers":N for 1 shift, 2
                                               control, 4 alt, 8 super, added
                                               up.  Answered as a click is
-  {"type":"hover","selector":CSS}             move the pointer over an element
+  {"type":"hover","selector":CSS}             move the pointer over an element;
+                                              "x" and "y" as for a click
+  {"type":"drag","selector":CSS,"to":{"selector":CSS}}
+                                              press the button on the element,
+                                              move the pointer to that of "to",
+                                              which is in the same document, and
+                                              release it there.  Both take a
+                                              "ref" too, and "x" and "y" as for
+                                              a click; "modifiers":N are held
+                                              meanwhile.  The two places have to
+                                              be in view at the same time.
+                                              Answered as a click is
+  {"type":"wheel","selector":CSS,"dy":N}      turn the wheel over an element: 120
+                                              is about a notch, more than 0
+                                              scrolls down, and "dx" to the
+                                              right; "x", "y" and "modifiers" as
+                                              for a click.  Answered when the
+                                              scrolling is over
   {"type":"history","delta":N}                -1 goes back, 1 forward; answered
                                               when that page has loaded
   {"type":"set_viewport","width":W,"height":H}
@@ -243,9 +270,9 @@ The messages that wait take a "timeout" in milliseconds.  Without one, a
 message with a "selector" or a "ref" waits for 5000, so that a selector that
 finds nothing costs 5 seconds at most, and the others for 30000.  A click on a
 link to a page that takes longer to load needs a "timeout".  After an error
-that says that the click was made, the field was filled, the text was typed or
-the key was pressed, "wait_for_load" waits for the page: the same message again
-would do it twice.
+that says that the click or the drag was made, the field was filled, the text
+was typed, the key was pressed or the wheel was turned, "wait_for_load" waits
+for the page: the same message again would do it twice.
 
   ladybird-control.py '{"type":"create_view","url":"https://example.org"}' \\
       '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}'
@@ -287,12 +314,55 @@ import ladybird_protocol as proto  # noqa: E402
 
 WITHOUT_VIEW = {"request_views", "request_downloads", "create_view", "request_browsing_history", "shut_down"}
 # With a selector or a ref these wait for an element, which a wrong one never finds.
-WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "wait_for", "request_snapshot", "screenshot"}
+WAIT_FOR_AN_ELEMENT = {"click", "fill", "press", "hover", "drag", "wheel", "wait_for", "request_snapshot", "screenshot"}
 ELEMENT_TIMEOUT = 5000
 STRING_LIMIT = 2000
 LIST_LIMIT = 100
 REQUEST_STRING_LIMIT = 200
 REQUEST_FIELDS = {"id", "method", "url", "initiator", "status", "size", "error", "pending"}
+# What the messages take beside "type", "view" and "request".  The server ignores what it does not know.
+ELEMENT_FIELDS = {"selector", "ref", "timeout"}
+PLACE_FIELDS = {"x", "y"}
+FIELDS = {
+    "request_views": set(),
+    "request_downloads": set(),
+    "create_view": {"url", "width", "height", "dpr", "private"},
+    "close_view": set(),
+    "load": {"url"},
+    "load_html": {"html"},
+    "reload": {"bypass_cache"},
+    "stop": set(),
+    "wait_for_load": {"timeout"},
+    "request_snapshot": ELEMENT_FIELDS | {"limit", "offset", "match"},
+    "wait_for": ELEMENT_FIELDS,
+    "click": ELEMENT_FIELDS | PLACE_FIELDS | {"button", "clicks", "modifiers"},
+    "fill": ELEMENT_FIELDS | {"text", "keys"},
+    "press": ELEMENT_FIELDS | {"key", "modifiers"},
+    "hover": ELEMENT_FIELDS | PLACE_FIELDS,
+    "drag": ELEMENT_FIELDS | PLACE_FIELDS | {"to", "modifiers"},
+    "wheel": ELEMENT_FIELDS | PLACE_FIELDS | {"dx", "dy", "modifiers"},
+    "history": {"delta", "timeout"},
+    "set_viewport": {"width", "height", "dpr"},
+    "eval": {"source", "args", "print", "timeout"},
+    "request_source": {"timeout"},
+    "request_console": {"since", "limit"},
+    "request_network": {"id", "since", "limit", "match", "initiator", "failed"},
+    "request_selection": set(),
+    "screenshot": ELEMENT_FIELDS | {"kind", "path"},
+    "dialog_closed": {"id", "accepted", "text", "timeout"},
+    "file_picker_closed": {"id", "paths", "timeout"},
+    "select_closed": {"id", "item", "timeout"},
+    "color_picker_closed": {"id", "color", "timeout"},
+    "date_picker_closed": {"id", "value", "timeout"},
+    "permission_closed": {"id", "outcome", "timeout"},
+    "external_url_closed": {"id", "open", "timeout"},
+    "request_browsing_history": {"limit"},
+    "shut_down": set(),
+}
+# What needs a server with "control_pointer": these messages, and these fields of others.  One without it would do a
+# plain click for a click with them.
+POINTER_MESSAGES = {"drag", "wheel"}
+POINTER_FIELDS = {"click": PLACE_FIELDS | {"button", "clicks", "modifiers"}, "hover": PLACE_FIELDS}
 # The fields of a message that the server does not know: the tool searches the answer for what they ask for.
 SEARCH_FIELDS = {"request_snapshot": {"match"}, "request_network": {"match", "initiator", "failed"}}
 # How much of what a search finds is printed without a "limit", and the limit that has all there is to search: the
@@ -304,6 +374,25 @@ VIEW_FIELDS_IF_SET = {"opener", "pickers", "downloads", "load_error", "private"}
 # The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
 SERVER_VERSION = "0.2.0"
 SERVER_RELEASES = "https://github.com/dakra/zweipunkt/releases/download"
+
+
+def check_fields(message, welcome):
+    """End the program when MESSAGE has a field that it does not take, or one that the server with WELCOME ignores."""
+    kind = message.get("type")
+    if not isinstance(kind, str) or kind not in FIELDS:
+        return
+    takes = FIELDS[kind] | {"type", "request"} | (set() if kind in WITHOUT_VIEW else {"view"})
+    if unknown := message.keys() - takes:
+        sys.exit(f'ladybird-control.py: a "{kind}" takes no "{min(unknown)}"; it takes '
+                 + (", ".join(f'"{field}"' for field in sorted(FIELDS[kind])) or "nothing"))
+    to = message.get("to")
+    if isinstance(to, dict) and (unknown := to.keys() - PLACE_FIELDS - {"selector", "ref"}):
+        sys.exit(f'ladybird-control.py: the "to" of a "drag" takes no "{min(unknown)}"; '
+                 'it takes "ref", "selector", "x", "y"')
+    new = {kind} if kind in POINTER_MESSAGES else message.keys() & POINTER_FIELDS.get(kind, set())
+    if new and "control_pointer" not in welcome.get("features", ()):
+        what = f'"{kind}"' if kind in new else f'"{min(new)}" of a "{kind}"'
+        sys.exit(f"ladybird-control.py: the server is too old for the {what}: {welcome.get('server')}")
 
 
 def search_of(message):
@@ -726,6 +815,7 @@ def main():
         if not isinstance(message, dict):
             sys.exit(f"ladybird-control.py: not an object: {text.strip()}")
         kind = message.get("type")
+        check_fields(message, connection.welcome)
         if kind not in WITHOUT_VIEW:
             if view is not None:
                 message.setdefault("view", view)

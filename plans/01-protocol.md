@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -571,15 +571,17 @@ of a snapshot names (§6.9). A server that implements them lists `"elements"` in
 | Client → server | Fields | Meaning |
 | --- | --- | --- |
 | `wait_for` | `view`, `request`, `selector` or `ref`, `timeout` (optional, as in §6.2) | Wait until an element shows |
-| `click` | as `wait_for` | Click it |
+| `click` | as `wait_for`, and with `"control_pointer"` (§2) `x`, `y`, `button`, `clicks` and `modifiers` (optional, below) | Click it |
 | `fill` | as `wait_for`, and `text`; `keys` (optional) | Put `text` in it in place of what it holds: a text field, or a `select`, of which only the option `text` names is then selected, or an `input` whose value a user picks, of which `text` is then the value. With `"keys":true` and `"fill_keys"` (§2) the text of a text field is typed with keys |
 | `press` | `view`, `request`, `key`, `modifiers` (optional, as in §5), `selector` or `ref` (optional), `timeout` (optional) | With `"control_input"` (§2): press a key, in the element when the message names one and else where the focus is |
-| `hover` | as `wait_for` | With `"control_input"`: move the pointer over it |
+| `hover` | as `wait_for`, and with `"control_pointer"` `x` and `y` (optional, below) | With `"control_input"`: move the pointer over it |
+| `drag` | as `wait_for`, `to`: `{selector or ref, x, y}`, and `x`, `y` and `modifiers` (optional, below) | With `"control_pointer"`: press the left button on it, move the pointer to the element of `to` and release the button there |
+| `wheel` | as `wait_for`, `dx`, `dy`, and `x`, `y` and `modifiers` (optional, below) | With `"control_pointer"`: turn the wheel over it |
 | `screenshot` | `view`, `request`, `kind` `"element"`, `selector` or `ref`, `path` (optional), `timeout` (optional) | Save a PNG of it and answer `screenshot_saved` (§6); `timeout` is the time to find it |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `done` | `view`, `request`, `settled` (only when false) | The `wait_for`, `click`, `fill`, `press` or `hover` with this `request` is done. `"settled":false`: the page was not done with what the input began (below) |
+| `done` | `view`, `request`, `settled` (only when false) | The `wait_for`, `click`, `fill`, `press`, `hover`, `drag` or `wheel` with this `request` is done. `"settled":false`: the page was not done with what the input began (below) |
 
 ```json
 {"type":"fill","view":1,"request":9,"selector":"input[name=q]","text":"ladybird"}
@@ -766,10 +768,71 @@ Rules:
   moves there, and `:hover` matches the element until the pointer moves again, with a
   `hover`, a `click` or a `mouse` message. Its `done` comes when the handlers of the page
   have run, and waits for nothing that they begin.
+- With `"control_pointer"` (§2) `x` and `y` name a place in the element of a `click`, a
+  `hover`, a `drag` or a `wheel`, and in that of the `to` of a `drag`: a pixel of the
+  picture that a `screenshot` of the element is, counted from 0, 0 at its top left. So a
+  place that is seen in the picture is the one that is meant, at any `dpr` and zoom of
+  the view. In a frame of another site that does not begin at a whole pixel, the pointer
+  can be one pixel to the left of the place or above it. It goes to no other place. The
+  place is scrolled into view when it is out of it, and while it is outside of the
+  picture, or a click there would hit neither the element nor something in it, the
+  server looks on; the `error` says how large the picture is, or what covers the place.
+  One of the two without the other, and one that is not an integer from 0 on, are an
+  `error` at once. Without them the server chooses a point of the element.
+- With `"control_pointer"` a `click` takes `button`, which is `"left"` when it is left
+  out, `"middle"` or `"right"`; `clicks`, 1 when it is left out, 2 or 3; and `modifiers`
+  (§5), which are held during the click and give the page no key events. Any other value
+  is an `error` at once. With `clicks` the page gets that many presses and releases, as
+  of a user who clicks quickly, and a `dblclick` with the second. Each is delivered only
+  while the hit test lands on the element. When a later one does not, as when the first
+  closed what it was on, those that are left are dropped, nothing is clicked again, and
+  the `error` says how many clicks were made, as does that of a `timeout`. When one
+  opens a dialog (§7), those that are left are not made, and the answer is that of a
+  `click` that opens a dialog.
+- What the browser does with such a click by itself is as for a user, but for two things.
+  When the page leaves a right click to the browser, or one with ctrl on macOS, no menu
+  opens: the client is sent no `context_menu` (§7) for it. And a middle click where there
+  is no link does not begin to scroll the page. A click that opens a link in a new tab,
+  with the middle button or a modifier, has the view in `opened` (§6.7).
+- `drag` looks for both elements, and presses the button once it can act on both. The
+  one of `to` is looked for in the document of the first and in its shadow trees: a
+  `ref` of another document is an `error` at once, and a selector that matches nothing
+  there is looked for again, as any other. The two points have to be in view at the same
+  time: when no scrolling does that, the `error` says so, and a larger viewport helps.
+  The press is delivered only while the hit test lands on the first element, and else
+  the server looks again, as for a `click`. Once the page has had the press there is no
+  second try. The pointer goes in several steps straight to the point that the second
+  element had before the press, and the page has handled each step before the next one
+  comes. The last two are at that point, so that an element that took a `dragenter` gets
+  a `dragover` too. Then the button is released, whatever is at that point by then,
+  since many pages put what is dragged under the pointer or make room for it. In a frame
+  of another site, something of the page around it that is over that point is an
+  `error`, and the press is cancelled.
+- A `drag` does what that of a user does: the page gets the pointer and mouse events,
+  and from a `draggable` element, a link or an image on those of HTML drag and drop, an
+  input for a range moves its thumb, and text is selected. `modifiers` (§5) are held
+  from the press to the release. When `timeout` is over, or the page goes to another
+  document, while the button is pressed, the press is cancelled, so that none stays
+  pressed: the page gets a `pointercancel`, or the `dragend` of a drag and drop, and the
+  `error` says that the drag was not over. A dialog (§7) that opens while the button is
+  pressed does the same once it has held the page up for 300 ms (§6.7). One that the
+  release opens is answered as one that a `click` opens.
+- `wheel` is one turn of a mouse wheel over the element, with `dx` and `dy` as in §5, of
+  which one can be left out; both 0 is an `error` at once. The page gets a `wheel` event,
+  and when it does not cancel that, what is under the pointer scrolls, or with the
+  modifier for it the zoom of the view changes.
+- The `done` of a `drag` and of a `wheel` comes as that of a `click`: when the page has
+  handled the release, or the `wheel` event and the scrolling that this began is over,
+  and what it began in the view has ended. What this section and §6.7 say of a `click`
+  and a dialog, a load, a window or a download holds for both. When `timeout` is over
+  after that, the `error` says that the drag, or the turn of the wheel, was made.
+- A server without `"control_pointer"` ignores the fields that it does not know (§1): it
+  answers a `click` with `button` or `x` by a plain click in the element. So a client
+  sends them only to a server that lists the name.
 - Nothing is done to the page while one of its scripts waits: in a dialog (§7), of this
   page or of another in the same process, or for a synchronous `XMLHttpRequest`.
 - A page in a hidden view is acted on too. That of a view without an owner (§6.7)
-  renders only while its `screenshot` is taken (§6).
+  renders only while its `screenshot` is taken (§6) and during a `drag` or a `wheel`.
 
 ### 6.4 Downloads
 
@@ -913,7 +976,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -931,7 +994,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `create_view` (§3) | `view_created`, which has the URL that the view loads as `url`, and `loading` true when that began a load |
 | `close_view`, `load`, `load_html`, `reload`, `stop` (§3, §6) | `done` `{view, request}` once the server has done it, for a `load` once the load has begun |
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
-| `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_network` (§6.10), `request_browsing_history` (§6.5) | as for the client, but for a dialog in the way (below) |
+| `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_network` (§6.10), `request_browsing_history` (§6.5), and with `"control_pointer"` (§2) `drag` and `wheel` (§6.3) | as for the client, but for a dialog in the way (below) |
 | `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 | `select_closed`, `file_picker_closed`, `color_picker_closed`, `date_picker_closed`, `permission_closed`, `external_url_closed` (§7), with `"control_pickers"` (§2) and with `timeout` (optional, as in §6.2) | `done` once the page has taken the answer and has loaded what that led to (below). An `error` at once, which leaves open what the page asks, when the page asks nothing of that kind with the `id`, when `timeout` is not a number, and for a `file_picker_closed` with a path that cannot be read |
@@ -1463,7 +1526,7 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 end the connection.
 
 `create_view`, `request_selection`, `request_source`, `screenshot`, `eval`, `complete`,
-`click`, `fill`, `wait_for`, `wait_for_load`, `request_views` and
+`click`, `fill`, `drag`, `wheel`, `wait_for`, `wait_for_load`, `request_views` and
 `request_browsing_history` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
 `error`, and the answer carries the `request`. The answers of a view that closes come
 before its `view_closed`. A connection that ends takes the answers still to come with it:
