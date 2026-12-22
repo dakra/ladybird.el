@@ -556,8 +556,7 @@ def in_frames(name):
     assert ["contextmenu", "a", 70, 20] in got and ["dblclick", "a", 3, 4] in got, got
     page.done("drag", selector="#a", x=70, y=20, to={"selector": "#z", "x": 9, "y": 8})
     got = [event for event in page.value("got.splice(0)") if event[0] in ("mousedown", "mouseup")]
-    # NB: The engine gives a page no mouseup in a frame of its own site in one of another (ladybird-o8t).
-    assert got == [["mousedown", "a", 70, 20], ["mouseup", "z", 9, 8]][:1 if name == "/nested" else 2], (name, got)
+    assert got == [["mousedown", "a", 70, 20], ["mouseup", "z", 9, 8]], (name, got)
     page.done("wheel", selector="#a", dy=240)
     got = page.value("got.splice(0)")
     assert "wheel" in [event[0] for event in got], got
