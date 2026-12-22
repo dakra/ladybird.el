@@ -108,14 +108,20 @@ assert not [url for url in urls if url in (f"{site}/private", f"{site}/opened")]
 # has a new one.
 assert control.ask({"type": "load", "view": private, "url": f"{site}/private.bin"})["type"] == "done"
 until(lambda: downloads().get("private.bin", {}).get("status") == "in_progress", downloads)
+saved = downloads()["private.bin"]["path"]
 for view in (window, private):
     assert control.ask({"type": "close_view", "view": view})["type"] == "done"
+# NB: The processes of the pages end after their views, and the session is to outlast them too.
+time.sleep(2)
 later = opened(f"{site}/later", True)
 assert cookies(later) == ["who=private", "who=private"], cookies(later)
 assert control.ask({"type": "close_view", "view": later})["type"] == "done"
+time.sleep(2)
+assert downloads()["private.bin"]["status"] == "in_progress", downloads()
 release.set()
 # NB: The session forgets its downloads as it ends.
 until(lambda: "private.bin" not in downloads(), downloads)
+assert os.path.getsize(saved) == 2048, saved
 again = opened(f"{site}/again", True)
 assert cookies(again) == ["", ""], cookies(again)
 assert cookies(normal) == ["who=normal", "who=normal"], cookies(normal)
