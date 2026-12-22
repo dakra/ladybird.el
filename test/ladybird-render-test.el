@@ -3025,6 +3025,77 @@ Buffers of files in `dir' are killed afterwards."
                    '("ladybird: screenshot saved on test as /tmp/shot.png"
                      "ladybird: test: bad URL")))))
 
+;;; Dark pages
+
+(ert-deftest ladybird-render-test-color-scheme ()
+  "A server learns the scheme before a view is made, and each new one."
+  (let ((mode 'dark)
+        (features '((features . ["color_scheme"]))))
+    (cl-letf* ((frame-parameter (symbol-function 'frame-parameter))
+               ((symbol-function 'frame-parameter)
+                (lambda (frame parameter)
+                  (if (eq parameter 'background-mode)
+                      mode
+                    (funcall frame-parameter frame parameter))))
+               (schemes (lambda ()
+                          (prog1 (mapcar (lambda (message)
+                                           (alist-get 'color_scheme message))
+                                         (ladybird-test-sent "set_color_scheme"))
+                            (setq ladybird-test-sent nil)))))
+      (ladybird-render-test-with-view
+        ;; The server of `conn' does not know the message.
+        (ladybird--send-color-schemes)
+        (should-not (ladybird-test-sent))
+        (setf (ladybird--conn-state conn) 'hello)
+        (ladybird-test-receive conn (append (ladybird-test-welcome) features))
+        (should (equal (mapcar (lambda (message) (alist-get 'type message))
+                               (seq-take (ladybird-test-sent) 2))
+                       '("set_color_scheme" "create_view")))
+        (should (equal (funcall schemes) '("dark")))
+        (setq mode 'light)
+        (dolist (hook '(enable-theme-functions disable-theme-functions
+                        after-make-frame-functions))
+          (should (memq #'ladybird--theme-changed (symbol-value hook))))
+        (let ((timer (ladybird--theme-changed 'some-theme)))
+          (should-not (funcall schemes))
+          (ladybird-test-run-timer timer))
+        (should (equal (funcall schemes) '("light")))
+        ;; One that is not connected is told with its next welcome.
+        (setf (ladybird--conn-state conn) 'redialing)
+        (ladybird--send-color-schemes)
+        (should-not (funcall schemes))))))
+
+(ert-deftest ladybird-render-test-toggle-force-dark ()
+  (ladybird-render-test-with-view
+    (should-error (ladybird-toggle-force-dark) :type 'user-error)
+    (should-not (ladybird-test-sent))
+    (push '(features . ["force_dark"]) (ladybird--conn-server-info conn))
+    (pcase-dolist
+        (`(,this-site ,scope ,answer ,text)
+         '((nil "all" ((all . t) (host . "example.org")) "force dark mode on")
+           (nil "all" ((all . :false) (site . t) (host . "example.org"))
+                "force dark mode off, but on for example.org")
+           (nil "all" ((all . t) (site . :false) (host . "example.org"))
+                "force dark mode on, but off for example.org")
+           (nil "all" ((all . t) (site . t) (host . "example.org"))
+                "force dark mode on")
+           ((4) "site" ((all . t) (site . :false) (host . "example.org"))
+            "force dark mode off for example.org")
+           ((4) "site" ((all . t) (host . "example.org"))
+            "force dark mode on for example.org")
+           ((4) "site" ((type . "error") (message . "the page has no site"))
+            "the page has no site")))
+      (setq ladybird-test-sent nil)
+      (ladybird-toggle-force-dark this-site)
+      (let ((sent (car (ladybird-test-sent "toggle_force_dark"))))
+        (should (equal (alist-get 'scope sent) scope))
+        (should (equal (alist-get 'view sent) 1))
+        (should (equal (ladybird-render-test-messages
+                        (ladybird-test-receive
+                         conn `(,@answer (type . "force_dark") (view . 1)
+                                (request . ,(alist-get 'request sent)))))
+                       (list (concat "ladybird: " text))))))))
+
 ;;; D1: navigation
 
 (ert-deftest ladybird-render-test-navigation ()

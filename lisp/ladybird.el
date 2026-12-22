@@ -906,6 +906,25 @@ If BUFFER was killed meanwhile, CONN closes unless something else uses it."
   (ladybird--rename)
   (force-mode-line-update))
 
+(defun ladybird--send-color-scheme (conn)
+  "Tell the server on CONN whether the selected frame is light or dark."
+  (when (and (ladybird--ready-p conn) (ladybird--feature-p conn "color_scheme"))
+    (ladybird--send
+     conn `((type . "set_color_scheme")
+            (color_scheme . ,(if (eq (frame-parameter nil 'background-mode) 'dark)
+                                 "dark"
+                               "light"))))))
+
+(defun ladybird--send-color-schemes ()
+  "Tell every server whether the selected frame is light or dark."
+  (mapc #'ladybird--send-color-scheme ladybird--conns))
+
+(defun ladybird--theme-changed (_theme-or-frame)
+  "Tell the servers of the theme once the command that changes it is done.
+A command can disable one theme before it enables another.  A new frame
+counts too: the one of a daemon without others has no theme's colours."
+  (run-at-time 0 nil #'ladybird--send-color-schemes))
+
 (defun ladybird--on-welcome (conn msg)
   "Line the page buffers of CONN up with the views in the welcome MSG.
 A listed view keeps its buffer, stays without one when it had none
@@ -936,6 +955,7 @@ a page buffer by that lingers, see `ladybird--linger', unless
     (setf (ladybird--conn-creating conn) nil
           (ladybird--conn-closing conn) nil
           (ladybird--conn-kept conn) kept)
+    (ladybird--send-color-scheme conn)
     (seq-doseq (view (alist-get 'views msg))
       (when (memq (alist-get 'view view) closing)
         (ladybird--close-view conn (alist-get 'view view))))
@@ -1975,6 +1995,7 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "=" #'ladybird-zoom-in)
     (define-key map "-" #'ladybird-zoom-out)
     (define-key map "0" #'ladybird-zoom-reset)
+    (define-key map "D" #'ladybird-toggle-force-dark)
     (define-key map "w" #'ladybird-copy-url)
     (define-key map "c" #'ladybird-new-buffer)
     (define-key map "S" #'ladybird-screenshot)
@@ -2231,6 +2252,9 @@ prefix argument only this buffer."
   ;; buffer it shows now.
   (add-hook 'window-buffer-change-functions #'ladybird--window-buffer-changed)
   (add-hook 'delete-frame-functions #'ladybird--schedule-update)
+  (add-hook 'enable-theme-functions #'ladybird--theme-changed)
+  (add-hook 'disable-theme-functions #'ladybird--theme-changed)
+  (add-hook 'after-make-frame-functions #'ladybird--theme-changed)
   (ladybird--follow-frame-visibility)
   (add-hook 'window-selection-change-functions #'ladybird--selection-changed
             nil t)
@@ -3219,6 +3243,34 @@ Interactively BYPASS-CACHE is the prefix argument."
   (interactive nil ladybird-mode)
   (ladybird--check-view)
   (ladybird--send-view "zoom" '(op . "reset")))
+
+(defun ladybird-toggle-force-dark (&optional this-site)
+  "Switch whether the server darkens pages that have no dark design.
+It does that on all sites but those with a setting of their own; with
+THIS-SITE, interactively the prefix argument, switch it for the site of
+the page alone.  The server keeps the settings, see `about:settings'."
+  (interactive "P" ladybird-mode)
+  (ladybird--check-view)
+  (unless (ladybird--feature-p ladybird--conn "force_dark")
+    (user-error "The server on %s cannot switch force dark mode"
+                (ladybird--conn-name ladybird--conn)))
+  (ladybird--request
+   ladybird--conn "toggle_force_dark"
+   `((view . ,ladybird--view) (scope . ,(if this-site "site" "all")))
+   (lambda (answer)
+     (let ((all (if (alist-get 'all answer) "on" "off"))
+           (site (and (assq 'site answer)
+                      (if (alist-get 'site answer) "on" "off")))
+           (host (alist-get 'host answer)))
+       (message "ladybird: %s"
+                (cond
+                 ((equal (alist-get 'type answer) "error")
+                  (alist-get 'message answer))
+                 (this-site
+                  (format "force dark mode %s for %s" (or site all) host))
+                 ((and site (not (equal site all)))
+                  (format "force dark mode %s, but %s for %s" all site host))
+                 (t (format "force dark mode %s" all))))))))
 
 (defun ladybird-copy-url ()
   "Copy the page's URL to the kill ring."
@@ -5119,6 +5171,9 @@ is a `user-error'."
   (dolist (entry '((post-command-hook . ladybird--after-command)
                    (window-buffer-change-functions . ladybird--window-buffer-changed)
                    (delete-frame-functions . ladybird--schedule-update)
+                   (enable-theme-functions . ladybird--theme-changed)
+                   (disable-theme-functions . ladybird--theme-changed)
+                   (after-make-frame-functions . ladybird--theme-changed)
                    (pre-command-hook . ladybird--hint-pre-command)
                    (minibuffer-setup-hook . ladybird--hint-minibuffer)))
     (remove-hook (car entry) (cdr entry)))

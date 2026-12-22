@@ -722,6 +722,7 @@ shows =:Page= or =:Command=; a click on it switches.
 | =DEL=, =S-SPC=, =<prior>=, =M-v= | scroll a page up                              |
 | =<=, =>=, =M-<=, =M->=         | top, bottom                                     |
 | =+=, ===, =-=, =0=             | zoom in, in, out, reset                         |
+| =D=                            | force dark mode on or off, see [[*Dark pages]]      |
 | =o=                            | =ladybird-follow-hint=                            |
 | =w=                            | copy the page's URL                             |
 | =c=                            | the same URL in a new buffer                    |
@@ -839,6 +840,29 @@ history.  The pages you opened on the server get buffers then, as with
 =M-x ladybird-connect=, also when the prompt is quit; a connection that no page then uses
 closes again.  A host that cannot be reached is an error before the prompt, with what the
 echo area said about it.
+
+* Dark pages
+
+Websites that have a dark design show it while Emacs has a dark theme or force dark mode
+is on, and their light one otherwise.  Open pages follow when the theme changes.  What
+counts is whether the background of the selected frame is dark, as the frame parameter
+=background-mode= says.  This is what "System" means in =about:settings=, under
+Appearance; "Light" and "Dark" there hold whatever the theme is.  "Websites" is the
+setting for websites; while it is "System", "Appearance", the one for the browser's own
+pages, goes for them too.  The server keeps the last theme it was told of when Emacs
+disconnects, and pages that programs open on it (see [[*Pages for agents and shell
+scripts]]) follow as well.
+
+=D= in command mode, =M-x ladybird-toggle-force-dark=, switches force dark mode, in
+which the server tells every page that you prefer dark, whatever the theme and the
+settings above say, and darkens the pages that have no dark design.  With a prefix
+argument, =C-u D=, it does so for the site of the page alone, which then keeps its own
+setting when =D= switches that of all sites; switched back to what holds for all, the
+site follows them again.  The server keeps both in the profile, but forgets what a
+private page set for its site.
+
+Both need a server that lists the =color_scheme= and =force_dark= features; on one without
+them "System" is light.
 
 * Screenshots
 

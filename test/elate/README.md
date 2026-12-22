@@ -126,6 +126,7 @@ places, and `ladybird-live-color` reads a pixel through the module's test access
 | `live-dialogs` | alert, confirm, prompt, beforeunload, select, file, colour, date, a granted permission |
 | `live-permission` | a stray key, dismissal and refusal of a permission; geolocation |
 | `live-crash` | a prompt withdrawn by a crash, the crash message, the page coming back |
+| `live-dark` | pages that follow a dark and a light theme of Emacs, `D` and `C-u D` for force dark mode |
 | `live-find` | counting, stepping, case, the selection left by `C-g` |
 | `live-hints` | the list and its labels in the frames, cancelling, a button, a text field from command mode with user activation, a checkbox that takes the focus from it and brings command mode back, a link |
 | `live-viewport` | split, frame resize, a growing minibuffer, visibility, focus |

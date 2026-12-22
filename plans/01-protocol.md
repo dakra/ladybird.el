@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -178,6 +178,17 @@ is reduced, as for the limit of one view); a `create_view` when nothing is left 
 answered with `error`. `max_views` is at least 1. The ids the server puts on its
 requests (dialogs, pickers, permissions) are unique across its views.
 
+`set_color_scheme` tells the server whether the client looks light or dark, which is
+what the value "System" in the server's settings (`about:settings`, Appearance) then
+means: for websites, whose `prefers-color-scheme` it is, and for the browser's own
+pages. It holds for all views, those of programs too (§6.7), and for those made later,
+until the client sends another; it stays when the client goes away, and a server that no
+client has told is light. A setting "Light" or "Dark" wins over it, and so do the
+`color_scheme` of `set_media_features` for its view (§6.7) and force dark mode (§6).
+Pages that are open change without a reload. A client sends it after `welcome`, before
+it creates a view, so that no page loads with the other scheme first, and again when its
+appearance changes.
+
 A server keeps running without views: on a socket until it is stopped, on standard
 input and output until the client disconnects.
 
@@ -188,6 +199,7 @@ input and output until the client disconnects.
 | `set_viewport` | `view`, `width`, `height`, `dpr` | Device pixels. Server resizes the view; the next frame has the new size and the `full` flag. The server clamps each dimension to 16000 and the area to 64 000 000 pixels (reducing the height); a `dpr` outside 0.25–8 is answered with `error` and changes nothing |
 | `set_visibility` | `view`, `visible` | Maps to `set_system_visibility_state`, except for a view with an owner (§6.7); a hidden view sends no frames |
 | `set_focus` | `view`, `focused` | Maps to `set_has_system_focus` |
+| `set_color_scheme`, with `"color_scheme"` (§2) | `color_scheme` (`"light"` or `"dark"`) | The appearance of the client, for all views (above). Not answered, but with an `error` when the value is another |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
@@ -395,6 +407,7 @@ Commands are not ordered after input events still on their way to the page: a
 | `stop` | `view` | `stop_loading()` |
 | `history` | `view`, `delta`, and with `"control_input"` (§2) `request` and `timeout` (optional, as in §6.2) | `traverse_the_history_by_delta()`; −1 back, +1 forward. With a `request` it is answered: `done` when the step is made and the page that it leads to has loaded, as after a `click` (§6.3), and an `error` at once for a `delta` of 0 and for a step that the history does not have when the message comes |
 | `zoom` | `view`, `op`: `"in"`, `"out"`, `"reset"` | |
+| `toggle_force_dark`, with `"force_dark"` (§2) | `view`, `request`, `scope`: `"all"`, `"site"` | Switches force dark mode, and answers `force_dark` (below) |
 | `find` | `view`, `query`, `case_sensitive` | `find_in_page()`, which shows every match; `query` empty ends the search |
 | `find_step` | `view`, `direction`: `"next"`, `"previous"` | |
 | `edit` | `view`, `op`: `"select_all"`, `"cut"`, `"undo"`, `"redo"` | `cut` makes the server send `clipboard` with the cut text |
@@ -415,6 +428,18 @@ Commands are not ordered after input events still on their way to the page: a
 | `clipboard` | `view`, `text` | The page put text on the clipboard (cut, copy, `navigator.clipboard`); the client adds it to the kill ring |
 | `console` | `view`, `level`, `text` | Page console output, when enabled. `text` has the arguments with spaces between them, a string as it is and another value as `print` (§6.2) gives it, cut at 8192 UTF-16 code units with ` ...` after them. Output from before `set_console` turned it on, which the page process kept, comes first; with `"console_messages"` (§6.8) it is what the server kept of the view and has sent to no client, and what comes while no client is connected goes to the next one after its `welcome` |
 | `error` | `view`, `message`, `request` (when it answers a message that has one) | A command failed (bad URL, unknown view, unsupported in v1). With a `request` it is the answer to that message (§8), otherwise informational |
+| `force_dark` | `view`, `request`, `all`, `site`, `host` | Answer to `toggle_force_dark`: what holds now. `all` is the setting for all sites, `site` that of the page's own site, left out when it has none, and `host` the site, empty for a page without one |
+
+In force dark mode the server tells every page that the user prefers dark, and darkens
+the picture of those that have no dark design. `toggle_force_dark` changes the settings
+that `about:settings` shows as "Force dark mode", so they are kept in the profile and
+hold for every view; pages that are open follow without a reload. With the scope `"all"`
+it switches the setting for all sites, and a site with a setting of its own keeps that.
+With `"site"` it gives the site of the page the other of what holds for the page now, or
+takes its own setting away when that comes to the same; for a page without a site, as
+`about:blank` or a local file, it is an `error`. A private view (§3) has settings of its
+own for sites, which are not kept, over those of the profile. It is a message for the
+client alone, not for a control connection (§6.7).
 
 ### 6.1 Hints
 
@@ -976,7 +1001,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,

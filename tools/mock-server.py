@@ -227,6 +227,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ladybird_protocol as lp  # noqa: E402
@@ -622,6 +623,9 @@ class Server:
         self.args = args
         self.selector = selectors.DefaultSelector()
         self.views = {}
+        # Whether pages are forced dark, and what holds for the sites with a setting of their own.
+        self.force_dark = False
+        self.force_dark_per_host = {}
         # The cookies of the server and, under True, those of its private session.
         self.cookies = {False: {}, True: {}}
         self.next_view = 1
@@ -867,7 +871,9 @@ class Server:
                                              ("network_documents", self.args.no_control),
                                              ("control_media_features", self.args.no_control),
                                              ("control_cookies", self.args.no_control
-                                              or not self.args.server_control_cookies))
+                                              or not self.args.server_control_cookies),
+                                             ("color_scheme", False),
+                                             ("force_dark", False))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -2000,6 +2006,31 @@ class Server:
         if answers:
             self.tell({"type": "done", "view": view.id, "request": request})
 
+    def on_set_color_scheme(self, _client, m):
+        if m.get("color_scheme") not in ("light", "dark"):
+            self.tell({"type": "error", **self.request_of(m),
+                       "message": "set_color_scheme needs color_scheme light or dark"})
+
+    def on_toggle_force_dark(self, _client, m):
+        view = self.view_of(m)
+        if not view:
+            return
+        host = urllib.parse.urlsplit(view.url).hostname or ""
+        host = f"[{host}]" if ":" in host else host
+        own, scope = self.force_dark_per_host, m.get("scope")
+        if scope == "all":
+            self.force_dark = not self.force_dark
+        elif scope == "site" and host:
+            enabled = not own.pop(host, self.force_dark)
+            if enabled != self.force_dark:
+                own[host] = enabled
+        else:
+            self.tell({"type": "error", "view": view.id, **self.request_of(m), "message":
+                       "the page has no site" if scope == "site" else "toggle_force_dark needs scope all or site"})
+            return
+        self.tell({"type": "force_dark", "view": view.id, **self.request_of(m), "all": self.force_dark,
+                   **({"site": own[host]} if host in own else {}), "host": host})
+
     def on_zoom(self, _client, m):
         view = self.view_of(m)
         if view:
@@ -3044,7 +3075,7 @@ def selftest_hints(serve, hello):
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
-                                   "control_media_features"]
+                                   "control_media_features", "color_scheme", "force_dark"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3194,7 +3225,7 @@ def selftest_hints(serve, hello):
                            "--no-source", "--no-control", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["private_views"] and "downloads" not in welcome
+    assert welcome["features"] == ["private_views", "color_scheme", "force_dark"] and "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")
     client.send({"type": "hints", "view": view, "id": 1, "alphabet": "ab"})
@@ -3266,6 +3297,24 @@ def selftest_eval(serve, hello):
     client.send({"type": "stop", "view": view})
     assert client.control("state")["loading"] is False
     client.quiet()
+
+    # The scheme of the client has an answer only when it is none.
+    client.send({"type": "set_color_scheme", "color_scheme": "dark"})
+    client.quiet()
+    client.send({"type": "set_color_scheme", "color_scheme": "blue"})
+    assert "light or dark" in client.control("error")["message"]
+
+    # A site keeps a setting of its own as long as that differs from the one for all.
+    def toggle(scope):
+        client.send({"type": "toggle_force_dark", "view": view, "request": 18, "scope": scope})
+        answer = client.expect("force_dark")
+        assert (answer["view"], answer["request"], answer["host"]) == (view, 18, "two"), answer
+        return answer["all"], answer.get("site")
+
+    assert [toggle(scope) for scope in ("all", "site", "all", "site", "site")] == [
+        (True, None), (True, False), (False, False), (False, True), (False, None)]
+    client.send({"type": "toggle_force_dark", "view": view, "request": 19})
+    assert "scope all or site" in client.control("error")["message"]
 
     # The errors of a view that closes come before its view_closed.
     client.send({"type": "create_view", "request": 12, "url": "mock://three"})
