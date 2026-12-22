@@ -1407,6 +1407,14 @@ a window is that of the window, and the message is an error.
 =press=, =hover=, =history= and =set_viewport= need a server that lists the =control_input=
 feature.
 
+=set_media_features= sets what a page that a program opened is told that the user prefers,
+as for a look at it in dark mode: =color_scheme= is ="light"= or ="dark"=, =contrast= is
+="more"=, ="less"= or ="no-preference"=, and =reduced_motion= is ="reduce"= or
+="no-preference"=.  One that the message leaves out stays as it is, and =null= goes back to
+the setting of the server.  They stay for the pages that the view loads later and for the
+windows that these open.  =color_scheme= does nothing for a page that the settings of
+Ladybird force dark.  This needs a server that lists the =control_media_features= feature.
+
 A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
 about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one
 is answered while it is open, and the answer to the =dialog_closed= then waits as that of

@@ -198,6 +198,15 @@ that a message does not take is an error, and nothing is sent):
   {"type":"set_viewport","width":W,"height":H}
                                               resize a page that Emacs does not
                                               show; also "dpr"
+  {"type":"set_media_features","color_scheme":"dark"}
+                                              what the page is told that the user
+                                              prefers: "color_scheme" "light" or
+                                              "dark", "contrast" "more", "less" or
+                                              "no-preference", "reduced_motion"
+                                              "reduce" or "no-preference"; null
+                                              goes back to the setting of the
+                                              server.  It stays for the pages that
+                                              the view loads later
   {"type":"eval","source":JS}                 the value of a script; with "args"
                                               JS is a function they are passed
                                               to.  A promise is waited for.
@@ -345,6 +354,7 @@ FIELDS = {
     "wheel": ELEMENT_FIELDS | PLACE_FIELDS | {"dx", "dy", "modifiers"},
     "history": {"delta", "timeout"},
     "set_viewport": {"width", "height", "dpr"},
+    "set_media_features": {"color_scheme", "contrast", "reduced_motion"},
     "eval": {"source", "args", "print", "timeout"},
     "request_source": {"timeout"},
     "request_console": {"since", "limit"},

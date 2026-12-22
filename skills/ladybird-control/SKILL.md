@@ -110,6 +110,10 @@ and for no other.
   `"kind":"element"`, and give the pixel that you see there as `x` and `y`.  A `drag` needs
   both places in view at the same time: `set_viewport` makes the page larger.  Look at
   the page after it, since a page may leave a drag without an effect and without an error.
+- `set_media_features` shows the page in dark mode, as
+  `{"type":"set_media_features","color_scheme":"dark"}`, or with `contrast` or
+  `reduced_motion`, and stays for the pages that the view loads later.  A page that reads
+  the setting only while it loads needs a `reload` after it.
 - `fill` puts the text in a field without keys.  A field that a script of the page
   runs, as that of a date picker or an editor, may not take that: its value is gone in
   the next snapshot, or the page did not react.  Fill it again with `"keys":true`, which

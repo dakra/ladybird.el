@@ -351,6 +351,7 @@ class View:
         # The name of the control connection that made the view or its opener, None for the client.
         self.owner = None
         self.private = False
+        self.media_features = dict.fromkeys(MEDIA_FEATURES)
         # The messages of what the page asks beside a dialog, and the ids of those that the client was sent.
         self.pickers = []
         self.asked = set()
@@ -595,12 +596,16 @@ def outline_part(text, offset, limit):
 # What a control connection may send: what has an answer of its own, and what
 # is answered with done.
 CONTROL_REQUESTS = {"request_views", "request_downloads", "create_view", "eval", "click", "fill", "press", "hover",
-                    "drag", "wheel", "wait_for", "wait_for_load", "history", "set_viewport", "screenshot",
+                    "drag", "wheel", "wait_for", "wait_for_load", "history", "set_viewport",
+                    "set_media_features", "screenshot",
                     "request_source", "request_selection", "request_console", "request_network",
                     "request_snapshot",
                     "request_browsing_history", "shut_down", "select_closed", "file_picker_closed",
                     "color_picker_closed", "date_picker_closed", "permission_closed", "external_url_closed"}
 MAXIMUM_WHEEL_DELTA = 1000000
+# The media features that a view with an owner can be given, and the values of each.
+MEDIA_FEATURES = {"color_scheme": ("light", "dark"), "contrast": ("more", "less", "no-preference"),
+                  "reduced_motion": ("reduce", "no-preference")}
 # The keys that a press can name, beside any one character.
 KEY_NAMES = {"Return", "Tab", "Backspace", "Escape", "Delete", "Space", "Left", "Right", "Up", "Down",
              "Home", "End", "PageUp", "PageDown", *(f"F{n}" for n in range(1, 13))}
@@ -852,7 +857,8 @@ class Server:
                                              ("covered_by", self.args.no_elements),
                                              ("private_views", False),
                                              ("control_pointer", self.args.no_elements or self.args.no_pointer),
-                                             ("network_documents", self.args.no_control))
+                                             ("network_documents", self.args.no_control),
+                                             ("control_media_features", self.args.no_control))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1672,6 +1678,7 @@ class Server:
         view.opener = opener.id
         view.owner = opener.owner
         view.private = opener.private
+        view.media_features = dict(opener.media_features)
         view.visible = shown
         self.tell({"type": "view_created" if shown else "view_added", "view": view.id, "opener": opener.id,
                    "url": view.url, "title": view.title, "width": view.width,
@@ -1802,6 +1809,24 @@ class Server:
             if from_control:
                 self.tell({"type": "done", "view": view.id, "request": m["request"],
                            "width": view.width, "height": view.height, "dpr": view.dpr})
+
+    def on_set_media_features(self, _client, m):
+        view = self.view_of(m) if isinstance(m.get("request"), ControlRequest) else None
+        if not view:
+            return
+        given = {name: m[name] for name in MEDIA_FEATURES if name in m}
+        wrong = [name for name, value in given.items() if value is not None and value not in MEDIA_FEATURES[name]]
+        if view.owner is None:
+            error = "no control connection made the view, so its media features stay as they are"
+        elif not given:
+            error = "set_media_features needs a color_scheme, a contrast or a reduced_motion"
+        elif wrong:
+            error = f"{wrong[0]} is {', '.join(MEDIA_FEATURES[wrong[0]])} or null"
+        else:
+            view.media_features.update(given)
+            self.tell({"type": "done", "view": view.id, "request": m["request"], **view.media_features})
+            return
+        self.tell({"type": "error", "view": view.id, "request": m["request"], "message": error})
 
     def on_set_visibility(self, _client, m):
         view = self.view_of(m)
@@ -2966,7 +2991,8 @@ def selftest_hints(serve, hello):
                                    "console_messages", "console_load_errors", "snapshot", "control_popups",
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
-                                   "covered_by", "private_views", "control_pointer", "network_documents"]
+                                   "covered_by", "private_views", "control_pointer", "network_documents",
+                                   "control_media_features"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3487,6 +3513,17 @@ def selftest_control(hello):
     assert refused["message"] == "the client shows the view and gives it its size", refused
     assert control.ask({"type": "set_viewport", "view": added, "dpr": 9})["message"] == (
         "dpr must be a number from 0.25 to 8")
+    def media(of, **fields):
+        answer = control.ask({"type": "set_media_features", "view": of, **fields})
+        return answer.get("message") or [answer[name] for name in ("color_scheme", "contrast", "reduced_motion")]
+
+    assert media(added, color_scheme="dark") == ["dark", None, None]
+    assert media(added, contrast="less", reduced_motion="reduce") == ["dark", "less", "reduce"]
+    assert media(added, color_scheme=None) == [None, "less", "reduce"]
+    assert media(added) == "set_media_features needs a color_scheme, a contrast or a reduced_motion"
+    assert media(added, color_scheme="light", contrast=1) == "contrast is more, less, no-preference or null"
+    assert media(added, contrast=None) == [None, None, "reduce"]
+    assert media(view, color_scheme="dark").startswith("no control connection made the view")
     both = control.ask({"type": "press", "view": added, "key": "a", "selector": "input", "ref": "e1"})
     assert both["message"] == "a selector or a ref is needed, not both", both
     # A view has the name of the connection that made it, and a connection that asks for its own has those only.

@@ -103,7 +103,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -116,7 +116,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1); it is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -976,7 +976,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -996,6 +996,7 @@ from; one without is an `error` without a `request`. These are the messages a co
 | `wait_for_load` `{view, request, timeout}` | `done` once the view loads nothing, at once when it does not; a navigation is a load from its start, also while the page is asked whether it may be left, and so are a reload and a step through the history. An `error` when a dialog (§7) holds the page up meanwhile (§6.3), and when the page could not be loaded (below); the `done` has the `status` of a page that has one. `timeout` is optional, as in §6.2 |
 | `eval` (§6.2), `click`, `fill`, `press`, `hover`, `wait_for` (§6.3), `history` (§6), `screenshot`, `request_selection` (§6), `request_source` (§6.6), `request_console` (§6.8), `request_snapshot` (§6.9), `request_network` (§6.10), `request_browsing_history` (§6.5), and with `"control_pointer"` (§2) `drag` and `wheel` (§6.3) | as for the client, but for a dialog in the way (below) |
 | `set_viewport` `{view, request, width, height, dpr}` (§3), with `"control_input"` (§2) | `done` with the `width`, `height` and `dpr` that the view took, which are within the limits of §3. An `error` for a view that the client is shown, whose size is the client's, for a `dpr` out of range, and when the other views take all the pixels that the server renders (§3) |
+| `set_media_features` `{view, request, color_scheme, contrast, reduced_motion}`, with `"control_media_features"` (§2) | `done` with the three as they are now set, null for one that is not (below). An `error`, which changes nothing, for a view without an owner, for a value that is none of those below, and for a message with none of the three |
 | `dialog_closed` (§7), with `timeout` (optional, as in §6.2) | `done` once the page has gone on (below). An `error` at once when the page has no dialog with the `id`, and when `timeout` is not a number, which leaves the dialog open |
 | `select_closed`, `file_picker_closed`, `color_picker_closed`, `date_picker_closed`, `permission_closed`, `external_url_closed` (§7), with `"control_pickers"` (§2) and with `timeout` (optional, as in §6.2) | `done` once the page has taken the answer and has loaded what that led to (below). An `error` at once, which leaves open what the page asks, when the page asks nothing of that kind with the `id`, when `timeout` is not a number, and for a `file_picker_closed` with a path that cannot be read |
 | `shut_down` `{request}`, with `"shut_down"` (§2) | `done` `{request}`, after which the server ends (below). An `error` for a connection that has its own views only (below) |
@@ -1074,6 +1075,33 @@ Rules:
   {"type":"file_picker_closed","view":1,"request":8,"id":12,"paths":["/home/ada/logo.png"]}
   {"type":"done","view":1,"request":8,"url":"https://…","title":"…","loading":false,"dialog":null,"status":200,"errors":0}
   ```
+- `set_media_features` sets what the page of a view with an owner is told that the user
+  prefers, whether the client shows the view or not:
+
+  | Field | Media feature | Values |
+  | --- | --- | --- |
+  | `color_scheme` | `prefers-color-scheme` | `"light"`, `"dark"` |
+  | `contrast` | `prefers-contrast` | `"more"`, `"less"`, `"no-preference"` |
+  | `reduced_motion` | `prefers-reduced-motion` | `"reduce"`, `"no-preference"` |
+
+  null unsets one, so that the setting of the server holds, as it does in a new view. A
+  field that is left out stays as it is. What is set holds for the view and all its
+  frames until it is set again or the view is closed: also for the pages that it loads
+  later, and when the setting of the server changes. A view that its page opens (§3.1)
+  begins with what is set for its opener, but the script that opens it may not find that
+  in its empty document at once.
+
+  `color_scheme` also chooses among the schemes that a page lists in the CSS property
+  `color-scheme`, and with that its default colours and form controls. It changes nothing
+  for a page that the settings of the server force dark, which is told `dark`, nor for
+  the browser's own pages, as `about:settings`.
+
+  After the `done` the style sheets of the view and a `matchMedia` that is called go by
+  the new values. The `change` event of a `matchMedia`, and `matches` of one that the
+  page called before, follow with the next frame of the document. A `visible`
+  `screenshot` of a view that the client shows is of the last frame that the server has,
+  which can be from before the change; so can a frame that another process hosts be in
+  any `screenshot`.
 - The client is not asked what the page of a view with an owner asks beside a dialog
   while it does not show the view: that came of what a program did there, and the
   program answers it. When the client comes to show the view, it is sent what is open
@@ -1187,11 +1215,11 @@ Rules:
   when its element got the focus sends no key. A `click` that the page has had, a `press`
   whose key went down and a `fill` whose events the page has handled are answered `done`
   instead (§6.3), and a dialog that is answered within the 300 ms is in the way of
-  nothing. `request_source`, `request_selection`, `request_console`, `request_network` and
-  the messages of the first rows of the table are answered as ever. What the client sends
-  waits for the dialog as §6.2 and §6.3 say, since its user answers it. A dialog of
-  another view whose page is in the same process holds the page up as well (§6.3), and
-  what it is in the way of waits as it does for the client.
+  nothing. `request_source`, `request_selection`, `request_console`, `request_network`,
+  `set_media_features` and the messages of the first rows of the table are answered as
+  ever. What the client sends waits for the dialog as §6.2 and §6.3 say, since its user
+  answers it. A dialog of another view whose page is in the same process holds the page
+  up as well (§6.3), and what it is in the way of waits as it does for the client.
 - A `shut_down` ends the server as a signal to its process does: its views close, the
   stream of the client and of every control connection ends, and it listens no more. A
   socket that systemd or launchd made for the server (§1) is still there, and the next
