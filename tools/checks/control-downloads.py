@@ -22,6 +22,7 @@ PAGE = b"""<!DOCTYPE html><title>Downloads</title>
 <a id=slow href="/slow.bin">slow</a>
 <a id=popup href="/file.txt?name=popup.txt" target=_blank>popup</a>
 <a id=named href="/plain.txt" download="named.txt">named</a>
+<button id=framed onclick="fromFrame()">framed</button>
 <button id=later onclick="setTimeout(() => location.href = '/file.txt?name=later.txt', 500)">later</button>
 <script>
 const made = document.createElement("a");
@@ -30,6 +31,17 @@ made.textContent = "made";
 made.href = window.URL.createObjectURL(new Blob(["a,b\\n1,2\\n"], {type: "text/csv"}));
 made.download = "made.csv";
 document.body.append(made);
+// Follow a link in a frame that is gone before the response comes.
+function fromFrame()
+{
+    const frame = document.createElement("iframe");
+    frame.srcdoc = "<a href='/plain.txt?hold=1' download=framed.txt>framed</a>";
+    frame.onload = () => {
+        frame.contentDocument.querySelector("a").click();
+        setTimeout(() => frame.remove(), 100);
+    };
+    document.body.append(frame);
+}
 </script>
 """
 FILE = b"hello download\n"
@@ -182,6 +194,12 @@ if not told(done("click", selector="#later")):
 assert "downloads" not in ask("eval", source="1") and "downloads" not in listed()
 assert saved("later.txt") == FILE
 
+# One of a frame that is gone when it begins is told with the page.  There are two views, so that this is not a guess.
+second = control.ask({"type": "create_view", "url": "about:blank"})["view"]
+answer = over("framed.txt", done("click", selector="#framed"))
+assert answer["downloads"][0]["view"] == view and saved("framed.txt") == b"plain\n", answer
+done("close_view", of=second)
+
 # A view that is made for a file has no page.
 other = control.ask({"type": "create_view", "url": site + "/file.txt?name=created.txt&hold=1"})["view"]
 answer = done("wait_for_load", of=other)
@@ -192,7 +210,7 @@ done("close_view", of=other)
 # request_downloads lists them whatever was told, for a connection with its own views those of its name, also
 # those of a view that is closed.
 names = ["file.txt", "file (1).txt", "slow.bin", "loaded.txt", "held.bin", "popup.txt", "named.txt", "made.csv",
-         "later.txt", "created.txt"]
+         "later.txt", "framed.txt", "created.txt"]
 answer = control.ask({"type": "request_downloads"})
 assert answer["type"] == "downloads" and [download["name"] for download in answer["downloads"]] == names, answer
 assert all(download["status"] == "completed" and download["path"] == os.path.join(directory, download["name"])
