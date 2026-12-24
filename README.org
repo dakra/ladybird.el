@@ -22,8 +22,8 @@ memory, and a Linux server in a virtual machine over ssh and over an ssh-forward
 socket, with frames in the stream; the same server started by systemd socket activation
 in a user session answers on the default socket.  The matrix runs at a device pixel
 ratio of 1; a ratio of 2 is checked by hand on a Retina display.  A server across the
-internet, reached as =/ssh:HOST:/PATH=, is checked by hand.  Not tested: TCP and Emacs on
-Linux.
+internet, reached as =/ssh:HOST:/PATH=, is checked by hand, and so are pages in an Emacs
+on Linux, with X11 and with Wayland.  Not tested: TCP, and sound on Linux.
 
 =tools/mock-server.py= stands in for the server in the tests: it draws a test gradient,
 marks mouse presses and typed keys, draws hint labels, and answers the protocol's
@@ -53,8 +53,8 @@ both servers over all four connections (=live-popups=): a link with =target=_bla
 =window.open= with =window.opener=, a page closing its window or itself, the limit giving
 a blocked popup, and a hinted click.
 
-Not there yet: view source, uploads from this machine (the file picker returns paths on
-the server's machine) and profiles.
+Not there yet: uploads from this machine to a server on another one (the file picker takes
+paths on the server's machine).
 
 * Requirements
 
