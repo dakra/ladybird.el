@@ -27,7 +27,7 @@ Script lines (--script FILE, one command per line, `#` starts a comment):
                             K~=TEXT matches a substring, K#=N a string or
                             list of length N); timeout=N overrides the default
   expect-frame [K=V ...]    wait for a frame; K is one of view, full, more,
-                            width, height, dpr, encoding (raw, zstd, shm)
+                            width, height, dpr, encoding (raw, zstd, shm, ring)
   expect-no-frame N [view=V]
                             fail when a frame (of view V) arrives within N
                             seconds; the next `expect-frame` waits for a
@@ -55,6 +55,8 @@ Script lines (--script FILE, one command per line, `#` starts a comment):
   frames MIN [MAX] [view=V] fail unless MIN..MAX frames (of view V) arrived
                             since the last `frames` (of that view) or `ack`
                             command
+  pictures N [SECONDS]      wait until the ring of the view got N pictures
+                            more than it has now, within SECONDS (5)
   pixel X Y RRGGBB [TOL]    fail unless the store's pixel has that colour
   png PATH                  write the frame store as a PNG
   png-size PATH W H         fail unless the PNG file has that size
@@ -109,7 +111,7 @@ import ladybird_protocol as proto  # noqa: E402
 DEFAULT_SERVER = ("/Users/daniel/src/ladybird/Build/release/bin/"
                   "Ladybird.app/Contents/MacOS/zweipunkt")
 ENCODING_NAMES = {proto.ENCODING_RAW: "raw", proto.ENCODING_ZSTD: "zstd",
-                  proto.ENCODING_SHM: "shm"}
+                  proto.ENCODING_SHM: "shm", proto.ENCODING_RING: "ring"}
 GLOBAL_TYPES = {"hello", "ping", "pong", "create_view"}
 # The background of the server's hint labels.
 HINT_LABEL_COLOR = "fff3a3"
@@ -127,22 +129,28 @@ def parse_viewport(text):
 
 
 class Segment:
-    """A POSIX shared memory object of the server, mapped read-only."""
+    """A POSIX shared memory object of the server, mapped read-only unless it is a
+    ring of the layout RING."""
 
-    def __init__(self, name, size):
+    def __init__(self, name, size, ring=None):
         import _posixshmem
-        fd = _posixshmem.shm_open(name, os.O_RDONLY, mode=0)
+        fd = _posixshmem.shm_open(name, os.O_RDWR if ring else os.O_RDONLY, mode=0)
         try:
             actual = os.fstat(fd).st_size
             if actual < size:
                 raise OSError(f"segment {name} holds {actual} bytes, not {size}")
-            self.map = mmap.mmap(fd, size, prot=mmap.PROT_READ)
+            self.map = mmap.mmap(fd, size, prot=mmap.PROT_READ | (mmap.PROT_WRITE if ring else 0))
         finally:
             os.close(fd)
         self.name = name
         self.size = size
+        self.ring = ring and proto.Ring(self.map, ring)
+        if ring and proto.Ring.size(ring) > size:
+            raise OSError(f"the ring of {name} does not fit it")
 
     def close(self):
+        if self.ring:
+            self.ring.close()
         self.map.close()
 
 
@@ -344,7 +352,7 @@ class Client:
             try:
                 if self.args.fail_shm:
                     raise OSError("--fail-shm")
-                view.segment = Segment(message["name"], message["size"])
+                view.segment = Segment(message["name"], message["size"], message.get("ring"))
             except (OSError, ImportError, ValueError) as error:
                 print(f"cannot map {message['name']}: {error}", file=sys.stderr)
                 self.shm_failures += 1
@@ -402,6 +410,11 @@ class Client:
             pixels = body
         elif header.encoding == proto.ENCODING_ZSTD:
             pixels = proto.zstd_decompress(body, header.raw_size)
+        elif header.encoding == proto.ENCODING_RING:
+            pixels = None
+            applied = view.segment is not None and view.segment.ring is not None
+            if applied:
+                self.read_ring(view, header, *proto.struct.unpack("<Q", body))
         else:
             (offset,) = proto.struct.unpack("<Q", body)
             pixels = None
@@ -437,6 +450,21 @@ class Client:
             self.send_ack(header.view, header.seq)
         else:
             self.unacked.append((header.view, header.seq))
+
+    def read_ring(self, view, header, serial):
+        """Copy the damage of the frame HEADER, which has the picture SERIAL, from the ring of VIEW."""
+        ring = view.segment.ring
+        if (header.frame_width, header.frame_height) != (ring.layout["width"], ring.layout["height"]):
+            raise CheckFailed("ring frame of another size than its ring")
+        if not 1 <= serial <= ring.serial():
+            raise CheckFailed(f"ring frame of picture {serial}, but the newest is {ring.serial()}")
+        slot = ring.take()
+        dx, dw = header.damage_x * 4, header.damage_width * 4
+        rows = ring.rows(slot)
+        for row in range(header.damage_y, header.damage_y + header.damage_height):
+            start = row * header.frame_width * 4 + dx
+            view.store[start:start + dw] = ring.buffer[rows[row] + dx:rows[row] + dx + dw]
+        ring.release(slot)
 
     def send_ack(self, view_id, seq):
         self.write(proto.encode_control({"type": "frame_ack", "view": view_id, "seq": seq}))
@@ -509,7 +537,8 @@ class Client:
         width, height, dpr = self.args.viewport
         self.send({"type": "hello", "protocol": self.args.protocol, "client": "ladybird-client 0.1",
                    "viewport": {"width": width, "height": height, "dpr": dpr},
-                   "encodings": self.args.encodings, "shm": self.args.shm, "popups": self.args.popups,
+                   "encodings": self.args.encodings, "shm": self.args.shm or self.args.shm_ring,
+                   "shm_ring": self.args.shm_ring, "popups": self.args.popups,
                    "download_directory": self.args.download_directory, "token": None})
         self.wait_until(lambda: self.welcome, self.args.timeout, "welcome")
         if self.welcome.get("protocol") != proto.PROTOCOL_VERSION:
@@ -682,6 +711,11 @@ class Client:
             for view_id, seq in outstanding:
                 self.send_ack(view_id, seq)
             self.unacked = [entry for entry in self.unacked if entry not in outstanding]
+        elif command == "pictures":
+            view = self.current_view()
+            serial = view.segment.ring.serial() + int(words[0])
+            self.wait_until(lambda: view.segment.ring.serial() >= serial,
+                            float(words[1]) if len(words) > 1 else 5, f"picture {serial}")
         elif command == "keep":
             self.kept[words[0]] = self.last
         elif command == "distinct":
@@ -936,6 +970,7 @@ def main():
     parser.add_argument("--viewport", type=parse_viewport, default=(800, 600, 1.0), metavar="WxH@DPR")
     parser.add_argument("--encodings", default=None, help="comma-separated, in preference order")
     parser.add_argument("--shm", action="store_true", help="offer shared memory")
+    parser.add_argument("--shm-ring", action="store_true", help="offer a ring of pictures in shared memory")
     parser.add_argument("--popups", action="store_true", help="take views that pages open")
     parser.add_argument("--download-directory", metavar="DIR", help="where the server saves downloads")
     parser.add_argument("--fail-shm", action="store_true", help="answer every shm message with shm_failed")

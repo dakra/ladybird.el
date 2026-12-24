@@ -515,6 +515,19 @@ the canvas."
       (should-not (process-live-p process))
       (should-not ladybird--conns))))
 
+(ert-deftest ladybird-render-test-kill-canvas-source ()
+  (ladybird-render-test-with-view
+    (let ((canvas (list 'image :type 'canvas))
+          (calls nil))
+      (cl-letf (((symbol-function 'gpu-canvas-set-source)
+                 (lambda (&rest args) (push args calls))))
+        ;; Also when the connection is gone.
+        (with-current-buffer buffer
+          (setq ladybird--canvas canvas
+                ladybird--view nil))
+        (kill-buffer buffer)
+        (should (equal calls (list (list canvas nil))))))))
+
 (ert-deftest ladybird-render-test-close ()
   (ladybird-render-test-with-view
     (let ((ladybird-keep-view-on-kill t))

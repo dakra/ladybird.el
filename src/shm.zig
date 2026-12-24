@@ -1,4 +1,4 @@
-/// Read-only mapping of a POSIX shared memory object.
+/// Mapping of a POSIX shared memory object.
 const std = @import("std");
 const c = @import("posix_c");
 
@@ -19,12 +19,14 @@ pub const Failure = struct {
 
 pub const Result = union(enum) { ok: Shm, failed: Failure };
 
+pub const Access = enum { read, write };
+
 /// Map the whole object NAME.
-pub fn open(name: [*:0]const u8) Result {
-    const fd = c.shm_open(name, c.O_RDONLY, @as(c_int, 0));
+pub fn open(name: [*:0]const u8, access: Access) Result {
+    const fd = c.shm_open(name, if (access == .write) c.O_RDWR else c.O_RDONLY, @as(c_int, 0));
     if (fd < 0) return failure("shm_open");
     defer _ = c.close(fd);
-    return map(fd, c.PROT_READ);
+    return map(fd, if (access == .write) c.PROT_READ | c.PROT_WRITE else c.PROT_READ);
 }
 
 pub fn close(self: Shm) void {

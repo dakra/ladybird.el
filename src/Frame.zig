@@ -7,7 +7,7 @@ pub const max_dimension = 16384;
 /// 8192 by 8192 pixels.
 pub const max_frame_bytes = 256 * 1024 * 1024;
 
-pub const Encoding = enum(u8) { raw = 0, zstd = 1, shm = 2 };
+pub const Encoding = enum(u8) { raw = 0, zstd = 1, shm = 2, ring = 3 };
 
 pub const flag_full = 1;
 pub const flag_more = 2;
@@ -73,9 +73,9 @@ pub const Header = struct {
                 return .raw;
             },
             1 => return .zstd,
-            2 => {
+            2, 3 => {
                 if (body_len != 8) return error.BadFrame;
-                return .shm;
+                return @fromBackingInt(@intCast(self.encoding));
             },
             else => return error.BadFrame,
         }

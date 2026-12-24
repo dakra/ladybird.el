@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const emacs = @import("emacs.zig");
 const Frame = @import("Frame.zig");
 const Parser = @import("Parser.zig");
+const Ring = @import("Ring.zig");
 const Shm = @import("shm.zig");
 const View = @import("View.zig");
 const zstd = @import("zstd.zig");
@@ -31,6 +32,27 @@ const Slot = struct {
     hold: bool = false,
     /// The shared memory segment the server announced for the view.
     shm: ?Shm = null,
+    /// The same as a ring of pictures.
+    ring: ?*Ring = null,
+    /// Emacs shows the pictures of `ring` in `canvas`.
+    ring_shown: bool = false,
+    /// Emacs may show the pictures of a ring in `canvas`, of this one or
+    /// one before it.
+    has_source: bool = false,
+
+    /// Give up the segment.
+    fn unmap(self: *Slot) void {
+        if (self.shm) |shm| shm.close();
+        if (self.ring) |ring| ring.unref();
+        self.shm = null;
+        self.ring = null;
+        self.ring_shown = false;
+    }
+
+    fn mappedSize(self: *const Slot) usize {
+        if (self.ring) |ring| return ring.shm.size;
+        return if (self.shm) |shm| shm.size else 0;
+    }
 };
 
 const Stats = struct {
@@ -86,7 +108,7 @@ fn freeSlot(self: *Session, env: ?Env, slot: *Slot) void {
     if (slot.canvas) |canvas| {
         if (env) |e| e.freeGlobalRef(canvas) else emacs.orphanGlobalRef(canvas);
     }
-    if (slot.shm) |shm| shm.close();
+    slot.unmap();
     slot.* = .{};
 }
 
@@ -212,6 +234,10 @@ fn applyFrame(self: *Session, env: Env, header: Frame.Header, body: []const u8) 
     const slot = self.slots.getPtr(header.view) orelse return .unknown_view;
     const encoding = header.validate(body.len) catch return .bad_frame;
     slot.hold = header.more();
+    if (encoding == .ring) return ringStatus(env, slot, header);
+    removeSource(env, slot);
+    // The server no longer writes to it.
+    if (slot.ring != null) slot.unmap();
 
     // A canvas spec Emacs rejects signals; the frame is stored without it.
     var canvas_failed = false;
@@ -236,6 +262,68 @@ fn applyFrame(self: *Session, env: Env, header: Frame.Header, body: []const u8) 
     if (status == .painted) slot.dirty = true;
     if (canvas_failed and status == .stored) return .canvas_error;
     return status;
+}
+
+/// What becomes of a frame record that announces a picture in the ring:
+/// Emacs shows it without a copy, once it is told that there is one.
+fn ringStatus(env: Env, slot: *Slot, header: Frame.Header) View.Status {
+    const ring = slot.ring orelse return .shm_error;
+    if (header.frame_width != ring.layout.width or header.frame_height != ring.layout.height or
+        ring.newest() == 0) return .shm_error;
+    const canvas = slot.canvas orelse return .stored;
+    if (!slot.ring_shown) showRing(env, slot) catch env.nonLocalExitClear();
+    // Emacs can lose the GPU, for all frames at once.  They show the pixels
+    // of the canvas then.
+    const needs_pixels = slot.ring_shown and !env.isNotNil(env.f("gpu-frame-enabled-p", .{}));
+    // No call into Emacs may follow while TARGET is in use.
+    const target = canvasTarget(env, canvas) catch {
+        env.nonLocalExitClear();
+        return .canvas_error;
+    };
+    if (!ring.matches(target)) return .size_mismatch;
+    if (!slot.ring_shown) return .shm_error;
+    if (needs_pixels) _ = ring.copyTo(target);
+    slot.dirty = true;
+    return .painted;
+}
+
+/// Have Emacs show the pictures of the ring of SLOT in its canvas, if both
+/// are there and have the same size.  An Emacs that cannot leaves
+/// `ring_shown` false.
+fn showRing(env: Env, slot: *Slot) !void {
+    slot.ring_shown = false;
+    const ring = slot.ring orelse return;
+    const canvas = slot.canvas orelse return;
+    // Until it has a picture, the canvas shows what it showed before.
+    if (ring.newest() == 0) return;
+    if (!hasSources(env) or !ring.matches(try canvasTarget(env, canvas))) return;
+    ring.ref();
+    const source = env.makeUserPtr(&Ring.finalizeSource, &ring.source) catch |err| {
+        ring.unref();
+        return err;
+    };
+    const shown = env.isNotNil(env.f("gpu-canvas-set-source", .{ canvas, source }));
+    if (env.nonLocalExitCheck() != .normal) return env.nonLocalExitClear();
+    slot.ring_shown = shown;
+    slot.has_source = shown;
+}
+
+/// Return whether Emacs can show pictures of a ring.  Calling a function
+/// that it lacks would start the debugger for `debug-on-error'.
+fn hasSources(env: Env) bool {
+    return env.isNotNil(env.f("fboundp", .{emacs.sym.@"gpu-canvas-set-source"}));
+}
+
+/// Have Emacs show the pixels of the canvas of SLOT again, and give up the
+/// ring it showed.
+fn removeSource(env: Env, slot: *Slot) void {
+    if (!slot.has_source) return;
+    slot.ring_shown = false;
+    slot.has_source = false;
+    const canvas = slot.canvas orelse return;
+    if (!hasSources(env)) return;
+    _ = env.f("gpu-canvas-set-source", .{ canvas, env.nil() });
+    if (env.nonLocalExitCheck() != .normal) env.nonLocalExitClear();
 }
 
 /// Call `canvas-refresh' for every canvas that was painted since its last
@@ -268,6 +356,7 @@ fn refresh(self: *Session, env: Env) void {
 /// Release the canvas of SLOT.  Returns whether it had one.
 fn detach(env: Env, slot: *Slot) bool {
     const canvas = slot.canvas orelse return false;
+    removeSource(env, slot);
     env.freeGlobalRef(canvas);
     slot.canvas = null;
     slot.dirty = false;
@@ -284,7 +373,7 @@ fn statsPlist(self: *Session, env: Env) !Value {
         while (it.next()) |entry| {
             const id = entry.key_ptr.*;
             const slot = entry.value_ptr;
-            const mapped = if (slot.shm) |shm| shm.size else 0;
+            const mapped = slot.mappedSize();
             shm_size += mapped;
             if (slot.dirty) dirty = env.cons(id, dirty);
             views = env.cons(env.list(.{ id, slot.view.width, slot.view.height, slot.canvas != null, mapped }), views);
@@ -342,6 +431,15 @@ fn extractName(env: Env, alloc: Allocator, string: Value) ![:0]u8 {
     return bytes.toOwnedSliceSentinel(alloc, 0);
 }
 
+/// The layout in the list LIST: slots, offset, slot size, stride, width and
+/// height.
+fn ringLayout(env: Env, list: Value) !Ring.Layout {
+    var layout: Ring.Layout = undefined;
+    inline for (@typeInfo(Ring.Layout).@"struct".field_names, 0..) |name, i|
+        @field(layout, name) = try env.extractInt(u32, env.f("nth", .{ i, list }));
+    return layout;
+}
+
 pub const functions = [_]emacs.FunctionEntry{
     .{
         .name = "ladybird-module-create-session",
@@ -396,7 +494,8 @@ pub const functions = [_]emacs.FunctionEntry{
         \\- a frame record is
         \\  (frame VIEW SEQ FRAME-W FRAME-H DPR DX DY DW DH FULL STATUS),
         \\  STATUS being one of
-        \\  `painted'        decoded and copied into the attached canvas;
+        \\  `painted'        decoded and copied into the attached canvas, or the
+        \\                   canvas shows the ring that has it;
         \\  `stored'         decoded, no canvas is attached;
         \\  `size-mismatch'  decoded, the canvas has another size;
         \\  `canvas-error'   decoded, Emacs rejected the attached canvas;
@@ -407,7 +506,8 @@ pub const functions = [_]emacs.FunctionEntry{
         \\  `decode-error'   the zstd body does not state the rectangle's
         \\                   size or does not decompress to it;
         \\  `shm-error'      no shared memory is mapped for VIEW, or the frame
-        \\                   does not fit in it.
+        \\                   does not fit in it, or it is in a ring that has
+        \\                   another size or that Emacs cannot show.
         \\  A frame that is not decoded leaves the stored frame as it was.  A
         \\  record too short for a frame header has nil for every field before
         \\  STATUS;
@@ -440,8 +540,10 @@ pub const functions = [_]emacs.FunctionEntry{
         .arity = .{ 3, 3 },
         .doc =
         \\Paint frames of VIEW into the canvas image spec CANVAS from now on,
-        \\replacing a canvas attached before.  A VIEW that is not registered
-        \\is registered.  Return t.
+        \\replacing a canvas attached before.  When VIEW has a ring of pictures
+        \\of the size of CANVAS, Emacs shows them in CANVAS instead (see
+        \\`gpu-canvas-set-source').  A VIEW that is not registered is
+        \\registered.  Return t.
         \\
         \\(ladybird-module-attach-canvas SESSION VIEW CANVAS)
         ,
@@ -454,6 +556,9 @@ pub const functions = [_]emacs.FunctionEntry{
                 if (!entry.found_existing) entry.value_ptr.* = .{};
                 _ = detach(env, entry.value_ptr);
                 entry.value_ptr.canvas = env.makeGlobalRef(args[2]);
+                // From a view that is gone.
+                entry.value_ptr.has_source = true;
+                try showRing(env, entry.value_ptr);
                 return env.t();
             }
         },
@@ -478,7 +583,8 @@ pub const functions = [_]emacs.FunctionEntry{
         .name = "ladybird-module-repaint",
         .arity = .{ 2, 2 },
         .doc =
-        \\Copy the whole stored frame of VIEW into its canvas and refresh it.
+        \\Copy the whole stored frame of VIEW, or the newest picture of its
+        \\ring, into the pixels of its canvas and refresh it.
         \\Return `painted', `size-mismatch' when the canvas has another size than
         \\the frame, `no-canvas' or `no-frame'.
         \\
@@ -489,10 +595,13 @@ pub const functions = [_]emacs.FunctionEntry{
                 const s = &emacs.sym;
                 const self = try open(env, args[0]);
                 const slot = self.slots.getPtr(try viewId(env, args[1])) orelse return s.@"no-frame";
-                if (!slot.view.hasFrame()) return s.@"no-frame";
+                if (slot.ring == null and !slot.view.hasFrame()) return s.@"no-frame";
                 const canvas = slot.canvas orelse return s.@"no-canvas";
                 const target = try canvasTarget(env, canvas);
-                if (!slot.view.paint(target, slot.view.frameRect(), &self.stats.counters))
+                if (slot.ring) |ring| {
+                    if (!ring.matches(target)) return s.@"size-mismatch";
+                    if (!ring.copyTo(target)) return s.@"no-frame";
+                } else if (!slot.view.paint(target, slot.view.frameRect(), &self.stats.counters))
                     return s.@"size-mismatch";
                 // Dirty until the refresh has returned.
                 slot.dirty = true;
@@ -507,7 +616,8 @@ pub const functions = [_]emacs.FunctionEntry{
         .name = "ladybird-module-view-size",
         .arity = .{ 2, 2 },
         .doc =
-        \\Return (WIDTH . HEIGHT) of the stored frame of VIEW, or nil without one.
+        \\Return (WIDTH . HEIGHT) of the stored frame of VIEW, or of the pictures
+        \\in its ring, or nil without one.
         \\
         \\(ladybird-module-view-size SESSION VIEW)
         ,
@@ -515,6 +625,10 @@ pub const functions = [_]emacs.FunctionEntry{
             pub fn call(env: Env, _: isize, args: [*c]Value) !Value {
                 const self = try open(env, args[0]);
                 const slot = self.slots.getPtr(try viewId(env, args[1])) orelse return env.nil();
+                if (slot.ring) |ring| {
+                    if (ring.newest() == 0) return env.nil();
+                    return env.cons(ring.layout.width, ring.layout.height);
+                }
                 if (!slot.view.hasFrame()) return env.nil();
                 return env.cons(slot.view.width, slot.view.height);
             }
@@ -559,13 +673,19 @@ pub const functions = [_]emacs.FunctionEntry{
     },
     .{
         .name = "ladybird-module-set-shm",
-        .arity = .{ 3, 3 },
+        .arity = .{ 3, 4 },
         .doc =
-        \\Map the POSIX shared memory object NAME read-only for the frames of
-        \\VIEW with the shm encoding, replacing the view's mapping, and return
-        \\its size in bytes.  NAME nil only unmaps and returns nil.  When VIEW
-        \\is not registered or NAME cannot be mapped, signal
-        \\`ladybird-module-error' and leave the view unmapped.
+        \\Map the POSIX shared memory object NAME for the frames of VIEW with
+        \\the shm encoding, replacing the view's mapping, and return its size in
+        \\bytes.  NAME nil only unmaps and returns nil.  When VIEW is not
+        \\registered or NAME cannot be mapped, signal `ladybird-module-error'
+        \\and leave the view unmapped.
+        \\
+        \\RING is non-nil for an object that holds a ring of pictures, which the
+        \\frames with the ring encoding announce: a list (SLOTS OFFSET SLOT-SIZE
+        \\STRIDE WIDTH HEIGHT).  Emacs shows its pictures in the canvas of VIEW
+        \\if that has their size; it needs `gpu-canvas-set-source' for that.  A
+        \\RING that does not fit into the object is an error as well.
         \\
         \\The size is that of the object when it is mapped.  The server that
         \\made the object is trusted not to shrink it afterwards: reading a
@@ -573,20 +693,20 @@ pub const functions = [_]emacs.FunctionEntry{
         \\server run by the same user on this machine has other ways to harm
         \\this Emacs; do not map objects of a server that is not.
         \\
-        \\(ladybird-module-set-shm SESSION VIEW NAME)
+        \\(ladybird-module-set-shm SESSION VIEW NAME &optional RING)
         ,
         .impl = struct {
-            pub fn call(env: Env, _: isize, args: [*c]Value) !Value {
+            pub fn call(env: Env, nargs: isize, args: [*c]Value) !Value {
                 const self = try open(env, args[0]);
                 const id = try viewId(env, args[1]);
                 const registered = self.slots.getPtr(id) orelse
                     return env.fail("view %d is not registered", .{id});
-                if (registered.shm) |shm| shm.close();
-                registered.shm = null;
+                registered.unmap();
                 if (env.isNil(args[2])) return env.nil();
+                const layout: ?Ring.Layout = if (nargs > 3 and env.isNotNil(args[3])) try ringLayout(env, args[3]) else null;
                 const name = try extractName(env, self.alloc, args[2]);
                 defer self.alloc.free(name);
-                const shm = switch (Shm.open(name)) {
+                const shm = switch (Shm.open(name, if (layout == null) .read else .write)) {
                     .ok => |shm| shm,
                     .failed => |failure| return env.fail("%s %s: %s", .{ failure.call, @as([]const u8, name), failure.message() }),
                 };
@@ -595,7 +715,15 @@ pub const functions = [_]emacs.FunctionEntry{
                     shm.close();
                     return env.fail("view %d is not registered", .{id});
                 };
-                slot.shm = shm;
+                if (layout) |ring_layout| {
+                    slot.ring = Ring.create(self.alloc, shm, ring_layout) catch |err| {
+                        shm.close();
+                        if (err == error.OutOfMemory) return err;
+                        return env.fail("%s is not such a ring", .{@as([]const u8, name)});
+                    };
+                    slot.view.deinit(self.alloc);
+                    try showRing(env, slot);
+                } else slot.shm = shm;
                 return env.makeInteger(@intCast(shm.size));
             }
         },
@@ -632,7 +760,8 @@ pub const functions = [_]emacs.FunctionEntry{
         \\:buffer-capacity, :largest-record, :dirty-views (views painted since
         \\their canvas was last refreshed), :shm-size (bytes of shared memory
         \\mapped for all views) and :views, a list of
-        \\(VIEW WIDTH HEIGHT ATTACHED-P SHM-SIZE) for the registered views.
+        \\(VIEW WIDTH HEIGHT ATTACHED-P SHM-SIZE) for the registered views, with
+        \\0 for WIDTH and HEIGHT without a stored frame, as with a ring.
         \\
         \\(ladybird-module-stats SESSION)
         ,

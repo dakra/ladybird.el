@@ -830,6 +830,31 @@ session.  A canvas of the first frame's size is attached to view 1."
         (should (eq (alist-get 'audio hello)
                     (or (eq (plist-get (car case) :kind) 'local) (cdr case))))))))
 
+(ert-deftest ladybird-conn-test-hello-shm-ring ()
+  (ladybird-test-with-env
+    (let ((offered (lambda (endpoint)
+                     (setq ladybird-test-sent nil)
+                     (ladybird--connect (list (format "%S" endpoint) endpoint)
+                                        #'ignore)
+                     (alist-get 'shm_ring (car (ladybird-test-sent "hello")))))
+          (gpu nil))
+      (cl-letf (((symbol-function 'gpu-canvas-set-source) nil)
+                ((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'frame-list) (lambda () '(root child)))
+                ((symbol-function 'frame-parent)
+                 (lambda (frame) (and (eq frame 'child) 'root)))
+                ;; The GPU does not draw a child frame that was never shown.
+                ((symbol-function 'gpu-frame-enabled-p)
+                 (lambda (frame) (and gpu (eq frame 'root)))))
+        (should-not (funcall offered '(:kind local :command ("a"))))
+        (fset 'gpu-canvas-set-source #'ignore)
+        (should-not (funcall offered '(:kind local :command ("b"))))
+        (setq gpu t)
+        (should (eq (funcall offered '(:kind local :command ("c"))) t))
+        (should-not (funcall offered '(:kind tcp :host "h" :port 1)))
+        (fset 'display-graphic-p #'ignore)
+        (should-not (funcall offered '(:kind local :command ("d"))))))))
+
 (ert-deftest ladybird-conn-test-download-directory ()
   (ladybird-test-with-env
     (let ((ladybird-download-directory "~/web"))
@@ -1551,6 +1576,39 @@ session.  A canvas of the first frame's size is attached to view 1."
       (should (equal (ladybird-test-sent)
                      '(((type . "frame_ack") (view . 1) (seq . 1))
                        ((type . "shm_failed") (view . 1))))))))
+
+(ert-deftest ladybird-conn-test-shm-ring ()
+  (skip-unless (not ladybird-test-native))
+  (ladybird-test-with-env
+    (let* ((statuses nil)
+           (ladybird--frame-function
+            (lambda (_conn event) (push (car (last event)) statuses)))
+           (conn (ladybird-test-connect))
+           (decoder (ladybird--conn-decoder conn))
+           (announce (lambda (ring)
+                       (ladybird-test-receive
+                        conn `((type . "shm") (view . 1) (name . "/r") (size . 65536)
+                               ,@ring))))
+           (frame (ladybird--encode-record
+                   2 (concat (mapconcat #'ladybird--u32le '(1 1 60 48) "")
+                             (unibyte-string 0 0 0 0 0 0 #xf0 #x3f)
+                             (mapconcat #'ladybird--u32le '(0 0 60 48) "")
+                             (unibyte-string 3 1 0 0)
+                             (make-string 8 0)))))
+      (setq ladybird-fake-module-shm-size 65536)
+      (ladybird-test-register conn 1)
+      (ladybird-module-attach-canvas decoder 1 (ladybird-test-canvas 60 48))
+      (funcall announce '((ring . ((slots . 3) (offset . 16384) (slot_size . 16384)
+                                   (stride . 256) (width . 60) (height . 48)))))
+      (ladybird-test-receive conn frame)
+      (should (equal statuses '(painted)))
+      (should-not (ladybird-test-sent "shm_failed"))
+      ;; A segment that is no ring has none of its pictures.
+      (funcall announce nil)
+      (ladybird-test-receive conn frame)
+      (should (equal statuses '(shm-error painted)))
+      (should (= (length (ladybird-test-sent "frame_ack")) 2))
+      (should (= (length (ladybird-test-sent "shm_failed")) 1)))))
 
 (ert-deftest ladybird-conn-test-disconnect ()
   (ladybird-test-with-env

@@ -500,6 +500,14 @@ would kill Emacs.  Only a server on this machine can hand over a segment, and on
 the same user can harm Emacs in other ways already; for a Unix socket of a server that is
 not, say so with =:shm nil= in its endpoint.
 
+Emacs copies each frame of a page into an image and redraws that, so a page moves only
+while Emacs is not busy with something else.  An Emacs build with
+=gpu-canvas-set-source=, such as [[https://github.com/dakra/emacs-dmacs][dmacs]], does without that for local
+servers: the segment of a page holds three frames, the server fills them in turn, and
+the thread that puts the frames of Emacs on the screen shows the newest one.  Videos and
+animations then stay fluid while Lisp runs, and take hardly any time from it.  The GPU
+has to draw all graphical frames (=gpu-frame-enabled-p=) when the connection is made.
+
 A server reached through a Unix socket counts as being on this machine when its endpoint
 does not say =:shm nil=, its segments could be mapped and it names this machine as its
 host.  For any other server, file names are asked for as paths on the server's machine.

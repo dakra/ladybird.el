@@ -625,6 +625,163 @@
                            '(shm-error)))))
       (ladybird-module--test-shm-unlink name))))
 
+(ert-deftest ladybird-test-ring ()
+  :tags '(posix)
+  (skip-unless (fboundp 'ladybird-module--test-shm-write))
+  (let* ((name (ladybird-test--shm-name))
+         (layout '(3 16384 16384 256 60 48))
+         (publish (lambda (serial slot)
+                    ;; Slot SLOT has rows of 64 pixels, four of them unused.
+                    (ladybird-module--test-shm-write
+                     name (+ 16384 (* slot 16384))
+                     (ladybird-test-pixel-bytes
+                      (cl-loop for y below 48
+                               nconc (cl-loop for x below 64
+                                              collect (ladybird-test-formula
+                                                       x y serial 60 48)))))
+                    (ladybird-module--test-shm-write
+                     name 0 (concat (unibyte-string slot) (ladybird-test-u32 serial)
+                                    (unibyte-string 0 0 0)))))
+         (record (lambda (&rest args)
+                   (apply #'ladybird-test-frame-record
+                          (append args (list :width 60 :height 48 :encoding 3
+                                             :body (make-string 8 0))))))
+         (able t)
+         (gpu t)
+         sources)
+    (ignore-errors (ladybird-module--test-shm-unlink name))
+    (ladybird-module--test-shm-write name (1- (* 4 16384)) (unibyte-string 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'gpu-canvas-set-source)
+                   (lambda (canvas source)
+                     (if source
+                         (progn (should (user-ptrp source))
+                                (push canvas sources)
+                                able)
+                       (push nil sources)
+                       t)))
+                  ((symbol-function 'gpu-frame-enabled-p) (lambda (&rest _) gpu)))
+          (ladybird-test-with-session session
+            (let ((canvas (ladybird-test-make-canvas 60 48))
+                  (other (ladybird-test-make-canvas 48 60)))
+              (ladybird-module-attach-canvas session 1 other)
+              ;; Without a ring, and with one that has no picture yet.
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(shm-error)))
+              (should (= (ladybird-module-set-shm session 1 name layout) (* 4 16384)))
+              (should-not (ladybird-module-view-size session 1))
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(shm-error)))
+              (funcall publish 1 0)
+              (should (equal (ladybird-module-view-size session 1) '(60 . 48)))
+              ;; A canvas of another size does not get the pictures.
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(size-mismatch)))
+              (should (eq (ladybird-module-repaint session 1) 'size-mismatch))
+              (should-not sources)
+              (ladybird-module-attach-canvas session 1 canvas)
+              (should (equal sources (list canvas nil)))
+              (setq sources nil)
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record) t))
+                             '(painted)))
+              (should (equal (plist-get (ladybird-module-stats session) :dirty-views)
+                             '(1)))
+              ;; Emacs draws the picture; the pixels of the canvas are left
+              ;; alone until they are asked for.
+              (should (= (ladybird-module-canvas-pixel canvas 59 47) 0))
+              (should (eq (ladybird-module-repaint session 1) 'painted))
+              (should (= (ladybird-module-canvas-pixel canvas 59 47)
+                         (ladybird-test-formula 59 47 1 60 48)))
+              (funcall publish 2 2)
+              (should (eq (ladybird-module-repaint session 1) 'painted))
+              (should (= (ladybird-module-canvas-pixel canvas 0 1)
+                         (ladybird-test-formula 0 1 2 60 48)))
+              ;; Without the GPU, frames show the pixels of the canvas.
+              (setq gpu nil)
+              (funcall publish 3 1)
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(painted)))
+              (should (= (ladybird-module-canvas-pixel canvas 59 47)
+                         (ladybird-test-formula 59 47 3 60 48)))
+              (setq gpu t)
+              ;; A frame of another size than the ring.
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed
+                               session (funcall record :width 48 :w 48)))
+                             '(shm-error)))
+              ;; A stream frame is in the pixels of the canvas, which show
+              ;; again.
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed
+                               session (ladybird-test-frame-record
+                                        :width 60 :height 48 :flags 1 :seed 4)))
+                             '(painted)))
+              (should (equal sources (list nil)))
+              (should (= (ladybird-module-canvas-pixel canvas 7 5)
+                         (ladybird-test-formula 7 5 4 60 48)))
+              ;; A new ring takes the place of the one before when it has a
+              ;; picture.
+              (setq sources nil)
+              (ladybird-module--test-shm-write name 0 (make-string 8 0))
+              (ladybird-module-set-shm session 1 name layout)
+              (should-not sources)
+              (funcall publish 1 0)
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(painted)))
+              (should (equal sources (list canvas)))
+              ;; Another canvas takes the pictures from the one before.
+              (setq sources nil)
+              (ladybird-module-attach-canvas session 1 canvas)
+              (ladybird-module-attach-canvas session 1 other)
+              (should (equal sources (list nil canvas nil)))
+              (ladybird-module-attach-canvas session 1 canvas)
+              ;; Another ring for the same canvas, in an Emacs that cannot
+              ;; draw its pictures.
+              (setq able nil
+                    sources nil)
+              (ladybird-module-set-shm session 1 name layout)
+              (should (equal sources (list canvas)))
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(shm-error)))
+              ;; Nor in one that does not know them, which is no error to debug.
+              (fmakunbound 'gpu-canvas-set-source)
+              (let* ((debugged nil)
+                     (debug-on-error t)
+                     (debugger (lambda (&rest args) (push args debugged))))
+                (ladybird-module-attach-canvas session 1 canvas)
+                (should (equal (ladybird-test-statuses
+                                (ladybird-module-feed session (funcall record)))
+                               '(shm-error)))
+                (should (equal (ladybird-test-statuses
+                                (ladybird-module-feed
+                                 session (ladybird-test-frame-record
+                                          :width 60 :height 48 :flags 1 :seed 4)))
+                               '(painted)))
+                (should-not debugged))
+              ;; A frame of the stream ended the use of the ring.
+              (should (= (plist-get (ladybird-module-stats session) :shm-size) 0))
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(shm-error)))
+              ;; Without a canvas.
+              (ladybird-module-set-shm session 1 name layout)
+              (ladybird-module-detach session 1)
+              (should (equal (ladybird-test-statuses
+                              (ladybird-module-feed session (funcall record)))
+                             '(stored)))
+              (should-error (ladybird-module-set-shm session 1 name
+                                                     '(4 16384 16384 256 60 48))
+                            :type 'ladybird-module-error)
+              (should (= (plist-get (ladybird-module-stats session) :shm-size) 0)))))
+      (ladybird-module--test-shm-unlink name))))
+
 (ert-deftest ladybird-test-shm-open-failure ()
   :tags '(posix)
   (ladybird-test-with-session session

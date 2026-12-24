@@ -5,6 +5,8 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const Frame = @import("Frame.zig");
 const Parser = @import("Parser.zig");
+const Ring = @import("Ring.zig");
+const Shm = @import("shm.zig");
 const View = @import("View.zig");
 const zstd = @import("zstd.zig");
 
@@ -753,4 +755,143 @@ test "zstd content size" {
     try testing.expectEqual(zstd.ContentSize{ .known = 1600 * 1000 * 4 }, zstd.contentSize(body));
     try testing.expectEqual(zstd.ContentSize.invalid, zstd.contentSize("not zstd"));
     try testing.expectEqual(zstd.ContentSize.invalid, zstd.contentSize(""));
+}
+
+const ring_layout: Ring.Layout = .{ .slots = 3, .offset = 16384, .slot_size = 16384, .stride = 256, .width = 60, .height = 48 };
+
+fn ringSegment(name: [:0]const u8, layout: Ring.Layout) !Shm {
+    _ = Shm.unlink(name);
+    const last = [1]u8{0};
+    const size = layout.offset + layout.slots * layout.slot_size;
+    try testing.expectEqual(null, Shm.write(name, size - 1, &last));
+    defer _ = Shm.unlink(name);
+    return switch (Shm.open(name, .write)) {
+        .ok => |shm| shm,
+        .failed => error.ShmOpenFailed,
+    };
+}
+
+/// The server's side of a ring: pictures of a single color.
+const RingWriter = struct {
+    base: [*]u8,
+    layout: Ring.Layout,
+    serial: u64 = 0,
+
+    fn newestWord(self: RingWriter) *u64 {
+        return @ptrCast(@alignCast(self.base));
+    }
+
+    fn busyWord(self: RingWriter) *u32 {
+        return @ptrCast(@alignCast(self.base + 8));
+    }
+
+    /// Fill a free slot with COLOR and publish it.  Returns false if there
+    /// is none.
+    fn publish(self: *RingWriter, color: u32) bool {
+        const newest = @atomicLoad(u64, self.newestWord(), .seq_cst);
+        const busy = @atomicLoad(u32, self.busyWord(), .seq_cst);
+        const slot = for (0..self.layout.slots) |i| {
+            if (newest != 0 and newest & 0xff == i) continue;
+            if (busy & (@as(u32, 1) << @intCast(i)) == 0) break i;
+        } else return false;
+        const pixels: [*]u32 = @ptrCast(@alignCast(self.base + self.layout.offset + slot * self.layout.slot_size));
+        @memset(pixels[0 .. self.layout.stride / 4 * self.layout.height], color);
+        self.serial += 1;
+        @atomicStore(u64, self.newestWord(), self.serial << 8 | slot, .seq_cst);
+        return true;
+    }
+};
+
+test "ring hands out the newest picture and keeps its slot busy" {
+    const shm = try ringSegment("/ladybird-zig-ring", ring_layout);
+    const ring = try Ring.create(alloc, shm, ring_layout);
+    defer ring.unref();
+    var writer: RingWriter = .{ .base = @constCast(shm.base), .layout = ring_layout };
+
+    try testing.expectEqual(@as(u64, 0), ring.newest());
+    try testing.expectEqual(null, ring.take());
+    try testing.expect(writer.publish(1));
+    const first = ring.take().?;
+    try testing.expectEqual(@as(u64, 1), first.serial);
+    try testing.expectEqual(@as(u32, 1), writer.busyWord().*);
+    // Two readers have it: the slot is free after both released it.
+    const again = ring.take().?;
+    ring.release(again.slot);
+    try testing.expectEqual(@as(u32, 1), writer.busyWord().*);
+
+    // Two slots are left for the server, one of which has the newest.
+    for (2..6) |i| try testing.expect(writer.publish(@intCast(i)));
+    try testing.expectEqual(@as(u64, 5), ring.newest());
+    try testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, first.pixels[0..4], .little));
+    const newest = ring.take().?;
+    try testing.expectEqual(@as(u32, 5), std.mem.readInt(u32, newest.pixels[0..4], .little));
+    try testing.expect(writer.publish(6));
+    try testing.expect(!writer.publish(7));
+    ring.release(first.slot);
+    try testing.expect(writer.publish(7));
+    ring.release(newest.slot);
+    try testing.expectEqual(@as(u32, 0), writer.busyWord().*);
+
+    // Rows are `stride` bytes apart, and the target's are not.
+    var pixels: [60 * 48]u32 = @splat(0);
+    try testing.expect(ring.copyTo(.{ .pixels = &pixels, .width = 60, .height = 48 }));
+    for (pixels) |pixel| try testing.expectEqual(@as(u32, 7), pixel);
+    try testing.expect(!ring.matches(.{ .pixels = &pixels, .width = 48, .height = 60 }));
+}
+
+test "ring pictures do not change while they are read" {
+    const shm = try ringSegment("/ladybird-zig-race", ring_layout);
+    const ring = try Ring.create(alloc, shm, ring_layout);
+    defer ring.unref();
+
+    var done: std.atomic.Value(bool) = .init(false);
+    const thread = try std.Thread.spawn(.{}, struct {
+        fn run(base: [*]u8, stop: *std.atomic.Value(bool)) void {
+            var writer: RingWriter = .{ .base = base, .layout = ring_layout };
+            var color: u32 = 0;
+            while (!stop.load(.monotonic)) color +%= @intFromBool(writer.publish(color));
+        }
+    }.run, .{ @constCast(shm.base), &done });
+    var torn: usize = 0;
+    var taken: usize = 0;
+    var last: u64 = 0;
+    while (taken < 20000) {
+        const picture = ring.take() orelse continue;
+        defer ring.release(picture.slot);
+        taken += 1;
+        if (picture.serial < last) torn += 1;
+        last = picture.serial;
+        const pixels: [*]const u32 = @ptrCast(@alignCast(picture.pixels));
+        const color = pixels[0];
+        for (pixels[0 .. 64 * 48]) |pixel| {
+            if (pixel != color) {
+                torn += 1;
+                break;
+            }
+        }
+    }
+    done.store(true, .monotonic);
+    thread.join();
+    try testing.expectEqual(@as(usize, 0), torn);
+}
+
+test "ring layouts that do not fit are refused" {
+    const shm = try ringSegment("/ladybird-zig-layout", ring_layout);
+    defer shm.close();
+    const Field = std.meta.FieldEnum(Ring.Layout);
+    const cases = [_]struct { Field, u32 }{
+        .{ .slots, 1 },           .{ .slots, 4 },         .{ .slots, 33 },
+        .{ .offset, 0 },          .{ .offset, 16640 },    .{ .offset, 32768 },
+        .{ .slot_size, 8192 },    .{ .slot_size, 32768 }, .{ .stride, 128 },
+        .{ .stride, 240 },        .{ .stride, 512 },      .{ .width, 0 },
+        .{ .width, 65 },          .{ .height, 0 },        .{ .height, 65 },
+        .{ .height, 0xffffffff },
+    };
+    for (cases) |case| {
+        var layout = ring_layout;
+        switch (case[0]) {
+            inline else => |field| @field(layout, @tagName(field)) = case[1],
+        }
+        try testing.expectError(error.BadLayout, Ring.create(alloc, shm, layout));
+    }
 }

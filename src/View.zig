@@ -140,6 +140,8 @@ pub fn apply(
             source = segment[first..];
             stride = frame_stride;
         },
+        // The pictures of a ring do not pass through the store.
+        .ring => return .shm_error,
     }
     if (!same_size and !header.full()) return .stale;
     if (encoding == .zstd) {

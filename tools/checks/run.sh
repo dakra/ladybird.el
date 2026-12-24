@@ -25,14 +25,15 @@ shell_check() {
 
 mock_check() {
     echo "== mock"
-    local mock="$TOOLS_DIR/mock-server.py"
+    local run mock="$TOOLS_DIR/mock-server.py"
     [ -f "$mock" ] || { echo "mock: skipped, no $mock"; return; }
-    for options in "" "--zstd" "--shm"; do
-        local client_options=()
-        [ "$options" = "--shm" ] && client_options=(--shm)
+    for run in "" "--zstd" "--shm" "--shm ring"; do
+        local options="${run% ring}" client_options=()
+        [ "$run" = "--shm" ] && client_options=(--shm)
+        [ "$run" = "--shm ring" ] && client_options=(--shm-ring)
         if ! "${CLIENT[@]}" --server "python3 -I $mock --stdio --fps 0 $options" --strict \
             --url mock://page --viewport 320x240@1 --verify-formula 0 ${client_options[@]+"${client_options[@]}"}; then
-            FAILED+=("mock $options")
+            FAILED+=("mock $run")
             return
         fi
     done

@@ -175,10 +175,10 @@ propagate as Emacs' own `wrong-type-argument`.
 | `(ladybird-module-register-view SESSION VIEW)` | t; frames are stored only for registered views |
 | `(ladybird-module-forget-view SESSION VIEW)` | t if it was registered; frees its store, canvas ref and shm mapping |
 | `(ladybird-module-attach-canvas SESSION VIEW CANVAS)` | t; registers the view if needed |
-| `(ladybird-module-detach SESSION VIEW)` | t if a canvas was attached |
+| `(ladybird-module-detach SESSION VIEW)` | t if a canvas was attached; it shows its own pixels then, not those of a ring |
 | `(ladybird-module-repaint SESSION VIEW)` | `painted`, `size-mismatch`, `no-canvas`, or `no-frame` |
-| `(ladybird-module-view-size SESSION VIEW)` | `(W . H)` of the view's backing store, or nil |
-| `(ladybird-module-set-shm SESSION VIEW NAME)` | mapped size in bytes of the view's segment; NAME nil unmaps and returns nil; signals for an unregistered view |
+| `(ladybird-module-view-size SESSION VIEW)` | `(W . H)` of the view's backing store or of the pictures in its ring, or nil |
+| `(ladybird-module-set-shm SESSION VIEW NAME &optional RING)` | mapped size in bytes of the view's segment; NAME nil unmaps and returns nil; signals for an unregistered view |
 | `(ladybird-module-reset SESSION)` | nil; drops buffered bytes and desync state, keeps attachments/shm |
 | `(ladybird-module-stats SESSION)` | plist (below) |
 | `(ladybird-module-canvas-pixel CANVAS X Y)` | integer ARGB (test accessor) |
@@ -196,14 +196,15 @@ return value is a fresh list, one element per consumed record, in order:
   raw-byte chars, ghostel's `makeString` behaviour). Lisp does `json-parse-string`.
 - frame record → `(frame VIEW SEQ FRAME-W FRAME-H DPR DX DY DW DH FULL STATUS)` with
   integers, `DPR` float, `FULL` t/nil, `STATUS` one of
-  `painted` (pixels copied into the canvas),
+  `painted` (pixels copied into the canvas, or the canvas shows the ring that has them),
   `stored` (decoded into the backing store, no canvas attached — Lisp may attach and `repaint`),
   `size-mismatch` (decoded into the store; attached canvas has other dims — Lisp should set the
   spec's `:data-width/:data-height` to `FRAME-W×FRAME-H` and call `ladybird-module-repaint`),
   `stale` (non-full frame whose dims differ from the store; dropped),
   `bad-frame` (header validation failed; dropped),
   `decode-error` (zstd failed or produced the wrong size; dropped),
-  `shm-error` (encoding 2 without a mapping, or offset+size beyond the mapping; dropped),
+  `shm-error` (encoding 2 without a mapping, or offset+size beyond the mapping; encoding 3
+  without a ring of the frame's size, or in an Emacs that cannot show it; dropped),
   `unknown-view` (the view is not registered; nothing is stored),
   `canvas-error` (Emacs rejected the attached canvas; the frame is stored).
   A frame that fails leaves the store as it was. Frames above 256 MiB of pixels are
@@ -240,8 +241,8 @@ Per view the module keeps a **backing store**: a `frame_w × frame_h` ARGB buffe
 module, holding the latest composed frame. Rules, applied per frame record:
 
 1. Header validation: `dw,dh ≥ 1`, `dx+dw ≤ frame_w`, `dy+dh ≤ frame_h`, `frame_w,frame_h ≤
-   16384`, encoding ∈ {0,1,2}, raw payload length `= dw*dh*4`,
-   shm payload length `= 8`. Failure → `bad-frame`.
+   16384`, encoding ∈ {0,1,2,3}, raw payload length `= dw*dh*4`,
+   shm and ring payload length `= 8`. Failure → `bad-frame`.
 2. If the store has different dims: `full` → reallocate the store to `frame_w × frame_h`
    (zero-filled); not `full` → `stale`, stop.
 3. Decode the damage rect into the store (§3.3-3.5).
@@ -267,13 +268,26 @@ PROT_READ, MAP_SHARED, fd, 0)`, closes the fd, keeps `(name, base, size)`. Failu
 (signal). When `set-shm` signals, or the mapped size is smaller than the `size` of the `shm`
 message (`fstat` reports a page-rounded size), Lisp sends `shm_failed` (protocol §4.3) and calls `set-shm` with nil.
 
+`RING` is the list `(SLOTS OFFSET SLOT-SIZE STRIDE WIDTH HEIGHT)` of a segment that is a ring
+of pictures (protocol §4.5), which is mapped for writing as well. `src/Ring.zig` reads it. The
+frames of such a view do not pass through the backing store: once the ring has a picture and
+the attached canvas its size, the module makes the ring its source with `gpu-canvas-set-source`
+(`canvas-source.h` in the sources of dmacs), and the thread of Emacs that draws the
+frames takes the pictures from the ring itself. A frame record with encoding 3 only leads to
+a `canvas-refresh`, which makes that thread look at the ring again after a pause. The mapping
+lasts until the last user is done with it: the session, the canvas, or the GPU.
+`ladybird-module-repaint` copies the newest picture into the canvas's own pixels. A frame record
+does so only while `gpu-frame-enabled-p` is nil: Emacs can lose the GPU, and its frames show
+those pixels then. After the loss they are those of an earlier picture until the next record.
+
 ### 2.4 `ladybird-module-stats`
 
 Plist: `:state` (`ok`/`desynced`/`closed`), `:bytes-in`, `:records`, `:control-records`,
 `:frames`, `:frames-painted`, `:frames-dropped` (stale+bad+decode+shm), `:zstd-in-bytes`,
 `:zstd-out-bytes`, `:decode-ns` (cumulative zstd time), `:copy-ns`, `:buffered` (bytes waiting
 for a complete record), `:buffer-capacity`, `:largest-record`, `:dirty-views` (list of views
-painted since the last refresh), `:shm-size`, `:views` (list of `(VIEW W H ATTACHED-P)`).
+painted since the last refresh), `:shm-size`, `:views` (list of
+`(VIEW W H ATTACHED-P SHM-SIZE)`; W and H are 0 without a stored frame, as with a ring).
 
 ## 3. Internal design
 
@@ -288,6 +302,7 @@ client package repo; the repo root is set by the Elisp work package, called `<la
 | `src/Parser.zig` | pure record parser (no Emacs), unit-testable |
 | `src/Frame.zig` | frame header parse/validate, `FrameHeader` struct |
 | `src/View.zig` | backing store, decode-into-rect, canvas copy |
+| `src/Ring.zig` | ring of pictures in shared memory, as a canvas source for Emacs |
 | `src/zstd.zig` | thin wrapper over the vendored C decoder |
 | `src/shm.zig` | POSIX shm mapping (`std.c.shm_open`/`mmap`, or `posix.h` translate-c like ghostel) |
 | `src/tests.zig` | Zig unit test root (`zig build test`) |

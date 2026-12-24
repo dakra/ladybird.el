@@ -83,6 +83,7 @@ Client sends first:
  "viewport":{"width":1600,"height":1000,"dpr":2.0},
  "encodings":["zstd","raw"],
  "shm":true,
+ "shm_ring":true,
  "audio":true,
  "popups":true,
  "authentication":true,
@@ -95,7 +96,8 @@ at. `encodings` lists what the client can decode, in preference order. `shm` say
 client can map POSIX shared memory of the server's machine (only true when the client
 connected over stdio to a local process or over a Unix socket; the client decides from
 how it connected. A Unix socket may be an `ssh -L` forward of a remote one, which the
-client cannot see; `shm_failed`, §4.3, covers that case). `audio` says that the sound of the server's machine
+client cannot see; `shm_failed`, §4.3, covers that case). `shm_ring` says that it can take
+frames out of a ring there (§4.5). `audio` says that the sound of the server's machine
 reaches the client's user: a server with `"audio"` in `welcome.features` then plays the
 sound of the pages, also of those the client has hidden. It mutes them for a client that
 does not send `audio`, and while no client is connected. The page of a view with an owner
@@ -110,7 +112,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","authentication","audio"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","authentication","shm_ring","audio"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -123,7 +125,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"authentication"`, §7; `"audio"`, §2); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"authentication"`, §7; `"shm_ring"`, §4.5; `"audio"`, §2); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1), and `authentication` that it asks its user for a user name and a password (§7); each is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -270,7 +272,7 @@ u32  damage_x       rectangle of changed pixels within the frame
 u32  damage_y
 u32  damage_width
 u32  damage_height
-u8   encoding       0 = raw, 1 = zstd, 2 = shm
+u8   encoding       0 = raw, 1 = zstd, 2 = shm, 3 = ring
 u8   flags          bit 0 = full: the whole frame changed or its size changed; damage equals
                     the frame rectangle and the client must repaint everything
                     bit 1 = more: another record for the same presented frame follows
@@ -286,6 +288,7 @@ which is exactly the Emacs canvas's ARGB32. Alpha is 0xFF for page content.
 | 0 raw | `damage_width * damage_height * 4` bytes: the damage rectangle, rows tightly packed |
 | 1 zstd | one zstd frame, with its content size pledged in the frame header, that decompresses to the raw payload above |
 | 2 shm | `u64 offset`: the whole frame lives in the current shared memory segment (§4.3) at `offset`, row stride `frame_width * 4`. The damage rectangle says what changed since the last acked frame |
+| 3 ring | `u64 serial`: the view's ring (§4.5) has the picture `serial` or a newer one. The damage rectangle says what changed since the last record |
 
 The server chooses raw over zstd for small damage rectangles (under 16 KiB) and when
 the client did not offer zstd. Compression level is zstd 1 (fast).
@@ -342,6 +345,45 @@ is sent as horizontal bands: several frame records with consecutive `seq`, the s
 last. Each band is acked like any frame; the one-in-flight rule applies per band. Of the
 bands of a `full` frame only the first carries the `full` flag. Zstd frames are banded
 the same way, so no record decodes to more than 64 MiB.
+
+### 4.5 Ring of pictures
+
+With one frame in flight a page is drawn no faster than the client acknowledges, and a
+client that is busy for a moment shows nothing new meanwhile. A server that lists
+`"shm_ring"` in `welcome.features` gives a client that sent `"shm_ring":true` next to
+`"shm":true` in its `hello` a segment that holds several pictures. The server writes each
+presented frame into it without waiting for the client, and the client takes the newest
+picture whenever it draws, on any thread. `shm` then has the member `ring`:
+
+```json
+{"type":"shm","view":1,"name":"/ladybird-12345-2","size":45678592,
+ "ring":{"slots":3,"offset":16384,"slot_size":15220736,"stride":8192,"width":2016,"height":1858}}
+```
+
+Slot `n`, below `slots` (2 to 32), begins at byte `offset + n * slot_size` and holds a whole
+frame of `width` by `height` pixels in rows that are `stride` bytes apart. `stride` is a
+multiple of 256, `offset` and `slot_size` are multiples of 16384, so that a GPU can read
+the slots where they are. The segment begins with two little-endian integers that both
+sides read and write atomically, with sequential consistency:
+
+| offset | | written by | |
+| --- | --- | --- | --- |
+| 0 | `u64 newest` | server | `serial << 8 \| slot` of the newest picture, 0 before the first. Serials begin at 1 and grow |
+| 8 | `u32 busy` | client | bit `n` is set while the client reads slot `n` |
+
+To take a picture the client loads `newest`, sets the slot's bit in `busy` and loads
+`newest` again; when that has changed it clears the bit and starts over. It clears the bit
+when it is done with the pixels. The server writes only into a slot that is neither the
+newest nor busy, and then stores `newest`. While there is no such slot it keeps the latest
+frame back and tries again soon. A client that holds one picture needs three slots.
+
+The client maps the segment for reading and writing. A ring has one size: a frame of
+another size comes with a new segment, and so does another client. Frame records with
+encoding 3 follow §4.2: the server sends one when a picture was published after the last
+record and that is acknowledged. They tell a client that has stopped looking at the ring
+that the page draws again; a client without a drawing thread copies the damage rectangle
+out of the newest picture when the record arrives. `shm_failed` (§4.3) ends rings as well.
+A server that cannot make a ring for a view sends its frames in the other encodings.
 
 ## 5. Input
 
@@ -1008,7 +1050,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","authentication","audio"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","authentication","shm_ring","audio"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,

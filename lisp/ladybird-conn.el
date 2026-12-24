@@ -35,13 +35,14 @@
 (require 'subr-x)
 (require 'url-util)
 
+(declare-function gpu-frame-enabled-p "ext:gfxfns" (&optional frame))
 (declare-function ladybird-module-create-session "ext:ladybird-module")
 (declare-function ladybird-module-close "ext:ladybird-module" (session))
 (declare-function ladybird-module-feed "ext:ladybird-module"
                   (session bytes &optional no-refresh))
 (declare-function ladybird-module-reset "ext:ladybird-module" (session))
 (declare-function ladybird-module-set-shm "ext:ladybird-module"
-                  (session view name))
+                  (session view name &optional ring))
 
 (defconst ladybird-version "0.2.0"
   "Version of the ladybird package.")
@@ -460,6 +461,18 @@ machine."
   (or (eq (plist-get endpoint :kind) 'local)
       (ladybird--shm-p endpoint)))
 
+(defun ladybird--shm-ring-p ()
+  "Return non-nil if Emacs draws canvas pictures outside of redisplay.
+That takes a build with `gpu-canvas-set-source' and the GPU for every
+graphical frame.  Child frames do not count: the GPU draws them from
+when they are first shown."
+  (and (fboundp 'gpu-canvas-set-source)
+       (when-let* ((frames (seq-filter (lambda (frame)
+                                         (and (display-graphic-p frame)
+                                              (not (frame-parent frame))))
+                                       (frame-list))))
+         (seq-every-p #'gpu-frame-enabled-p frames))))
+
 (defun ladybird--endpoint-name (endpoint)
   "Return a short description of ENDPOINT."
   (pcase (plist-get endpoint :kind)
@@ -696,6 +709,9 @@ An error in a callback is reported and the others are still called."
                          (dpr . ,(float dpr))))
             (encodings . ["zstd" "raw"])
             (shm . ,(ladybird--bool (ladybird--shm-p (ladybird--conn-dialed conn))))
+            (shm_ring . ,(ladybird--bool
+                          (and (ladybird--shm-p (ladybird--conn-dialed conn))
+                               (ladybird--shm-ring-p))))
             (audio . ,(ladybird--bool (ladybird--audio-p (ladybird--conn-dialed conn))))
             (popups . t)
             (authentication . t)
@@ -1193,8 +1209,12 @@ left alone; the frames of such a view are not kept."
     (when (gethash view (ladybird--conn-views conn))
       (unless (and (ladybird--shm-p (ladybird--conn-dialed conn))
                    (condition-case nil
-                       (>= (ladybird-module-set-shm decoder view
-                                                    (alist-get 'name msg))
+                       (>= (ladybird-module-set-shm
+                            decoder view (alist-get 'name msg)
+                            (when-let* ((ring (alist-get 'ring msg)))
+                              (mapcar (lambda (key) (alist-get key ring))
+                                      '(slots offset slot_size stride
+                                              width height))))
                            (alist-get 'size msg))
                      (error nil)))
         (ignore-errors (ladybird-module-set-shm decoder view nil))

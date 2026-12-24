@@ -1,0 +1,10 @@
+# T7: run with --shm-ring --url animate.html.
+# Pictures go into the ring while a frame waits for its acknowledgement, which holds up only the next record.
+expect-frame encoding=ring full=true
+ack off
+expect-frame encoding=ring
+pictures 30 5
+expect-no-frame 0.3
+ack on
+expect-frame encoding=ring full=false
+pictures 10 5

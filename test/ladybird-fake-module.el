@@ -47,7 +47,7 @@ With nil no segment can be mapped and the function signals an error.")
 (cl-defstruct (ladybird-fake-module--view
                (:constructor ladybird-fake-module--make-view)
                (:copier nil))
-  width height pixels canvas shm)
+  width height pixels canvas shm ring)
 
 (defun ladybird-fake-module--u32 (string position)
   "Return the little-endian u32 of STRING at POSITION."
@@ -148,9 +148,12 @@ The result must be SIZE bytes long."
                         (pcase encoding
                           (0 (= body (* dw dh 4)))
                           (1 t)
-                          (2 (= body 8)))))
+                          ((or 2 3) (= body 8)))))
               'bad-frame)
-             (t (ladybird-fake-module--decode
+             ((= encoding 3)
+              (ladybird-fake-module--picture session view fw fh))
+             (t (ladybird-fake-module--end-ring session view)
+                (ladybird-fake-module--decode
                  session view fw fh dx dy dw dh encoding full
                  (substring payload 44))))))
       (if (eq status 'painted)
@@ -158,6 +161,27 @@ The result must be SIZE bytes long."
         (unless (memq status '(stored size-mismatch canvas-error))
           (cl-incf (ladybird-fake-module--session-dropped session))))
       (list 'frame view seq fw fh dpr dx dy dw dh full status))))
+
+(defun ladybird-fake-module--end-ring (session view)
+  "Unmap the ring of VIEW in SESSION, if it has one."
+  (let ((state (ladybird-fake-module--view session view)))
+    (when (ladybird-fake-module--view-ring state)
+      (setf (ladybird-fake-module--view-ring state) nil
+            (ladybird-fake-module--view-shm state) nil))))
+
+(defun ladybird-fake-module--picture (session view fw fh)
+  "Return the status of a frame of VIEW in SESSION that is in its ring.
+The frame is FW x FH.  Its pixels are not read."
+  (let* ((state (ladybird-fake-module--view session view))
+         (canvas (ladybird-fake-module--view-canvas state)))
+    (cond
+     ((not (equal (ladybird-fake-module--view-ring state) (cons fw fh)))
+      'shm-error)
+     ((null canvas) 'stored)
+     ((not (equal (ladybird-fake-module--canvas-size canvas) (cons fw fh)))
+      'size-mismatch)
+     (t (cl-pushnew view (ladybird-fake-module--session-dirty session))
+        'painted))))
 
 (defun ladybird-fake-module--decode (session view fw fh dx dy dw dh encoding
                                            full body)
@@ -363,13 +387,21 @@ A frame for a view that is not registered is reported as
           (delq view (ladybird-fake-module--session-dirty session)))
     t))
 
-(defun ladybird-module-set-shm (session view name)
+(defun ladybird-module-set-shm (session view name &optional ring)
   "Map the shared memory segment NAME for VIEW in SESSION; return its size.
-A nil NAME unmaps the view's segment."
+A nil NAME unmaps the view's segment.  RING is the layout (SLOTS OFFSET
+SLOT-SIZE STRIDE WIDTH HEIGHT) of a segment that is a ring of pictures."
   (ladybird-fake-module--live session)
   (let ((state (or (ladybird-fake-module--view session view)
                    (signal 'ladybird-module-error
                            (list (format "view %d is not registered" view))))))
+    (setf (ladybird-fake-module--view-ring state)
+          (and ring (cons (nth 4 ring) (nth 5 ring))))
+    ;; The frames of a ring are not stored.
+    (when ring
+      (setf (ladybird-fake-module--view-width state) nil
+            (ladybird-fake-module--view-height state) nil
+            (ladybird-fake-module--view-pixels state) nil))
     (cond
      ((null name) (setf (ladybird-fake-module--view-shm state) nil))
      (ladybird-fake-module-shm-size

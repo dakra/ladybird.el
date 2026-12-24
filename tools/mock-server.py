@@ -380,6 +380,7 @@ class View:
         self.shm = None
         self.old_shm = None
         self.shm_announced = False
+        self.unannounced = None  # the damage of its pictures since the last frame record
         self.hints = None  # {"id", "items", "prefix"} of the hint session
         self.dialog = None  # the id of the dialog that is open
         # The requests of the evals that have no answer yet, each under an object of its own.
@@ -500,6 +501,7 @@ class Client:
         self.ready = False
         self.encoding = "raw"
         self.shm = False
+        self.shm_ring = False
         self.viewport = (800, 600, 1.0)
         self.popups = False
         self.authentication = False
@@ -770,6 +772,10 @@ class Server:
         for view in self.views.values():
             view.in_flight = None
             view.shm_announced = False
+            # The next client has a ring of its own.
+            if view.shm and view.shm.ring:
+                self.release(view.old_shm)
+                view.old_shm, view.shm = view.shm, None
             # A client that goes away ends its hint sessions.
             if view.hints:
                 view.hints = None
@@ -887,6 +893,7 @@ class Server:
                                              ("color_scheme", False),
                                              ("force_dark", False),
                                              ("authentication", False),
+                                             ("shm_ring", not self.args.shm),
                                              ("audio", False))
                  if not left_out]
         features = {"features": names} if names else {}
@@ -1232,6 +1239,8 @@ class Server:
 
     def release(self, segment):
         if segment:
+            if segment.ring:
+                segment.ring.close()
             segment.close()
             try:
                 segment.unlink()
@@ -1241,7 +1250,12 @@ class Server:
     def segment(self, view):
         """Return VIEW's shared memory segment, announcing a new one."""
         size = view.width * view.height * 4
-        if view.shm and view.shm.size < size:
+        layout = None
+        if self.client.shm_ring:
+            layout = lp.ring_layout(view.width, view.height)
+            size = lp.Ring.size(layout)
+        if view.shm and (view.shm.size < size
+                         or layout != (view.shm.ring and view.shm.ring.layout)):
             self.release(view.old_shm)
             view.old_shm, view.shm = view.shm, None
         if not view.shm:
@@ -1250,14 +1264,15 @@ class Server:
             view.shm = shared_memory.SharedMemory(
                 name=f"ladybird-{os.getpid()}-{self.shm_generation}",
                 create=True, size=size)
+            view.shm.ring = layout and lp.Ring(view.shm.buf, layout)
             view.shm_announced = False
         if not view.shm_announced:
             view.shm_announced = True
             # Left unflushed: it goes out in one write with its frame.
             self.client.out += lp.encode_control(
                 {"type": "shm", "view": view.id,
-                 "name": "/" + view.shm.name.lstrip("/"),
-                 "size": view.shm.size})
+                 "name": "/" + view.shm.name.lstrip("/"), "size": view.shm.size,
+                 **({"ring": layout} if layout else {})})
         return view.shm
 
     def banding(self):
@@ -1305,6 +1320,9 @@ class Server:
         With --band-rows a frame taller than that goes in bands; while
         one view's frame is in bands the others wait."""
         client = self.client
+        if client and client.ready and client.shm_ring and view.visible:
+            self.pump_ring(view)
+            return
         if (not client or not client.ready or view.in_flight is not None
                 or view.damage is None or not view.visible or view.bands):
             return
@@ -1345,6 +1363,47 @@ class Server:
                   "encoding": ("raw", "zstd", "shm")[encoding],
                   "seed": view.seed, "scroll": view.scroll})
         self.flush(client)
+
+    def pump_ring(self, view):
+        """Publish VIEW's pending damage in its ring, and send a record of what
+        was published since the last one unless a frame is in flight."""
+        if view.damage is not None:
+            ring = view.shm and view.shm.ring
+            if not ring or ring.layout != lp.ring_layout(view.width, view.height):
+                # A segment lasts until the client has acknowledged a frame in it.
+                if view.in_flight is not None:
+                    return
+                view.unannounced = None
+                view.damage_all()
+            if view.dirty:
+                view.render()
+            if self.segment(view).ring.publish(view.framebuffer) is None:
+                self.after(0.002, lambda: self.pump(view))
+            else:
+                left, top, width, height = view.damage
+                right, bottom = left + width, top + height
+                if view.unannounced:
+                    x, y, w, h = view.unannounced
+                    left, top = min(left, x), min(top, y)
+                    right, bottom = max(right, x + w), max(bottom, y + h)
+                view.unannounced = (left, top, right - left, bottom - top)
+                view.damage = None
+        if view.unannounced is None or view.in_flight is not None:
+            return
+        x, y, w, h = view.unannounced
+        view.unannounced = None
+        full = (x, y, w, h) == (0, 0, view.width, view.height)
+        view.seq += 1
+        self.client.out += lp.encode_frame(
+            view.seq, view.id, view.width, view.height, view.dpr, x, y, w, h,
+            lp.ENCODING_RING, lp.FLAG_FULL if full else 0,
+            struct.pack("<Q", view.shm.ring.serial()))
+        view.in_flight = view.seq
+        self.log({"type": "_frame_sent", "view": view.id, "seq": view.seq,
+                  "frame_width": view.width, "frame_height": view.height,
+                  "x": x, "y": y, "width": w, "height": h, "full": full,
+                  "encoding": "ring", "seed": view.seed, "scroll": view.scroll})
+        self.flush(self.client)
 
     def tick(self):
         for view in self.views.values():
@@ -1792,6 +1851,7 @@ class Server:
                 and lp.zstd_available()):
             client.encoding = "zstd"
         client.shm = bool(self.args.shm and m.get("shm"))
+        client.shm_ring = bool(client.shm and m.get("shm_ring"))
         client.popups = m.get("popups") is True
         client.authentication = m.get("authentication") is True
         client.ready = True
@@ -1988,7 +2048,7 @@ class Server:
     def on_shm_failed(self, client, m):
         # Every view of the connection goes over to stream frames, each
         # with a whole frame next.
-        client.shm = False
+        client.shm = client.shm_ring = False
         failed = self.views.get(m.get("view"))
         if failed:
             failed.in_flight = None
@@ -2697,6 +2757,47 @@ def selftest():
     segment.close()
     client.send({"type": "shm_failed", "view": header.view})
     client.ack(header)
+    header, body = client.frame()
+    assert header.encoding == lp.ENCODING_RAW and header.full
+    client.sock.close()
+    thread.join(5)
+
+    # A ring goes on while the client owes an acknowledgement.
+    client, thread = serve("--shm", "--views", "1", "--fps", "50")
+    client.send({**hello, "shm": True, "shm_ring": True})
+    assert "shm_ring" in client.expect("welcome")["features"]
+    client.expect("state")
+    announced = client.expect("shm")
+    header, body = client.frame()
+    assert header.encoding == lp.ENCODING_RING and header.full
+    assert struct.unpack("<Q", body)[0] == 1
+    segment = shared_memory.SharedMemory(name=announced["name"].lstrip("/"))
+    ring = lp.Ring(segment.buf, announced["ring"])
+    held = ring.take()
+    first = bytes(ring.buffer[ring.rows(held)[599]:][:3200])
+    deadline = time.monotonic() + 5
+    while ring.serial() < 6:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert first == bytes(ring.buffer[ring.rows(held)[599]:][:3200])
+    assert ring.newest[0] & 0xFF != held
+    ring.release(held)
+    client.ack(header)
+    header, body = client.frame()
+    assert header.encoding == lp.ENCODING_RING and struct.unpack("<Q", body)[0] >= 6
+    # A frame of another size waits for the acknowledgement, and has nothing of the ring before.
+    client.send({"type": "mouse", "view": header.view, "kind": "down", "x": 700, "y": 500,
+                 "button": "left", "buttons": ["left"], "modifiers": 0,
+                 "clicks": 1})
+    client.send({"type": "set_viewport", "view": header.view, "width": 400, "height": 300, "dpr": 1})
+    client.ack(header)
+    announced = client.expect("shm")
+    assert (announced["ring"]["width"], announced["ring"]["height"]) == (400, 300)
+    header, body = client.frame()
+    assert header.full and (header.damage_width, header.damage_height) == (400, 300)
+    ring.close()
+    segment.close()
+    client.send({"type": "shm_failed", "view": header.view})
     header, body = client.frame()
     assert header.encoding == lp.ENCODING_RAW and header.full
     client.sock.close()

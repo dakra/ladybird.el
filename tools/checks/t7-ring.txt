@@ -1,0 +1,10 @@
+# T7: run with --shm-ring --url text.html --viewport 800x600@1.
+# The ring is announced before the first frame in it, and a viewport of another size gets a new one.
+expect shm ring.slots=3 ring.width=800 ring.height=600
+expect-frame encoding=ring full=true width=800 height=600
+{"type":"set_viewport","width":1600,"height":1000,"dpr":2}
+expect shm ring.width=1600 ring.height=1000
+expect-frame encoding=ring full=true width=1600 height=1000 dpr=2
+{"type":"set_viewport","width":800,"height":600,"dpr":1}
+expect shm ring.width=800 ring.height=600
+expect-frame encoding=ring full=true width=800 height=600 dpr=1

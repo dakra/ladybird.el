@@ -579,6 +579,8 @@ in its window and the others in no window."
 (defun ladybird-live-color-in (buffer x y)
   "Return the colour of BUFFER's canvas at X, Y in Emacs pixels, as \"#rrggbb\"."
   (with-current-buffer buffer
+    ;; The pictures of a ring are not in the pixels of the canvas.
+    (ladybird-module-repaint (ladybird--conn-decoder ladybird--conn) ladybird--view)
     (format "#%06x"
             (logand #xffffff
                     (ladybird-module-canvas-pixel

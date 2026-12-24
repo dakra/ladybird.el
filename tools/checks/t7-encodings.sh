@@ -1,5 +1,6 @@
 #!/bin/bash
-# T7: raw, zstd and shared memory frames all give the same pixels; shm_failed falls back to the stream.
+# T7: raw, zstd and shared memory frames, in a ring or not, all give the same pixels; shm_failed falls back to the
+# stream.
 set -u
 . "$(dirname "$0")/common.sh"
 
@@ -34,6 +35,14 @@ except FileNotFoundError:
 sys.exit(1)' "$name" || fail "segment $name outlived the server"
 done
 [ "$(grep -c '^< {"type": "shm"' "$WORK/shm.out")" -ge 2 ] || fail "no second segment after the resize"
+
+run ring --shm-ring --script "$CHECKS_DIR/t7-ring.txt"
+grep -q "frames: [0-9]* (ring [0-9]*)," "$WORK/ring.out" || fail "ring run used another encoding"
+cmp "$WORK/raw.png" "$WORK/ring.png" || fail "ring pixels differ from raw"
+
+"${CLIENT[@]}" --server "$SERVER" --strict --url "$(page animate.html)" --shm-ring \
+    --script "$CHECKS_DIR/t7-ring-unacknowledged.txt" 2>"$WORK/unacknowledged.out" \
+    || { cat "$WORK/unacknowledged.out" >&2; fail "ring without acknowledgements"; }
 
 run shm-failed --encodings zstd,raw --shm --fail-shm
 grep -q "shm failures: 1;" "$WORK/shm-failed.out" || fail "expected one shm failure"

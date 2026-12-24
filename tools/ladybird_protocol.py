@@ -28,6 +28,9 @@ MAX_FRAME_BYTES = 256 * 1024 * 1024
 ENCODING_RAW = 0
 ENCODING_ZSTD = 1
 ENCODING_SHM = 2
+ENCODING_RING = 3
+# The offset and the slot size of a ring are multiples of this.
+RING_PAGE = 16384
 
 FLAG_FULL = 1
 FLAG_MORE = 2
@@ -221,7 +224,7 @@ class FrameHeader:
         if self.encoding == ENCODING_RAW:
             if body_length != self.raw_size:
                 raise BadFrame("payload-size")
-        elif self.encoding == ENCODING_SHM:
+        elif self.encoding in (ENCODING_SHM, ENCODING_RING):
             if body_length != 8:
                 raise BadFrame("payload-size")
         elif self.encoding != ENCODING_ZSTD:
@@ -297,6 +300,71 @@ def write_ppm(path, fw, fh, bgra):
     with open(path, "wb") as f:
         f.write(b"P6\n%d %d\n255\n" % (fw, fh))
         f.write(rgb)
+
+
+def ring_layout(width, height, slots=3):
+    """Return the `ring` member of the shm message for pictures of WIDTH by HEIGHT."""
+    stride = (width * 4 + 255) // 256 * 256
+    slot_size = (stride * height + RING_PAGE - 1) // RING_PAGE * RING_PAGE
+    return {"slots": slots, "offset": RING_PAGE, "slot_size": slot_size,
+            "stride": stride, "width": width, "height": height}
+
+
+class Ring:
+    """A ring of pictures (section 4.5) in BUFFER, the segment mapped for writing.
+
+    Python has no atomic access to memory; a load or store of an aligned item of a
+    memoryview is one, which does for tests."""
+
+    def __init__(self, buffer, layout):
+        self.layout = layout
+        self.buffer = memoryview(buffer)
+        self.newest = self.buffer[0:8].cast("Q")
+        self.busy = self.buffer[8:12].cast("I")
+
+    @staticmethod
+    def size(layout):
+        return layout["offset"] + layout["slots"] * layout["slot_size"]
+
+    def rows(self, slot):
+        """Return the range of the offsets of the rows in SLOT."""
+        start = self.layout["offset"] + slot * self.layout["slot_size"]
+        return range(start, start + self.layout["height"] * self.layout["stride"],
+                     self.layout["stride"])
+
+    def serial(self):
+        return self.newest[0] >> 8
+
+    def publish(self, pixels):
+        """Publish the frame PIXELS; return its serial, or None while no slot is free."""
+        newest, busy = self.newest[0], self.busy[0]
+        slot = next((n for n in range(self.layout["slots"])
+                     if not busy >> n & 1 and not (newest and newest & 0xFF == n)), None)
+        if slot is None:
+            return None
+        width = self.layout["width"] * 4
+        for row, at in enumerate(self.rows(slot)):
+            self.buffer[at:at + width] = pixels[row * width:(row + 1) * width]
+        serial = (newest >> 8) + 1
+        self.newest[0] = serial << 8 | slot
+        return serial
+
+    def take(self):
+        """Mark the newest picture as busy and return its slot, or None if there is none."""
+        while newest := self.newest[0]:
+            slot = newest & 0xFF
+            self.busy[0] |= 1 << slot
+            if self.newest[0] == newest:
+                return slot
+            self.busy[0] &= ~(1 << slot)
+        return None
+
+    def release(self, slot):
+        self.busy[0] &= ~(1 << slot)
+
+    def close(self):
+        for view in (self.newest, self.busy, self.buffer):
+            view.release()
 
 
 def zstd_available():
@@ -383,6 +451,7 @@ def _selftest():
 
     header().validate(64 * 48 * 4)
     header(encoding=ENCODING_SHM).validate(8)
+    header(encoding=ENCODING_RING).validate(8)
     header(encoding=ENCODING_ZSTD).validate(17)
     bad_cases = [
         (header(dw=0), 0),
@@ -392,9 +461,10 @@ def _selftest():
         (header(fw=MAX_FRAME_DIMENSION + 1, dw=1, dh=1), 4),
         (header(fw=0, dw=1, dh=1), 4),
         (header(fw=8192, fh=8193, dw=1, dh=1), 4),
-        (header(encoding=3), 4),
+        (header(encoding=4), 4),
         (header(), 64 * 48 * 4 - 1),
         (header(encoding=ENCODING_SHM), 4),
+        (header(encoding=ENCODING_RING), 4),
     ]
     for case, length in bad_cases:
         try:

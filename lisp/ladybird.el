@@ -1224,6 +1224,9 @@ buffer from being killed."
         (when (and ladybird--hint (eq (ladybird--hint-buffer ladybird--hint)
                                       (current-buffer)))
           (ladybird--hint-stop t))
+        ;; Its shared memory would stay for as long as the image is cached.
+        (when (and ladybird--canvas (fboundp 'gpu-canvas-set-source))
+          (gpu-canvas-set-source ladybird--canvas nil))
         (ladybird--kill-view))
     (error (message "ladybird: closing %s: %S" (buffer-name) err))))
 
