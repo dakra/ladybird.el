@@ -824,8 +824,11 @@ session.  A canvas of the first frame's size is attached to view 1."
                     ((:kind local :command ("x")) . t)))
       (setq ladybird-test-sent nil)
       (ladybird--connect (list (format "%S" (car case)) (car case)) #'ignore)
-      (should (eq (alist-get 'shm (car (ladybird-test-sent "hello")))
-                  (cdr case))))))
+      (let ((hello (car (ladybird-test-sent "hello"))))
+        (should (eq (alist-get 'shm hello) (cdr case)))
+        ;; The sound of another machine is of no use here.
+        (should (eq (alist-get 'audio hello)
+                    (or (eq (plist-get (car case) :kind) 'local) (cdr case))))))))
 
 (ert-deftest ladybird-conn-test-download-directory ()
   (ladybird-test-with-env

@@ -886,7 +886,8 @@ class Server:
                                               or not self.args.server_control_cookies),
                                              ("color_scheme", False),
                                              ("force_dark", False),
-                                             ("authentication", False))
+                                             ("authentication", False),
+                                             ("audio", False))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -3147,7 +3148,8 @@ def selftest_hints(serve, hello):
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
-                                   "control_media_features", "color_scheme", "force_dark", "authentication"]
+                                   "control_media_features", "color_scheme", "force_dark", "authentication",
+                                   "audio"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3297,7 +3299,8 @@ def selftest_hints(serve, hello):
                            "--no-source", "--no-control", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["private_views", "color_scheme", "force_dark", "authentication"], welcome
+    assert welcome["features"] == ["private_views", "color_scheme", "force_dark", "authentication",
+                                   "audio"], welcome
     assert "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")

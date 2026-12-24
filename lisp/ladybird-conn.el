@@ -453,6 +453,13 @@ before."
            (plist-get endpoint :shm))
        (not (member endpoint ladybird--no-shm-endpoints))))
 
+(defun ladybird--audio-p (endpoint)
+  "Return non-nil if the sound of a server at ENDPOINT is heard here.
+A Unix socket on which memory cannot be shared leads to another
+machine."
+  (or (eq (plist-get endpoint :kind) 'local)
+      (ladybird--shm-p endpoint)))
+
 (defun ladybird--endpoint-name (endpoint)
   "Return a short description of ENDPOINT."
   (pcase (plist-get endpoint :kind)
@@ -689,6 +696,7 @@ An error in a callback is reported and the others are still called."
                          (dpr . ,(float dpr))))
             (encodings . ["zstd" "raw"])
             (shm . ,(ladybird--bool (ladybird--shm-p (ladybird--conn-dialed conn))))
+            (audio . ,(ladybird--bool (ladybird--audio-p (ladybird--conn-dialed conn))))
             (popups . t)
             (authentication . t)
             ,@(and ladybird-download-directory

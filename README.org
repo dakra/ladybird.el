@@ -556,6 +556,14 @@ connection dropped when no answer comes within =ladybird-ping-timeout=.
 When a local or ssh server cannot be started or exits, the message has the last line it
 or ssh wrote to standard error; the buffer =" *ladybird-stderr*"= has all of it.
 
+* Sound
+
+The sound of a page plays on the machine of its server, also while no window shows the
+page.  Emacs asks only a server on this machine for it; others stay silent.  A Unix socket
+that is forwarded to another machine needs =:shm nil= in its endpoint for that.  Pages of
+agents and shell scripts are heard while a window shows them.  Without a connected Emacs
+every page is muted.  Pages that may use the microphone get silence from it.
+
 * Several pages
 
 Every page is a buffer of its own.  =M-x ladybird=, =C-u C-c C-l=, =c= in command mode,
