@@ -61,7 +61,7 @@ there is none for them, a hidden `HeadlessWebView::create_child` (2.11).
 | `Libraries/LibWebView/ZweipunktFrameEncoder.h/.cpp` | Pixel copy from `Gfx::Bitmap` (BGRA swizzle if needed), zstd compression (`ZSTD_CCtx` reuse, level 1), `ZweipunktSharedFrameBuffer` (POSIX shm object: create, grow-by-replace, unlink). |
 | `Libraries/LibWebView/ZweipunktWebView.h/.cpp` | `class ZweipunktWebView final : public HeadlessWebView`: one view, with everything that is per view (frames and their flow control, shared memory, state, input, requests, find, hints, screenshots, console). |
 | `Libraries/LibWebView/ZweipunktServer.h/.cpp` | `ZweipunktServer`: the transport, the handshake, the views and the dispatch of client messages to them, and the turns the views take on the connection (§2.10). |
-| `Libraries/LibWebView/ZweipunktVersion.h` | The version of the server and the commit of Ladybird it is based on: `--version` and `welcome.server`. |
+| `Libraries/LibWebView/ZweipunktVersion.h` | The version of the server and the release of Ladybird it is based on: `--version` and `welcome.server`. |
 | `UI/Zweipunkt/main.cpp`, `CMakeLists.txt` | The program `zweipunkt`: finds the hub, also when it is started through a symbolic link, and `execv`s it in the server mode. It answers `--version` and refuses another `--headless` mode. |
 | `tools/ladybird-client.py` (in `/Users/daniel/src/dakra/ladybird/tools/`) | Python test client, section 5.9. |
 

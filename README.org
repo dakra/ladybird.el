@@ -143,7 +143,7 @@ the newest release of the server alone, for the user who runs it, on another mac
 #+begin_src sh
 curl -fsSL https://raw.githubusercontent.com/dakra/ladybird.el/main/install-zweipunkt.sh | sh
 ssh devbox sh < install-zweipunkt.sh           # from a checkout of the package
-ssh devbox sh -s 0.2.0 < install-zweipunkt.sh  # that version
+ssh devbox sh -s 0.3.0 < install-zweipunkt.sh  # that version
 #+end_src
 
 The last line that it prints is the path of the program, which an endpoint for another
@@ -170,8 +170,8 @@ builds the third-party libraries, takes long and needs some 20 GB of disk space.
 
 It runs from the build directory, whose libraries and helper programs it uses; a symbolic
 link to it, from a directory in =PATH= for example, works as well.  =zweipunkt --version=
-prints its version and the commit of Ladybird it is based on.  The branch
-is rebased onto upstream from time to time, so update a checkout with
+prints its version and the release of Ladybird it is based on.  The branch
+is rebased for a newer release of Ladybird, so update a checkout with
 
 #+begin_src sh
 git fetch && git reset --hard origin/zweipunkt   # discards local changes

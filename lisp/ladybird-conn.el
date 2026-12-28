@@ -44,7 +44,7 @@
 (declare-function ladybird-module-set-shm "ext:ladybird-module"
                   (session view name &optional ring))
 
-(defconst ladybird-version "0.2.0"
+(defconst ladybird-version "0.3.0"
   "Version of the ladybird package.")
 
 (defconst ladybird--protocol 1

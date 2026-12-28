@@ -1744,7 +1744,8 @@ the next client gets none of them.
 
 Limits the server enforces: every string that comes from a page (title, URL, dialog and
 console text, tooltip, selection, clipboard, select labels) is cut to 1 MiB of UTF-8 and
-is always valid UTF-8 (a lone surrogate becomes U+FFFD); a favicon whose PNG is larger is
+is always valid UTF-8 (a lone surrogate becomes U+FFFD); the page process has cut a title
+to 4096 UTF-16 code units before; a favicon whose PNG is larger is
 sent with `png` null. Wheel deltas beyond ±1e6 or not finite, a `code_point` that is not a
 Unicode scalar value, and a history `delta` beyond ±10000 are answered with `error` and
 not forwarded. A `create_view` with an unusable URL or `dpr` fails with `error` and

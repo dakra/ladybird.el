@@ -2,9 +2,10 @@
 {"type":"set_focus","focused":true}
 settle 0.3
 
-# Text from the page is cut to 1 MiB, and what is not UTF-16 becomes a replacement character.
+# Text from the page is cut to 1 MiB, and what is not UTF-16 becomes a replacement character. The page process cuts a
+# title to 4096 UTF-16 code units.
 {"type":"load_html","html":"<script>document.title = 'a'.repeat(12 << 20)</script>long title"}
-expect state title#=1048576
+expect state title#=4096
 {"type":"load_html","html":"<script>document.title = 'T\\ud800X'</script>lone surrogate"}
 expect state 'title="T�X"'
 {"type":"set_console","enabled":true}

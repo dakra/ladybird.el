@@ -14,9 +14,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ladybird_protocol as proto  # noqa: E402
 
 path = sys.argv[1]
-PAGE = "<!DOCTYPE html><title>Private</title><a id=window target=_blank href='/opened'>window</a>"
+PAGE = (
+    "<!DOCTYPE html><title>Private</title><a id=window target=_blank href='/opened'>window</a>"
+    "<a id=slow download href='/slow.bin' onclick='setTimeout(work, 300)'>slow</a>"
+    "<script>function work() { const end = Date.now() + 1500; while (Date.now() < end); }</script>"
+)
 # The second half of the download comes once this is set.
 release = threading.Event()
+# The response to the download of a link comes once this is set.
+respond = threading.Event()
+asked = threading.Event()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -32,6 +39,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             release.wait(30)
             self.wfile.write(b"b" * 1024)
             return
+        if self.path == "/slow.bin":
+            asked.set()
+            respond.wait(30)
         # The cookies that the site is sent, or a page.
         cookies = self.path == "/cookie"
         body = (self.headers.get("Cookie", "") if cookies else PAGE).encode()
@@ -125,6 +135,15 @@ assert os.path.getsize(saved) == 2048, saved
 again = opened(f"{site}/again", True)
 assert cookies(again) == ["", ""], cookies(again)
 assert cookies(normal) == ["who=normal", "who=normal"], cookies(normal)
-for view in (again, normal):
-    assert control.ask({"type": "close_view", "view": view})["type"] == "done"
+
+# A download that waits for its response when the session ends does not begin after it.
+assert control.ask({"type": "click", "view": again, "selector": "#slow"})["type"] == "done"
+assert asked.wait(10)
+# NB: The process of the page is at work and outlasts its view, so the response comes before the process is gone.
+time.sleep(0.5)
+assert control.ask({"type": "close_view", "view": again})["type"] == "done"
+respond.set()
+time.sleep(2)
+assert "slow.bin" not in downloads(), downloads()
+assert control.ask({"type": "close_view", "view": normal})["type"] == "done"
 print("control-private: ok")
