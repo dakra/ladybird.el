@@ -1230,6 +1230,17 @@ buffer from being killed."
         (ladybird--kill-view))
     (error (message "ladybird: closing %s: %S" (buffer-name) err))))
 
+(defvar ladybird--closed-pages nil
+  "The pages closed here, conses of URL and host, the last one first.")
+
+(defun ladybird--remember-closed ()
+  "Keep the page of the current buffer for `ladybird-reopen'.
+A private page is not kept."
+  (let ((url (ladybird--url)))
+    (unless (or ladybird--private (member url '(nil "" "about:blank")))
+      (setq ladybird--closed-pages
+            (take 20 (cons (cons url ladybird--host) ladybird--closed-pages))))))
+
 (defun ladybird--kill-view ()
   "Close the view of the current buffer and, with its last buffer, the connection.
 With `ladybird-keep-view-on-kill' the view stays open on the server,
@@ -1248,6 +1259,7 @@ connection is being dialled again is closed when it is back."
           (ladybird--send-view "set_visibility" '(visible . :false))
           (ladybird--send-view "set_focus" '(focused . :false))))
        ((memq (ladybird--conn-state conn) '(ready redialing dialing hello))
+        (ladybird--remember-closed)
         (ladybird--close-view conn view)))
       (ladybird--forget-view t))
     (when (eq ladybird--last-buffer (current-buffer))
@@ -2042,6 +2054,7 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "D" #'ladybird-toggle-force-dark)
     (define-key map "w" #'ladybird-copy-url)
     (define-key map "c" #'ladybird-new-buffer)
+    (define-key map "u" #'ladybird-reopen)
     (define-key map "S" #'ladybird-screenshot)
     (define-key map "v" #'ladybird-view-source)
     (define-key map "o" #'ladybird-follow-hint)
@@ -3354,6 +3367,20 @@ The new page is private when the current one is."
   (interactive nil ladybird-mode)
   (ladybird--open (or (ladybird--url) ladybird-home-url) ladybird--host
                   ladybird--private))
+
+(defun ladybird-reopen ()
+  "Open the page that was closed last again, on the same host.
+Called again, open the one closed before it.  A page that cannot be
+opened goes behind the others.  Private pages, pages that closed
+themselves and pages without a connection do not come back."
+  (interactive)
+  (let ((page (or (pop ladybird--closed-pages)
+                  (user-error "No page to open again"))))
+    (condition-case err
+        (ladybird--open (car page) (cdr page))
+      (error
+       (setq ladybird--closed-pages (append ladybird--closed-pages (list page)))
+       (signal (car err) (cdr err))))))
 
 (defun ladybird--read-screenshot-kind ()
   "Read what of a page to take a screenshot of, as a list (KIND SELECTOR)."

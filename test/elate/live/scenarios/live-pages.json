@@ -237,6 +237,24 @@
       }
     },
     {
+      "group": "reopen",
+      "comment": "the page that was killed comes back with ladybird-reopen, once"
+    },
+    {
+      "eval": "(progn (with-current-buffer (car (ladybird-live-pages)) (ladybird-reopen)) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(and (= 3 (length (ladybird-live-pages))) (ladybird-live-page-in-p (nth 2 (ladybird-live-pages)) \"animate\"))"
+    },
+    {
+      "eval": "(progn (kill-buffer (nth 2 (ladybird-live-pages))) (delete-other-windows) (set-window-buffer (selected-window) (car (ladybird-live-pages))) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(= 2 (length (ladybird-live-pages)))"
+    },
+    {
       "group": "private",
       "comment": "a private page opens with ladybird-private and does not see the cookie that the first page set; killed, it closes its view"
     },

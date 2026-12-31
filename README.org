@@ -737,7 +737,11 @@ The package's commands are under =C-c=:
 | =C-c C-j=                      | back to page mode                                 |
 
 Killing the buffer closes the page; =C-c C-d= leaves it open on a server on a socket (see
-[[*Detach and attach]]).  =C-c C-q= or =C-q= reads one key and sends it untranslated, so
+[[*Detach and attach]]).  =M-x ladybird-reopen= (=u= in command mode) opens the page closed
+last again by its URL, and called again the one before it, for the last 20.  Private
+pages, pages that closed themselves and pages without a connection are not among them.
+
+=C-c C-q= or =C-q= reads one key and sends it untranslated, so
 that =C-x=, =C-c=, =C-g= or =C-s= reach the page; in a terminal =ESC= with a key right
 behind it is that key with Meta.  A mouse or wheel event after =C-c C-q= is handled as
 usual.
@@ -764,6 +768,7 @@ shows =:Page= or =:Command=; a click on it switches.
 | =l=                            | =ladybird-follow-link=                            |
 | =w=                            | copy the page's URL                             |
 | =c=                            | the same URL in a new buffer                    |
+| =u=                            | open the page closed last again                 |
 | =S=                            | screenshot, shown or saved, see [[*Screenshots]]    |
 | =v=                            | view the page's source                          |
 | =q=                            | bury the buffer; the page stays open            |

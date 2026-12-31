@@ -1113,6 +1113,45 @@ shows its page again"))))
       (should (equal (ladybird-test-sent "close_view")
                      '(((type . "close_view") (view . 1))))))))
 
+(ert-deftest ladybird-render-test-reopen ()
+  (ladybird-render-test-with-view
+    (let ((ladybird--closed-pages nil)
+          (opened nil))
+      (cl-letf (((symbol-function 'ladybird--open)
+                 (lambda (url host)
+                   (when (equal url "https://example.org/3")
+                     (user-error "The server is full"))
+                   (push (list url host) opened)))
+                (close (lambda (id url &rest variables)
+                         (with-current-buffer (ladybird--make-view-buffer conn id url)
+                           (cl-loop for (variable value) on variables by #'cddr
+                                    do (set variable value))
+                           (kill-buffer)))))
+        (should-error (ladybird-reopen) :type 'user-error)
+        (funcall close 2 "https://example.org/2")
+        (funcall close 3 "https://example.org/3")
+        (funcall close 4 "https://example.org/4" 'ladybird--private t)
+        (funcall close 5 "about:blank")
+        ;; Neither is one that stays open on the server closed, nor one
+        ;; that the server closed.
+        (let ((ladybird-keep-view-on-kill t))
+          (funcall close 6 "https://example.org/6"))
+        (ladybird--make-view-buffer conn 7 "https://example.org/7")
+        (ladybird-test-receive conn '((type . "view_closed") (view . 7)
+                                      (reason . "closed")))
+        ;; One that a full server refuses is behind the others then.
+        (should-error (ladybird-reopen) :type 'user-error)
+        (ladybird-reopen)
+        (should (equal opened `(("https://example.org/2" ,ladybird--host))))
+        (should (equal (mapcar #'car ladybird--closed-pages)
+                       '("https://example.org/3")))
+        ;; The last 20 are kept.
+        (dotimes (index 21)
+          (funcall close (+ index 10) (format "https://example.org/%d" (+ index 10))))
+        (should (equal (length ladybird--closed-pages) 20))
+        (setq ladybird--closed-pages nil)
+        (should-error (ladybird-reopen) :type 'user-error)))))
+
 (ert-deftest ladybird-render-test-detach-stdio ()
   ;; A server over standard input and output ends its pages with the
   ;; connection: detaching from it is refused and changes nothing.
@@ -3483,7 +3522,7 @@ Buffers of files in `dir' are killed afterwards."
                        ("f" . ladybird-forward) ("+" . ladybird-zoom-in)
                        ("=" . ladybird-zoom-in) ("-" . ladybird-zoom-out)
                        ("0" . ladybird-zoom-reset) ("w" . ladybird-copy-url)
-                       ("c" . ladybird-new-buffer) ("S" . ladybird-screenshot)
+                       ("c" . ladybird-new-buffer) ("u" . ladybird-reopen) ("S" . ladybird-screenshot)
                        ("v" . ladybird-view-source)
                        ("o" . ladybird-follow-hint) ("O" . ladybird-follow-hint-new-buffer)
                        ("l" . ladybird-follow-link) ("q" . ladybird-quit)
