@@ -1,157 +1,188 @@
-#+TITLE: ladybird.el - Ladybird pages in an Emacs canvas
+#+title: ladybird.el - A web browser in Emacs
+#+language: en
+#+options: author:nil toc:nil num:nil ^:nil
 
-=ladybird.el= shows web pages rendered by the [[https://ladybird.org][Ladybird]] browser in an Emacs buffer.  A Ladybird
-server process renders the page and sends the changed pixels; a native module paints
-them into an Emacs 32 canvas image; the mouse, the wheel and the keyboard go back to the
-page.  The server can run on this machine or on another one, and with a socket its pages
-outlive the Emacs that shows them.
+# HTML export theme (ReadTheOrg, vendored under docs/org-html-themes/).
+#+setupfile: docs/org-html-themes/org/setup/html-theme-readtheorg-local.setup
+# Org 9.8 and later put the text of a source block in a code element, which the theme frames.
+#+html_head: <style>pre.src code { all: unset; }</style>
 
-* Status
+*ladybird.el* is a web browser in Emacs, powered by [[https://ladybird.org][Ladybird]].  Every page is a buffer, and you
+can drive it all from the keyboard.
 
-The Emacs side is in this repository: the Lisp package, the native module, a mock server
-and the tests.
+#+attr_html: :alt A JavaScript file in one Emacs window and the page it draws in the other :width 100%
+[[file:assets/page-beside-code.webp]]
 
-The server is =zweipunkt=, a program without a window that renders pages with Ladybird's
-engine and speaks the protocol of [[file:plans/01-protocol.md][plans/01-protocol.md]].  It is under development on the
-=zweipunkt= branch of [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]], a fork of Ladybird, and is in no Ladybird
-release.
+This is the manual.  For a quick look at what the package does, see the
+[[https://github.com/dakra/ladybird.el][README on GitHub]].
 
-The two are run together by the live test matrix (see Testing): a macOS server on this
-machine over standard input and output and over a Unix socket, with frames in shared
-memory, and a Linux server in a virtual machine over ssh and over an ssh-forwarded
-socket, with frames in the stream; the same server started by systemd socket activation
-in a user session answers on the default socket.  The matrix runs at a device pixel
-ratio of 1; a ratio of 2 is checked by hand on a Retina display.  A server across the
-internet, reached as =/ssh:HOST:/PATH=, is checked by hand, and so are pages in an Emacs
-on Linux, with X11 and with Wayland.  Not tested: TCP, and sound on Linux.
+The browser itself is a separate program, [[https://github.com/dakra/zweipunkt][zweipunkt]]: a fork of Ladybird without a window.  This
+manual calls it the /server/.  It renders the pages and sends the pixels that changed, and a
+native module paints them into an Emacs canvas image.  Because it is a process of its own, it
+can outlive Emacs or run on another machine.
 
-=tools/mock-server.py= stands in for the server in the tests: it draws a test gradient,
-marks mouse presses and typed keys, draws hint labels, and answers the protocol's
-commands with canned data.
+#+toc: headlines 2
 
-A server started in the background on the default socket keeps its pages when Emacs
-quits (see Hosts and transports).  The live matrix tries it on the macOS server on this
-machine (=live-session=): an Emacs that starts the server, opens two pages and quits, the
-next Emacs finding the server without configuration and getting both pages back with
-their history and without loading them again, a detach, and attaching the pages one at
-a time.
+* Quick start
+:properties:
+:custom_id: quick-start
+:end:
 
-A server holds several pages, each in its own buffer (see Several pages): 16 by
-default, or as many as =--server-max-views=N= says.  The live matrix tries them on the
-macOS server on this machine and the Linux server in the virtual machine, over all four
-connections (=live-pages=): two pages painting their own canvases, a cookie one sets and
-the other reads, a page in no window sending no frames and a full frame once it is shown
-again, where =ladybird-new-page-display= puts a new page, the limit, closing a page that
-is animating, a private page that does not see the cookie, and the pages a socket server
-kept coming back with =ladybird-connect=.  A server whose welcome names no number, or the
-number 1, holds one page: a command that opens a second page on it loads the URL in the
-buffer of the page there is, if that page is as private, and says so.
+#+begin_src emacs-lisp
+(use-package ladybird
+  :vc (:url "https://github.com/dakra/ladybird.el" :lisp-dir "lisp" :rev :newest)
+  :bind ("C-c w" . ladybird))
+#+end_src
 
-A page can open pages of its own (=window.open=, a link with a =target=, a middle click),
-which get buffers in the background (see Several pages).  The live matrix tries them on
-both servers over all four connections (=live-popups=): a link with =target=_blank=,
-=window.open= with =window.opener=, a page closing its window or itself, the limit giving
-a blocked popup, and a hinted click.
+Press =C-c w=.  The first time, Emacs asks whether to download the native module and the
+server, and then whether to start the server.  Answer =d= for the module and yes to the rest, and
+enter a URL.
 
-Not there yet: uploads from this machine to a server on another one (the file picker takes
-paths on the server's machine).
+These keys get you around:
 
-* Requirements
+| Key              | Command                             |
+|------------------+-------------------------------------|
+| =o=              | follow a link by its label          |
+| =g=              | go to a URL                         |
+| =b=, =f=         | back, forward                       |
+| =SPC=, =DEL=     | scroll down, up                     |
+| =C-s=            | search in the page                  |
+| =i=              | type into the page                  |
+| =C-c C-e=        | back to these single-key commands   |
+| =Q=              | close the page                      |
 
-- Emacs 32 with canvas images and dynamic modules.
-- The native module, downloaded or built with Zig 0.17 (see [[*The native module][below]]).
-- A server: =zweipunkt=, which =M-x ladybird-install= installs on macOS on arm64 and on Linux
-  on x86_64, or built from [[https://github.com/dakra/zweipunkt][dakra/zweipunkt]] (see [[*The server][below]]); or the mock server, which
-  needs Python 3.11 or later.
+A few settings you may want from the start:
 
-* Building
+#+begin_src emacs-lisp
+;; Start the server without asking
+(setq ladybird-autostart-server t)
+
+;; Open links from other packages here
+(setq browse-url-browser-function #'ladybird-browse-url)
+
+;; Or only some of them
+(with-eval-after-load 'browse-url
+  (add-to-list 'browse-url-handlers '("\\`https?://.*\\.internal/" . ladybird-browse-url)))
+#+end_src
+
+=ladybird-browse-url= reuses the page buffer you used last, and opens a new one when there is
+none.
+
+* Installation
+:properties:
+:custom_id: installation
+:end:
+
+You need Emacs 32, the package, and two programs that Emacs downloads for you:
+
+|                   | Ready-made for                                                    |
+|-------------------+-------------------------------------------------------------------|
+| the native module | macOS 15 or later and Linux with glibc 2.35 or later, on x86_64 and aarch64 |
+| the server        | macOS 14.4 or later on arm64 and Linux with glibc 2.39 or later on x86_64 |
+
+On other systems you can [[#building-from-source][build them yourself]].
+
+** Emacs 32
+
+Emacs 32 isn't released yet.  Build it from the =master= branch, with dynamic modules, or use
+[[https://github.com/dakra/emacs-dmacs][dmacs]], a fork that draws on the GPU.  On macOS you can install that with Homebrew:
+
+#+begin_src sh
+brew install dakra/tap/emacs-dmacs
+#+end_src
+
+Both work.  dmacs has two advantages here: pages are sharp on a Retina display, and videos and
+animations stay smooth while Emacs is busy.  See [[#display][Display and performance]].
+
+=(image-type-available-p 'canvas)= tells you whether your Emacs has canvas images.
 
 ** The package
 
-#+begin_src sh
-git clone https://github.com/dakra/ladybird.el
-#+end_src
-
-Put =lisp/= on the =load-path=.
+With =:vc=, as in the [[#quick-start][quick start]], or from a checkout:
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path "/path/to/ladybird.el/lisp")
-(require 'ladybird)
+(use-package ladybird
+  :load-path "/path/to/ladybird.el/lisp")
 #+end_src
 
-A package manager that copies the files of a package has to copy
-=install-zweipunkt.sh= too, next to the Lisp files: =M-x ladybird-install= runs it.
+If your package manager copies files out of the repository, it has to copy
+=install-zweipunkt.sh= next to the Lisp files too.
 
 ** The native module
+:properties:
+:custom_id: native-module
+:end:
 
-The first command that needs the module asks whether to download or to build it when it is
-missing or older than the package needs; =ladybird-module-auto-install= set to =download=
-or =build= does it without asking, nil leaves it to you.  Loading the package and batch
-Emacs never ask.  Two commands do it at any time:
+The first command that needs the module offers to download or build it.  You can also do that
+yourself:
 
-- =M-x ladybird-download-module= takes the module from the [[https://github.com/dakra/ladybird.el/releases][release]] of the package and compares
-  it with the release's SHA-256 checksums.  There are modules for macOS 15 or later and for
-  Linux with glibc 2.35 or later, on x86_64 and aarch64.  =gh attestation verify FILE --repo
-  dakra/ladybird.el= tells whether a module comes from the workflow of this repository.
-- =M-x ladybird-build-module= builds it with Zig 0.17, as =make build= does in the checkout.
-  Emacs waits for the build.
+- =M-x ladybird-download-module= downloads the module of this version of the package from
+  [[https://github.com/dakra/ladybird.el/releases][GitHub]] and checks its SHA-256 checksum.
+- =M-x ladybird-build-module= builds it with Zig 0.17.
 
-A module that is loaded already stays in use until Emacs starts again.
+Restart Emacs after an update: a module that is loaded can't be replaced.
 
-The module is looked for next to the Lisp files and in the directory above them.  The
-commands put it where one is already, else next to its source, =build.zig=, and without
-that next to the Lisp files.  =ladybird-module-directory= names another place, such as one
-that the package manager does not delete with an old version of the package.
+Set =ladybird-module-auto-install= to =download= or =build= to skip the question, or to nil to
+never be asked.  =ladybird-module-directory= puts the module somewhere else, for example where
+a package update doesn't delete it.
+
+To check that a downloaded module was built by this repository's workflow, run
+=gh attestation verify FILE --repo dakra/ladybird.el=.
 
 ** The server
+:properties:
+:custom_id: server
+:end:
 
-=M-x ladybird-install= installs the server for this machine, and the native module when it is
-missing.  It downloads the [[https://github.com/dakra/zweipunkt/releases][release]] the package is made for, compares it with the release's
-SHA-256 checksums and unpacks it into a directory named after its version:
+=M-x ladybird-install= downloads the server, checks its checksum and unpacks it into a
+directory for its version:
 
-| System | Directory                                                                          |
-|--------+------------------------------------------------------------------------------------|
-| Linux  | =$XDG_DATA_HOME/zweipunkt/VERSION=, by default =~/.local/share/zweipunkt/VERSION=      |
-| macOS  | =~/Library/Application Support/zweipunkt/VERSION=                                    |
+| System | Directory                                        |
+|--------+--------------------------------------------------|
+| macOS  | =~/Library/Application Support/zweipunkt/VERSION= |
+| Linux  | =~/.local/share/zweipunkt/VERSION=, or in =$XDG_DATA_HOME= |
 
-This takes =curl= and a =tar= that reads xz.  The newest version there is the local server,
-before a =zweipunkt= in =PATH=; =ladybird-program= names another program and comes before
-both.  Releases are for macOS 14.4 or later on arm64 and for Linux with glibc 2.39 or later
-on x86_64, where pages over https need the certificates of the system (=ca-certificates= on
-Debian and Ubuntu).
+It needs =curl= and a =tar= that reads xz.  On Linux, https pages also need the system's
+certificates (=ca-certificates= on Debian and Ubuntu).
 
-An installation that is killed can leave a directory =new-...= there.  The next installation
-that runs an hour or more later deletes it.
+Emacs uses the newest version it finds there, then a =zweipunkt= in =PATH=.  Set
+=ladybird-program= to use another one.
 
-=M-x ladybird-update= looks for a newer release on GitHub and asks before it installs it.
-When Emacs connects to a server that is older than the package is made for, it says so, once
-for each host and version, and offers to update the local one.  After an installation a
-server that runs already goes on as it is: Emacs asks whether to stop an older one on the
-default socket, which closes its pages.  With none there, and Emacs connected to no server
-on this machine, it asks whether to delete the older versions.  A server that still runs
-from a deleted one, such as one of another Emacs or of an agent (see [[*Pages for agents and
-shell scripts]]), crashes with the next page it opens.  With =ladybird-program= set Emacs asks
-neither.
-
-A server refuses a package that speaks another version of the protocol, and Emacs then says
-to update the package or the server.
-
-Without Emacs, =uvx zweipunkt install= installs the server in the same place, together with
-the skill for coding agents (see [[*Pages for agents and shell scripts]]).  A script installs
-the newest release of the server alone, for the user who runs it, on another machine too:
+You can install it without Emacs, too:
 
 #+begin_src sh
 curl -fsSL https://raw.githubusercontent.com/dakra/ladybird.el/main/install-zweipunkt.sh | sh
-ssh devbox sh < install-zweipunkt.sh           # from a checkout of the package
-ssh devbox sh -s 0.4.0 < install-zweipunkt.sh  # that version
 #+end_src
 
-The last line that it prints is the path of the program, which an endpoint for another
-machine takes as its =:program= (see [[*Other hosts]]).  Where that version or a newer one is
-installed it downloads no server, and it neither stops one nor deletes an older version.
+The last line it prints is the path of the program.
 
-Where no release fits, build the fork on the machine that is to run the server, since an
-upstream Ladybird does not have the server the package talks to:
+** Updating
+:properties:
+:custom_id: updating
+:end:
+
+=M-x ladybird-update= looks for a newer server and asks before it installs one.  When you
+connect to a server that is older than your version of the package expects, Emacs tells you.  If it's
+the one on this machine, it offers the update.
+
+This manual describes the package together with the server release it installs.  An older
+server still works, but lacks some of the features.  If the two can't talk to each other at all,
+Emacs says which one to update.
+
+An update doesn't touch a server that is running.  Emacs asks whether to stop it, which closes
+its pages, and later whether to delete old versions.  Don't delete a version that is still
+running somewhere, for example for a coding agent: it crashes when it opens the next page.
+
+** Building from source
+:properties:
+:custom_id: building-from-source
+:end:
+
+For the module, install Zig 0.17 and run =make build= in the checkout, or
+=M-x ladybird-build-module=.
+
+The server is a full browser.  It needs [[https://github.com/dakra/zweipunkt/blob/zweipunkt/Documentation/BuildInstructionsLadybird.md][everything Ladybird needs]], about 20 GB of disk space,
+and a lot of time for the first build:
 
 #+begin_src sh
 git clone --branch zweipunkt https://github.com/dakra/zweipunkt
@@ -159,529 +190,170 @@ cd zweipunkt
 ./Meta/ladybird.py build
 #+end_src
 
-The dependencies are those of Ladybird, listed for each system in its [[https://github.com/dakra/zweipunkt/blob/zweipunkt/Documentation/BuildInstructionsLadybird.md][build instructions]];
-on macOS they include Xcode, everywhere a Rust toolchain from rustup.  The first build also
-builds the third-party libraries, takes long and needs some 20 GB of disk space.
+Then tell Emacs where it is.  On Linux:
 
-| System | Program, below the checkout                               |
-|--------+-----------------------------------------------------------|
-| Linux  | =Build/release/bin/zweipunkt=                             |
-| macOS  | =Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt= |
+#+begin_src emacs-lisp
+(setq ladybird-program "/path/to/zweipunkt/Build/release/bin/zweipunkt")
+#+end_src
 
-It runs from the build directory, whose libraries and helper programs it uses; a symbolic
-link to it, from a directory in =PATH= for example, works as well.  =zweipunkt --version=
-prints its version and the release of Ladybird it is based on.  The branch
-is rebased for a newer release of Ladybird, so update a checkout with
+On macOS:
+
+#+begin_src emacs-lisp
+(setq ladybird-program "/path/to/zweipunkt/Build/release/bin/Ladybird.app/Contents/MacOS/zweipunkt")
+#+end_src
+
+The server runs from its build directory, so don't move the program; a symbolic link is fine.
+The branch is rebased for every new Ladybird release, so update it with
 
 #+begin_src sh
 git fetch && git reset --hard origin/zweipunkt   # discards local changes
 ./Meta/ladybird.py build
 #+end_src
 
-* Quick start
-
-An installed release and a =zweipunkt= in =PATH= are found without configuration, another
-server with its path in =ladybird-program=:
-
-#+begin_src emacs-lisp
-(setq ladybird-program "/path/to/zweipunkt/Build/release/bin/zweipunkt")
-;; M-x ladybird RET https://ladybird.org RET
-#+end_src
-
-The first =M-x ladybird= asks whether to download the native module and the server when
-they are missing, and then "No Ladybird server is running.  Start one?".  =y= starts
-this machine's server in the background, on the default socket, and opens the page there;
-=M-x ladybird-start-server= starts it without opening a page, and
-=M-x ladybird-stop-server= stops it with all its pages.  That server outlives
-Emacs: quit Emacs, start it again, and =M-x ladybird-connect= gives every page you opened
-a buffer again, =M-x ladybird-attach= only the page picked.  In a page buffer =C-c C-d=
-detaches, killing the page buffers of the server and leaving their pages there, and
-=M-x ladybird-attach= (=C-c C-a= in a page buffer) attaches them again; killing a page
-buffer closes its page.  A server on another machine keeps its pages the same way, reached
-through its socket over ssh (see [[*Other hosts]]).  =n= instead starts a
-server for this Emacs alone, over standard input and output, whose pages end with Emacs.
-
-With the mock server, which ends with its connection:
-
-#+begin_src emacs-lisp
-(setq ladybird-hosts
-      '(("mock" :command ("python3" "-I" "/path/to/ladybird.el/tools/mock-server.py")))
-      ladybird-default-host "mock")
-;; M-x ladybird RET mock://start RET
-#+end_src
-
-To open links from other packages in ladybird:
-
-#+begin_src emacs-lisp
-(setq browse-url-browser-function #'ladybird-browse-url)
-;; or only some of them
-(add-to-list 'browse-url-handlers '("\\`https?://.*\\.internal/" . ladybird-browse-url))
-#+end_src
-
-=ladybird-browse-url= loads the URL in the page buffer used last, and opens a new one when
-there is none.
-
-=C-u C-c C-l= opens a URL in a new page buffer on the same server, and =C-c C-s= switches
-between page buffers by title and URL; the page chosen enters no history.
-
-* Hosts and transports
-
-A server keeps its pages for as long as it runs.  One that listens on a socket keeps
-running when its connection ends, by a detach, a lost connection, quitting Emacs or a
-crash of Emacs, and the next connection to it gives the pages you opened buffers again.
-The usual one is this machine's server on the default socket, started in the background; a
-server on another machine is reached through its socket over ssh.  A server over standard
-input and output, here or over ssh, lives as long as its connection, so its pages end with
-Emacs or with the ssh session: the throwaway option.
-
-** The local server
-
-The local server is the one on the default socket when something accepts connections
-there.  When nothing does and no connection to the local server is open, =M-x ladybird=,
-=ladybird-browse-url=, =M-x ladybird-connect= and the =local= entry of a host prompt ask
-"No Ladybird server is running.  Start one?".  Yes runs =M-x ladybird-start-server=,
-which starts the program with =--server-default-socket --server-background= and waits
-until the socket accepts connections; =C-g= stops only the waiting, and the echo area says
-how the start ended.  When the server cannot start and none accepts connections there
-afterwards, it fails with the last line the start wrote to standard error; with a server
-listening there already it says so and starts none.  =ladybird-autostart-server= set to
-=t= starts the server without asking; in batch Emacs =ask= counts as nil.  With it set to
-nil, or with no for an answer, the local server runs over standard input and output (see
-below).  Without the native module no server is offered or started.
-
-When there is no program to start, these commands ask "No Ladybird server is installed.
-Download zweipunkt VERSION?" first (see [[*The server]]).  They do not ask in batch Emacs, with
-=ladybird-autostart-server= nil, with =ladybird-program= set or where no release fits: then
-it is an error, which names =M-x ladybird-install= where that helps.  A prompt for a host
-lists only the hosts of =ladybird-hosts= then, if there are any.
-
-A server on the default socket is found without configuration, with shared memory, and is
-dialled again like any socket when its connection is lost.  Quit Emacs and it keeps
-running with its pages; in the next Emacs =M-x ladybird-connect= or =M-x ladybird= gives
-those you opened buffers again, and =M-x ladybird-attach= gives one to the page picked.
-It also keeps running once its last page is closed, which the echo area says.
-
-=M-x ladybird-stop-server= stops the server on the default socket, whether this Emacs is
-connected to it or not.  It asks first and says how many pages close: they close for
-everybody, also for another Emacs and for the programs that drive pages on the server
-(see [[*Pages for agents and shell scripts]]).  The connection of this Emacs closes as with
-=C-c C-d=: it is not dialled again, and its page buffers are killed.  The echo area says
-how it ended, and that no server is on the socket when none is.  This needs a server that
-lists the =shut_down= feature.  Where systemd starts the server on the first connection
-(see [[*Starting the server on demand]]), the socket stays and the next connection starts a
-server again; the command itself starts one that was not running, and stops it.  Any server also stops when its process is ended where it
-runs, or with =C-c= in the terminal of a server started there without
-=--server-background=.  An Emacs that is connected to a server that is stopped in such a
-way, or by another program, takes that for a lost connection and dials it again (see
-[[*Lost connections]]).
-
-=--server-background= starts the server in a session of its own, so it outlives Emacs and
-the terminal it was started from.  The command returns once the socket accepts
-connections, and fails with the reason on standard error when the server cannot start,
-for example because one listens there already:
-
-#+begin_src sh
-zweipunkt --server-default-socket --server-background
-#+end_src
-
-The server logs to =zweipunkt-PID.log= in the directory of the default socket, PID
-being its process id, and the message of =M-x ladybird-start-server= names the log
-(", logging to FILE").  A server on another socket or over standard input and output logs
-to =$XDG_RUNTIME_DIR/zweipunkt-PID.log=.  Where that file cannot be made, in either
-directory, or without =XDG_RUNTIME_DIR= for a server not on the default socket, the log
-is =/tmp/zweipunkt-PID-XXXXXX.log=, with a random XXXXXX.  =--server-log=PATH= names
-another file.
-
-The default socket is =$XDG_RUNTIME_DIR/zweipunkt.sock=, or
-=$TMPDIR/zweipunkt-UID/zweipunkt.sock= when =XDG_RUNTIME_DIR= is unset, empty or
-relative, UID being your user id; a =TMPDIR= that is unset, empty or relative counts as
-=/tmp=.  =(ladybird-default-socket)= returns it.  With =--server-default-socket= the server
-creates the directory =zweipunkt-UID= with mode 0700, and refuses to start, naming
-the directory, when it is a symbolic link, not a directory, not yours, or open to your
-group or others, or when its parent is owned by neither root nor you, or is writable by
-its group or others without being sticky; =--server-socket= does not check the directory of
-the path it names.  Access control lists are not checked.  Under =/tmp= another user can
-create =/tmp/zweipunkt-UID= first, which makes =--server-default-socket= refuse to
-start; an =XDG_RUNTIME_DIR= or =TMPDIR= naming a directory of your own avoids that.  A
-socket that another user owns is ignored, and so is one in a =zweipunkt-UID=
-directory that fails those checks.
-
-*** Starting the server on demand
-
-With systemd, the user units in =contrib/systemd= listen on the default socket and start
-the server on the first connection to it, so =M-x ladybird= finds a server without asking.
-=ExecStart= in =zweipunkt.service= runs =zweipunkt= from =/usr/local/bin=, =/usr/bin=
-or the like; when it is elsewhere, set its full path there before enabling the
-socket.  The path of a server of =M-x ladybird-install= has its version, so it changes with
-an update:
-
-#+begin_src sh
-mkdir -p ~/.config/systemd/user
-cp contrib/systemd/zweipunkt.socket contrib/systemd/zweipunkt.service ~/.config/systemd/user/
-# Only when zweipunkt is not in /usr/local/bin or /usr/bin:
-sed -i 's|^ExecStart=zweipunkt|ExecStart=/path/to/zweipunkt|' ~/.config/systemd/user/zweipunkt.service
-systemctl --user enable --now zweipunkt.socket
-#+end_src
-
-After editing the installed units by hand, run =systemctl --user daemon-reload=.
-=systemctl --user edit zweipunkt.service= instead adds an override, in which an empty
-=ExecStart== line has to come before the new one:
-
-#+begin_src conf
-[Service]
-ExecStart=
-ExecStart=/path/to/zweipunkt --server-socket-activation
-#+end_src
-
-With a wrong =ExecStart= a connection to the socket waits for a server that never
-answers, and after a few tries systemd gives up and the socket unit fails;
-=systemctl --user status zweipunkt.service= and =journalctl --user -u zweipunkt= say why.
-
-The socket is =%t/zweipunkt.sock=, that is =$XDG_RUNTIME_DIR/zweipunkt.sock=,
-so Emacs has to see the same =XDG_RUNTIME_DIR= as the user's systemd.  Anything that looks
-for the local server connects to the default socket and so starts the server, for example
-the host prompt of =ladybird-default-host= set to =ask=.  The server, started with
-=--server-socket-activation=, serves the socket systemd hands it, says in the journal where
-it logs, and logs to =$XDG_RUNTIME_DIR/zweipunkt-PID.log= without =--server-log=.
-=systemctl --user stop zweipunkt.service= ends the server and its pages, and the next
-connection starts a new one; stop =zweipunkt.socket= as well to have none, which also
-removes the socket file.
-
-On macOS =--server-socket-activation= takes the socket named =Listeners= in the =Sockets=
-of the server's launchd job, but no LaunchAgent comes with the package: a LaunchAgent
-cannot name the default socket in =$TMPDIR=.
-
-** Profiles
-
-The server keeps cookies, logins, history and settings in a profile of its own, apart from
-those of the Ladybird app.  The profile is named =default=; =--profile NAME= in
-=ladybird-program-arguments= names another, and =--profile-path DIR= puts all of a
-profile in DIR.  What it keeps is in these directories:
-
-| System | Directories, with =NAME= the profile                                                          |
-|--------+-----------------------------------------------------------------------------------------------|
-| Linux  | =zweipunkt/Profiles/NAME= in =~/.config=, =~/.local/share= and =~/.cache=                     |
-| macOS  | =zweipunkt/Profiles/NAME= in =Preferences=, =Application Support= and =Caches= of =~/Library= |
-
-To start with the logins and the history of the Ladybird app, quit the app and the server
-and copy the app's profile, whose directories have =Ladybird= in place of =zweipunkt=.
-Its name is =default= in a Ladybird release and =developer= in one built from source.  For
-example on macOS, for a server that has no profile yet:
-
-#+begin_src sh
-cd ~/Library/"Application Support"
-mkdir -p zweipunkt/Profiles
-cp -R Ladybird/Profiles/default zweipunkt/Profiles/default
-#+end_src
-
-** Detach and attach
-
-=C-c C-d= (=ladybird-detach=, =d= in command mode) detaches from the current buffer's
-server: it kills the server's page buffers without closing their pages and closes the
-connection, which is not dialled again; with more than one buffer it asks first.  With
-=C-u= it kills only the current buffer: its page stays open on the server, hidden, also
-when the connection is dialled again, until =C-c C-s=, =C-c C-a= or, if no program opened
-it, =M-x ladybird-connect= gives it a buffer again.  =C-u= in the connection's last page
-buffer detaches the whole connection.  Detaching from a server over standard input and
-output is refused, since its pages end with the connection, and so is detaching a
-connection that is down while pages whose buffers were killed meanwhile wait to be closed:
-once it is back they are.
-
-Killing a page buffer closes its page; with =ladybird-keep-view-on-kill= set it leaves the
-page open as =C-u C-c C-d= does.
-
-=C-c C-a= (=ladybird-attach=, =a= in command mode) reads one of the server's pages that
-have no buffer in this Emacs, by any part of its title or URL, and gives only that one a
-buffer; with more than one such page the last entry, =All N pages=, gives them all one.
-The buffer appears as =ladybird-new-page-display= says, of several the first.  The server
-is the one of the current page buffer, else the one =M-x ladybird= opens on, and with
-=C-u= it is read.  Without a connection to it =ladybird-attach= connects first, gives no
-page a buffer, hides them all and then reads one; the pages not picked stay open on the
-server, hidden and without a buffer.  A connection left without a page buffer, after
-=C-g= or with nothing to attach, closes again unless it had page buffers before.  It
-starts no server and dials only a host's socket endpoints: with nothing on the default
-socket, a host without a socket endpoint that is not connected, or a socket nothing
-listens on, it says "No server on ...", and for a socket reached by ssh "cannot reach ...".
-A server whose pages all have buffers, or one without pages, is only reported.
-
-=M-x ladybird-connect= reads a host and connects without opening a page.  It gives every
-page the server has open a buffer, but for those of other programs (below), also on a
-connection that is open already, and shows one of them: the page buffer used last if it is
-one, else the first; the echo area says how many there are.
-
-A page that another program opened, such as an agent (see
-[[*Pages for agents and shell scripts]]), gets a buffer when you pick it with =C-c C-a= or
-=C-c C-s=, or with =All N pages=, and none from a new connection or
-=M-x ladybird-connect=.  The echo area says how many such pages a connection found.  Both
-commands show the name of the program beside the page, and the header line of its buffer
-has it in brackets, where there is room: the program may act on the page while you look at
-it.  A program that gave no name is =a program=.  A window that such a page opens, also
-after a click of yours, is the program's too: it gets a buffer if the page has one, and
-none from the next connection.  Release 0.1.0 of zweipunkt does not name the program, and
-there a connection gives these pages buffers like your own.
-
-** Other hosts
-
-Other servers are named in =ladybird-hosts=, an alist of a label and one or more
-endpoints, tried in order:
-
-| Endpoint                               | Connection                                     |
-|----------------------------------------+------------------------------------------------|
-| ="local"=                              | the local server's program as a local process  |
-| ="ssh:HOST"=, ="ssh://USER@HOST:PORT"= | =zweipunkt= on HOST, run by =ssh -T=             |
-| ="/PATH"=, ="unix:///PATH"=            | a Unix socket                                  |
-| ="/ssh:HOST:/PATH"=                    | a Unix socket on HOST, through =ssh -W=          |
-| ="/ssh:USER@HOST#PORT:/PATH"=          | the same with a user, a port or both           |
-| ="tcp://HOST:PORT"=                    | a TCP port, unauthenticated                    |
-| ="tls://HOST:PORT"=                    | a TCP port with TLS                            |
-| =(:ssh HOST :program P :args LIST)=    | ssh with another program or arguments          |
-| =(:command (PROGRAM ARG...))=          | that command as a local process                |
-| =(:kind unix :path PATH :shm nil)=     | a Unix socket, without shared memory           |
-
-#+begin_src emacs-lisp
-(setq ladybird-hosts '(("devbox" . "/ssh:devbox:/run/user/1000/zweipunkt.sock")
-                     ("work" "/tmp/work.sock"
-                      "/ssh:work:/run/user/1000/zweipunkt.sock")
-                     ("scratch" :ssh "devbox" :program "/opt/zweipunkt/bin/zweipunkt")))
-#+end_src
-
-=zweipunkt= does not listen on TCP; =tcp://= and =tls://= need something in front
-of its socket, and whoever reaches that port controls the browser.
-
-=M-x ladybird= opens on =ladybird-default-host=: the local server, a label, or =ask=.
-Without a local server the default is an error.  With a prefix argument it asks.  A host of
-=ladybird-hosts=, picked by its label or by =ladybird-default-host=, is used as it is: it
-is neither started nor replaced by a local server, and one that cannot be reached is an
-error.
-
-For pages that outlive Emacs on another machine, run the server there on a socket, with
-the systemd units above or in the background:
-
-#+begin_src sh
-# on devbox, or as ssh devbox zweipunkt ... from here
-zweipunkt --server-socket=/run/user/1000/zweipunkt.sock --server-background
-#+end_src
-
-and name the socket as a remote file, =/ssh:devbox:/run/user/1000/zweipunkt.sock=.
-PATH is absolute and taken literally; HOST can be an alias of =~/.ssh/config=, which an IPv6
-address needs, and a host of a tailnet is one like any other as long as it runs sshd.  ssh
-has no terminal here: a password or passphrase it needs is asked for by askpass, again on
-every redial.  The server's sshd must allow stream forwarding.  A
-connection that is lost is dialled again as for any socket.
-
-A socket that =ssh -L= forwards works too:
-
-#+begin_src sh
-ssh -N -o StreamLocalBindUnlink=yes -L /tmp/devbox.sock:/run/user/1000/zweipunkt.sock devbox
-#+end_src
-
-With systemd-logind, =/run/user/1000= is removed with the last session of the user, and
-the socket in it with it: started by a one-off =ssh devbox ...=, the server keeps running
-but cannot be reached once that session ends.  =loginctl enable-linger= keeps the
-directory; a socket outside it does not depend on it.
-
-#+begin_src emacs-lisp
-(setq ladybird-hosts '(("devbox" . "/tmp/devbox.sock")))
-;; or, saying that the socket is forwarded:
-(setq ladybird-hosts '(("devbox" :kind unix :path "/tmp/devbox.sock" :shm nil)))
-#+end_src
-
-With =ControlMaster auto= in =~/.ssh/config=, =ssh -N -L= hands the forwarding to the
-shared connection and returns at once.  Either give the forwarding a connection of its
-own with =-o ControlMaster=no -o ControlPath=none=, or end it with =ssh -O exit devbox=.
-
-Local servers hand frames over in shared memory, one segment per page.  Over a forwarded
-socket the segment cannot be opened here; the server is told and sends the pixels in the
-stream, compressed with zstd.  That costs the first frame of the first connection; the
-endpoint is remembered for the rest of the Emacs session and not offered shared memory
-again.  =:shm nil= in the endpoint says it up front.  The module maps a segment at the
-size it has then and trusts the server not to shrink it: reading from pages that are gone
-would kill Emacs.  Only a server on this machine can hand over a segment, and one run by
-the same user can harm Emacs in other ways already; for a Unix socket of a server that is
-not, say so with =:shm nil= in its endpoint.
-
-Emacs copies each frame of a page into an image and redraws that, so a page moves only
-while Emacs is not busy with something else.  An Emacs build with
-=gpu-canvas-set-source=, such as [[https://github.com/dakra/emacs-dmacs][dmacs]], does without that for local
-servers: the segment of a page holds three frames, the server fills them in turn, and
-the thread that puts the frames of Emacs on the screen shows the newest one.  Videos and
-animations then stay fluid while Lisp runs, and take hardly any time from it.  The GPU
-has to draw all graphical frames (=gpu-frame-enabled-p=) when the connection is made.
-
-A server reached through a Unix socket counts as being on this machine when its endpoint
-does not say =:shm nil=, its segments could be mapped and it names this machine as its
-host.  For any other server, file names are asked for as paths on the server's machine.
-
-** Servers over standard input and output
-
-The =local=, =ssh:HOST= and =(:ssh HOST ...)= endpoints, =:command= and the local server with
-=ladybird-autostart-server= nil or a no for an answer run the server over its standard
-input and output: =PROGRAM= here or on the ssh host.  For the local
-server the echo area says once for that connection that its pages end with Emacs.
-
-To try a server on another machine without setting anything up there but the server (see
-[[*The server]]), name its program, which ssh starts and which ends with the connection:
-
-#+begin_src emacs-lisp
-(setq ladybird-hosts
-      '(("scratch" :ssh "devbox" :program "/opt/zweipunkt/bin/zweipunkt")))
-#+end_src
-
-Without =:program= it is =ladybird-program= that runs on the other machine, or =zweipunkt= in
-=PATH= there when that is nil, and without =:args= it gets =ladybird-program-arguments=; a
-=ladybird-program= that is a path on this machine seldom exists there.
-
-While a connection to the local server over a socket is open or being dialled again, new
-pages go to that server, wherever it was found.  A server on the default socket comes
-before one over standard input and output: once one listens there, for example after
-=M-x ladybird-start-server=, the pages that =M-x ladybird= and =ladybird-browse-url= open
-go to it, and =ladybird-connect= shows its pages.  The pages open on the server over
-standard input and output stay there until they are closed, which the message of
-=ladybird-start-server= says, and so do the pages opened from them: a new page from one
-of its buffers, a link followed in a new buffer, a blocked popup opened and the windows
-the page opens.
-
-** Lost connections
-
-A connection that is lost is dialled again after 1, 2, 4 and up to 30 seconds while it
-has page buffers, or pages to close whose buffers were killed (=ladybird-reconnect=);
-the header line says so.  The buffers keep their last frame and re-attach to their
-pages; a page the server no longer has is opened again with its URL, and so is every
-page when another server process answers.  A page that had no buffer stays without one,
-hidden; a page opened meanwhile gets one, unless a program opened it.  A page whose
-buffer was killed meanwhile is closed once the connection is back.  A question of a page
-that is open when the connection is lost stays open until it is back, then closes and is
-asked again if the page still waits for it; an answer given meanwhile is lost.
-The delays start at one second again after a connection has lasted ten seconds.  A
-server over standard input and output that exited by itself is reported with its exit
-status and started again only with =ladybird-reconnect= set to =always=.  When another
-client takes the server over the buffers show =[taken over]=, and
-=M-x ladybird-reconnect= takes it back.
-
-A server is pinged after =ladybird-keepalive-interval= seconds of silence and its
-connection dropped when no answer comes within =ladybird-ping-timeout=.
-
-When a local or ssh server cannot be started or exits, the message has the last line it
-or ssh wrote to standard error; the buffer =" *ladybird-stderr*"= has all of it.
-
-* Sound
-
-The sound of a page plays on the machine of its server, also while no window shows the
-page.  Emacs asks only a server on this machine for it; others stay silent.  A Unix socket
-that is forwarded to another machine needs =:shm nil= in its endpoint for that.  Pages of
-agents and shell scripts are heard while a window shows them.  Without a connected Emacs
-every page is muted.  Pages that may use the microphone get silence from it.
-
-* Several pages
-
-Every page is a buffer of its own.  =M-x ladybird=, =C-u C-c C-l=, =c= in command mode,
-=C-u C-c C-o= or =C-u M-g l= on a link, "Open Link in New Buffer" and
-=ladybird-open-blocked-popup= open a new page on the server of the current one
-(=M-x ladybird= on =ladybird-default-host=), with a view of its own on that server; the
-pages of a server share its cookies and storage, but for private pages.
-=ladybird-new-page-display= says where the new buffer appears: in the selected window
-(the default), in another window, or nowhere (=background=).  The buffer goes through
-=display-buffer=, so a rule of =display-buffer-alist= for =*ladybird:= buffers comes first.
-
-=M-x ladybird-private= opens a private page, as =M-x ladybird= opens a page, and reads the
-host with =C-u=.  As in a private window of a browser, the cookies and storage of its
-sites, and the permissions granted to them, are those of the server's private session,
-which all private pages of that server share, kept in memory until the last of them
-closes and their downloads are over, which then leave =M-x ladybird-downloads=; the next
-private page begins a new session.  A private page adds nothing to the server's history,
-and what its commands and dialogs read in the minibuffer, such as its URL, a search or
-the answer to a =prompt()=, enters no history of Emacs; that includes the host and URL
-that =M-x ladybird-private= reads.  =C-x ESC ESC= runs a command of such a page again by
-asking anew.  The pages it opens are private too, and so are those that the commands above
-open from it, but for =M-x ladybird=.  Its mode line shows =:Private=.
-
-A server holds as many pages as its welcome's =max_views=: =zweipunkt= 16, or N
-with =--server-max-views=N= (=ladybird-program-arguments= for a server the package starts).
-Once it has that many, a further page is refused with a message saying so, before the
-server is asked; the message counts the pages there without a buffer here (see
-[[*Detach and attach]]).  =C-c C-s= and =C-c C-a= give those pages buffers, with their
-current titles and URLs.  A server whose welcome names no number, or the number 1, holds
-one page: a further page loads the URL in its buffer, and is refused while it has none and
-when it is not as private.
-
-A page that a page opens, after a click or key of the user in it, gets a buffer of its
-own on the same server, and the echo area names the page that opened it and says that
-=C-c C-s= gets there.  It appears in no window, so a page that opens one on every click
-takes no window and no focus; it is told it is hidden and renders nothing until a window
-shows it, unless a program opened the page that opened it (see below).  =C-c C-s=
-annotates it with the page that opened it.  A page that closes its window takes its
-buffer along: a window made for it is deleted and any other shows the buffer it showed
-before (=quit-restore-window=); the selected window stays selected.  The buffer goes
-through =display-buffer= with the category =ladybird-popup=, so a rule of
-=display-buffer-alist= can show it, without selecting its window:
-
-#+begin_src emacs-lisp
-(add-to-list 'display-buffer-alist
-             '((category . ladybird-popup) (display-buffer-pop-up-window)))
-#+end_src
-
-A page without a buffer here, such as one that an agent opened, opens its pages without
-buffers: =M-x ladybird-attach= and =M-x ladybird-switch-to-page= offer them.
-
-When the server makes no view for the page, the echo area says the popup was blocked and
-what =ladybird-open-blocked-popup= does with its URL: open it as a new page, load it in the
-page there is on a server that holds one page, or nothing while a server holds all the
-pages it can.
-
-A page in no window is told it is hidden, and its server sends it no frames until a
-window shows it again; then it repaints in full.  A page that a program opened, or that
-such a page opened, is not told that it is hidden.  Iconifying a frame or showing it
-again counts as hiding or showing its pages.  After a reconnect the pages that were
-shown before send a whole frame at once, the others when a window shows them; every page
-is told whether a window shows it as soon as the reconnecting command has shown its
-page.  =C-c C-s=
-(=ladybird-switch-to-page=) reads a page by any part of its title or URL, from every
-server; with several servers each is annotated with its host, and a page that a program or
-another page opened with that.
-
-There is no tab strip of its own.  Emacs's tab-line shows the page buffers of a window as
-tabs:
-
-#+begin_src emacs-lisp
-(add-hook 'ladybird-mode-hook #'tab-line-mode)
-(setq tab-line-tabs-function #'tab-line-tabs-mode-buffers)
-#+end_src
-
-With tab-bar, one tab per page: a page shown in a tab already selects that tab, any
-other gets a new one.
-
-#+begin_src emacs-lisp
-(add-to-list 'display-buffer-alist
-             '("\\`\\*ladybird: " (display-buffer-in-tab)
-               (reusable-frames . t)))
-#+end_src
-
-That rule also takes the pages that pages open, and selects their tabs.  A rule for
-their category that comes first keeps them in the background:
-
-#+begin_src emacs-lisp
-(add-to-list 'display-buffer-alist
-             '((category . ladybird-popup) (display-buffer-no-window)
-               (allow-no-window . t)))
-#+end_src
-
 * Keys
+:properties:
+:custom_id: keys
+:end:
 
-A new page buffer starts in =ladybird-command-mode=, where single keys are commands
-(below): =n= and =p= scroll, =g= opens a URL, =o= follows a link.  =i= switches to page
-mode, and so does a text field of the page that gets the focus, whether by a click, =TAB=,
-=o=, a script or autofocus; command mode comes back when no field has the focus.
-Command mode switched on by hand while a field has the focus stays; page mode switched on
-there also ends when no field has the focus.  =ladybird-initial-mode= set to =page=
-starts buffers in page mode instead.
+A page buffer is in one of two modes, and the mode line shows which:
 
-The switching is done by =ladybird-follow-field-focus=, the default of the hook
-=ladybird-field-focus-functions=.  Each function in it is called with FOCUSED and
-ACTIVATION when the focus moves into or out of the page's text fields.  ACTIVATION is nil
-for a focus the page moved without user input, such as autofocus, and also when a key
-moves the focus into a frame of another site; such a field calls the functions again with
-ACTIVATION when the user first clicks or types in the page.  To stay in command mode until
-a click in the field or =i=:
+- In *command mode* single keys are commands: =n= scrolls, =o= follows a link.
+- In *page mode* the keys you type go to the page.
+
+You rarely have to switch by hand.  A page starts in command mode, changes to page mode when
+one of its text fields gets the focus, and changes back when the field loses it.  =i= and
+=C-c C-e= switch explicitly.
+
+If you'd rather start in page mode, set =ladybird-initial-mode= to =page=.
+
+** Command mode
+:properties:
+:custom_id: command-mode
+:end:
+
+| Key                                   | Command                                        |
+|---------------------------------------+------------------------------------------------|
+| =o=, =O=                              | follow a link by its label, in a new buffer    |
+| =l=                                   | follow a link by its text                      |
+| =g=                                   | go to a URL                                    |
+| =b=, =f=                              | back, forward                                  |
+| =r=, =R=                              | reload, reload without the cache               |
+| =k=                                   | stop loading                                   |
+| =n=, =p=, =<down>=, =<up>=, =C-n=, =C-p= | scroll by =ladybird-scroll-step=            |
+| =<left>=, =<right>=, =C-b=, =C-f=     | scroll sideways                                |
+| =SPC=, =<next>=, =C-v=                | scroll a page down                             |
+| =DEL=, =S-SPC=, =<prior>=, =M-v=      | scroll a page up                               |
+| =<=, =>=, =M-<=, =M->=                | top, bottom                                    |
+| =+=, ===, =-=, =0=                    | zoom in, in, out, reset                        |
+| =s=                                   | switch to another page                         |
+| =c=                                   | open the same URL in a new buffer              |
+| =u=                                   | reopen the page you closed last                |
+| =w=                                   | copy the URL                                   |
+| =D=                                   | [[#dark][force dark mode]] on or off; with =C-u= for this site |
+| =S=                                   | take a [[#screenshots][screenshot]]            |
+| =v=                                   | view the source                                |
+| =a=, =d=                              | [[#detach][attach, detach]]                    |
+| =q=                                   | bury the buffer; the page stays open           |
+| =Q=                                   | close the page                                 |
+| =i=, =RET=                            | page mode                                      |
+
+** Page mode
+:properties:
+:custom_id: page-mode
+:end:
+
+Keys go to the page as they would in a terminal emulator: characters, =RET=, =TAB=, =DEL=, the
+cursor keys and the function keys.  In a graphical frame =<escape>= does, too.
+
+These stay with Emacs:
+
+- =C-x=, =C-c=, =C-h=, =M-x=, =M-:=, =C-u= and =C-g=
+- the keys in =ladybird-emacs-keys=: =<f1>=, =<f3>=, =<f4>=, =<f10>= and =<f11>=
+
+To send one of them anyway, press =C-q= first.  =C-q C-s= sends =C-s= to the page.
+
+Prefix arguments, keyboard macros and input methods all work.
+
+*** Emacs editing keys
+:properties:
+:custom_id: editing-keys
+:end:
+
+In a text field the usual Emacs keys do what you expect.  Browsers have other keys for this,
+and they differ between macOS and Linux, so each one is translated for the system the server
+runs on:
+
+| Key                                       | In a text field           | Elsewhere on the page |
+|-------------------------------------------+---------------------------+-----------------------|
+| =C-a=, =C-e=                              | start, end of the line    | top, bottom           |
+| =C-f=, =C-b=, =C-n=, =C-p=                | move by character or line | scroll                |
+| =M-f=, =M-b=                              | move by word              |                       |
+| =M-<=, =M->=                              | start, end of the field   | top, bottom           |
+| =C-v=, =M-v=                              | scroll the page           | scroll the page       |
+| =C-d=                                     | delete a character        |                       |
+| =C-k=                                     | delete to the end of the line | bottom            |
+| =M-d=                                     | delete a word             |                       |
+| =M-DEL=, =M-<backspace>=, =C-<backspace>= | delete a word backward    |                       |
+| =C-z=, =C-/=, =C-_=                       | undo                      |                       |
+| =C-?=                                     | redo                      |                       |
+
+=ladybird-translated-keys= is the list.  Remove a key from it to get its Emacs command back.
+=C-M-_= and =C-S-z= can be added for redo.
+
+** Everywhere
+:properties:
+:custom_id: everywhere
+:end:
+
+These work in both modes:
+
+| Key                                    | Command                                               |
+|----------------------------------------+-------------------------------------------------------|
+| =C-c C-o=                              | follow a link by its label; with =C-u= in a new buffer |
+| =M-g l=                                | follow a link by its text; with =C-u= in a new buffer |
+| =M-g i=                                | jump to a heading                                     |
+| =C-s=, =C-r=                           | search in the page                                    |
+| =M-s n=, =M-s p=                       | next, previous match                                  |
+| =C-c C-l=                              | go to a URL; with =C-u= in a new buffer               |
+| =C-c C-b=, =C-c C-f=                   | back, forward                                         |
+| =C-c C-r=                              | reload; with =C-u= without the cache                  |
+| =C-c C-k=                              | stop loading                                          |
+| =C-c C-s=                              | switch to another page                                |
+| =C-c C-a=, =C-c C-d=                   | [[#detach][attach, detach]]                           |
+| =C-c C-n=, =C-c C-p=                   | next, previous link or field, like =TAB= and =S-TAB=  |
+| =C-c '=                                | edit the text field in a buffer                       |
+| =C-c C-u=                              | fill in the login from =auth-source=                  |
+| =M-w=, =C-w=                           | copy, cut the selection                               |
+| =C-y=, =C-c C-y=                       | paste the latest kill                                 |
+| =M-y=                                  | paste a kill you choose                               |
+| =C-x h=                                | select all                                            |
+| =C-c C-w=                              | copy the URL                                          |
+| =C-x C-+=, =C-x C-==, =C-x C--=, =C-x C-0= | zoom; then =+=, =-= and =0= go on                 |
+| =C-c C-t=                              | show the page's console output, or stop               |
+| =C-q=, =C-c C-q=                       | send the next key to the page                         |
+| =C-c C-e=, =C-c C-j=                   | command mode, page mode                               |
+
+=revert-buffer= reloads the page, and killing the buffer closes it.  A right click opens a menu
+for the link, image, selection or field under the pointer.
+
+** Evil and Meow
+:properties:
+:custom_id: evil
+:end:
+
+Their states take the keys before the page sees them.  Start page buffers in Emacs state:
+
+#+begin_src emacs-lisp
+(evil-set-initial-state 'ladybird-mode 'emacs)
+#+end_src
+
+** Switching modes your way
+:properties:
+:custom_id: field-focus
+:end:
+
+Some pages focus a text field as soon as they load.  If you'd rather stay in command mode until
+you click into a field or press =i=:
 
 #+begin_src emacs-lisp
 (defun my-ladybird-field-focus (focused activation)
@@ -690,370 +362,125 @@ a click in the field or =i=:
 (setopt ladybird-field-focus-functions '(my-ladybird-field-focus))
 #+end_src
 
-In page mode keys go to the page, as in a terminal emulator: what inserts itself, =RET=,
-=TAB=, =DEL=, =S-SPC=, the cursor and function keys with any modifiers, and =<escape>= in a
-graphical frame.  The Emacs editing and motion keys of =ladybird-translated-keys= are
-translated to what does the same in a browser on the server's platform (table below).  The
-mouse and the wheel always act on the page.  Everything else keeps its Emacs meaning, in
-particular =C-x=, =C-c=, =C-h=, =M-x=, =M-:=, =C-u= and =C-g=, and the keys of
-=ladybird-emacs-keys=: =<f1>= (help), =<f3>= and =<f4>= (keyboard macros), =<f10>= (the
-menu bar) and =<f11>= (full screen).  A key in that option stays with Emacs also when it
-is in =ladybird-translated-keys=.  A numeric prefix argument repeats a key (=C-u 3 a=
-types three), and a keyboard macro recorded with =<f3>= and =<f4>= replays its keys into
-the page.  With an input method the characters it produces are sent.
+The functions in this hook are called with FOCUSED, whether a text field has the focus, and
+ACTIVATION, whether you gave it the focus rather than the page.
 
-With evil or meow the keymaps of their states take keys before =ladybird-mode= sees them;
-for keys to go to the page, start page buffers in Emacs state, for example with
-=(evil-set-initial-state 'ladybird-mode 'emacs)=.
+* Browsing
+:properties:
+:custom_id: browsing
+:end:
 
-The package's commands are under =C-c=:
+** Following links
+:properties:
+:custom_id: links
+:end:
 
-| Key                            | Command                                           |
-|--------------------------------+---------------------------------------------------|
-| =C-c C-l=                      | open a URL; with =C-u= in a new buffer            |
-| =C-c C-o=                      | activate a link, button or field by its label     |
-| =C-c C-b=, =C-c C-f=           | back, forward                                     |
-| =C-c C-r=                      | reload; with =C-u= without the cache              |
-| =C-c C-k=                      | stop loading                                      |
-| =C-c C-s=                      | switch to another page by its title or URL        |
-| =C-c C-d=                      | detach, the pages stay; with =C-u= this one only  |
-| =C-c C-a=                      | attach a page of the server that has no buffer    |
-| =C-c C-w=                      | copy the page's URL                               |
-| =C-c C-t=                      | page console output on or off                     |
-| =C-c C-n=, =C-c C-p=           | focus the next, the previous link or field (=TAB=, =S-TAB=) |
-| =C-c C-q=, =C-q=               | send the next key to the page as it is            |
-| =C-c C-y=, =C-y=               | paste the latest kill into the page               |
-| =M-y=                          | paste a kill chosen from the kill ring            |
-| =C-c '=                        | edit the text of the focused field in a buffer    |
-| =C-c C-u=                      | fill in the stored login of the site              |
-| =M-w=                          | copy the page's selection                         |
-| =C-w=                          | cut the selection of the focused field            |
-| =C-x h=                        | select all                                        |
-| =C-s=, =C-r=                   | find in page                                      |
-| =M-s n=, =M-s p=               | next, previous match                              |
-| =M-g l=                        | read a link of the page by its text               |
-| =C-x C-+=, =C-x C-==, =C-x C--=, =C-x C-0= | zoom in, in, out, reset; then =+=, =-=, =0= go on |
-| =C-c C-e=                      | =ladybird-command-mode=                             |
-| =C-c C-j=                      | back to page mode                                 |
+=o=, or =C-c C-o= in page mode, puts a label on every link, button and field in the window.  Type
+a label to click its element or to focus the field.
 
-Killing the buffer closes the page; =C-c C-d= leaves it open on a server on a socket (see
-[[*Detach and attach]]).  =M-x ladybird-reopen= (=u= in command mode) opens the page closed
-last again by its URL, and called again the one before it, for the last 20.  Private
-pages, pages that closed themselves and pages without a connection are not among them.
+#+attr_html: :alt Pressing o labels every link on a Wikipedia page, and typing a label follows the link :width 100%
+[[file:assets/link-hints.webp]]
 
-=C-c C-q= or =C-q= reads one key and sends it untranslated, so
-that =C-x=, =C-c=, =C-g= or =C-s= reach the page; in a terminal =ESC= with a key right
-behind it is that key with Meta.  A mouse or wheel event after =C-c C-q= is handled as
-usual.
+=DEL= takes back a character, and =C-g= cancels.  The largest elements get the shortest labels.
+The labels are made of the characters in =ladybird-hint-alphabet=, easiest first; put the keys
+you like best at the front.
 
-In =ladybird-command-mode= (=C-c C-e=) the =C-c= commands, the mouse and the wheel work as
-in page mode, and =i=, =RET= or =C-c C-j= send keys to the page again.  The mode line
-shows =:Page= or =:Command=; a click on it switches.
+=l= or =M-g l= reads a link by its text or URL instead, with completion.  It also finds the links
+you'd have to scroll to.  [[https://github.com/oantolin/embark][Embark]] can act on the URL of a candidate, for example to copy it.
 
-| Key in command mode            | Command                                         |
-|--------------------------------+-------------------------------------------------|
-| =g=                            | =ladybird-goto-url=                               |
-| =r=, =R=                       | reload, reload without the cache                |
-| =k=                            | stop loading                                    |
-| =s=                            | switch to another page by its title or URL      |
-| =b=, =f=                       | back, forward                                   |
-| =n=, =p=, =<down>=, =<up>=, =C-n=, =C-p= | scroll by =ladybird-scroll-step=        |
-| =<left>=, =<right>=, =C-b=, =C-f= | scroll sideways                              |
-| =SPC=, =<next>=, =C-v=         | scroll a page down                              |
-| =DEL=, =S-SPC=, =<prior>=, =M-v= | scroll a page up                              |
-| =<=, =>=, =M-<=, =M->=         | top, bottom                                     |
-| =+=, ===, =-=, =0=             | zoom in, in, out, reset                         |
-| =D=                            | force dark mode on or off, see [[*Dark pages]]      |
-| =o=, =O=                       | =ladybird-follow-hint=, for a link in a new buffer |
-| =l=                            | =ladybird-follow-link=                            |
-| =w=                            | copy the page's URL                             |
-| =c=                            | the same URL in a new buffer                    |
-| =u=                            | open the page closed last again                 |
-| =S=                            | screenshot, shown or saved, see [[*Screenshots]]    |
-| =v=                            | view the page's source                          |
-| =q=                            | bury the buffer; the page stays open            |
-| =Q=                            | close the page and kill the buffer              |
-| =d=                            | detach, as =C-c C-d=                            |
-| =a=                            | attach, as =C-c C-a=                            |
-| =i=, =RET=                     | back to page mode                               |
+=M-g i= (=imenu=) jumps to a heading of the page.  =consult-imenu= works as well.
 
-Another key that inserts itself says how to get back to the page.
+** Going to a URL
+:properties:
+:custom_id: urls
+:end:
 
-The keys of =ladybird-translated-keys= do in the page what they do in Emacs.  A browser
-has other keys for that, and those differ between platforms, so each is translated for
-the platform the server runs on:
+=M-x ladybird= and =g= complete the pages you visited, latest first.  =M-x ladybird= opens a new
+page, =g= loads the URL in the current one.  Leave the input empty for =ladybird-home-url= in
+=M-x ladybird=.  In =g=, =M-n= inserts the current URL so you can edit it.
 
-| Key                                    | In a text field          | Without a focused field | Sent to a macOS server    | Sent to another server    |
-|----------------------------------------+--------------------------+-------------------------+---------------------------+---------------------------|
-| =C-a=, =C-e=                           | start, end of the line   | top, bottom             | Home, End                 | Home, End                 |
-| =C-d=                                  | delete a character       |                         | Delete                    | Delete                    |
-| =C-k=                                  | delete to the line's end | bottom                  | Shift+End, Delete         | Shift+End, Delete         |
-| =M-b=, =M-f=                           | a word left, right       |                         | Alt+Left, Alt+Right       | Ctrl+Left, Ctrl+Right     |
-| =M-d=                                  | delete a word forward    |                         | Alt+Delete                | Ctrl+Delete               |
-| =M-DEL=, =M-<backspace>=, =C-<backspace>= | delete a word backward |                       | Alt+Backspace             | Ctrl+Backspace            |
-| =C-z=, =C-/=, =C-_=                    | undo                     |                         | the page's undo           | the page's undo           |
-| =C-?=                                  | redo                     |                         | the page's redo           | the page's redo           |
-| =C-n=, =C-p=                           | next, previous line      | scroll down, up         | Down, Up                  | Down, Up                  |
-| =C-f=, =C-b=                           | a character right, left  | scroll right, left      | Right, Left               | Right, Left               |
-| =C-v=, =M-v=                           | scroll the page          | a page down, up         | PageDown, PageUp          | PageDown, PageUp          |
-| =M-<=, =M->=                           | start, end of the field  | top, bottom             | Command+Up, Command+Down  | Ctrl+Home, Ctrl+End       |
+To clear the history, open =about:settings= in a page.  You can't remove single entries yet.
 
-At the end of a line =C-k= removes the line break.  =C-M-_= and =C-S-z= (redo) are
-translated too once they are added to the option; other keys added to it are sent as
-they are.  A key taken out of it keeps its Emacs meaning.  Both columns were tried
-against Ladybird servers on macOS and on Linux.
+** Searching
+:properties:
+:custom_id: search
+:end:
 
-=C-s= reads the search string in the minibuffer.  The page shows the matches while the
-string is typed and the minibuffer shows their number; =C-s= and =C-r= move to the next
-and the previous match, =RET= leaves the matches highlighted, =C-g= ends the search.
-Ladybird turns the match the search ended on into the page's selection.
+=C-s= highlights the matches while you type and shows how many there are.  =C-s= and =C-r= go to
+the next and the previous one.  =RET= ends the search and keeps the highlights, =C-g= removes
+them.
 
-=C-c C-o= (=o= in command mode) follows a link from the keyboard.  The page puts a label
-made of the characters of =ladybird-hint-alphabet= on every link, button and field in the
-window, and typing a label activates its element: a link or a button is clicked, a field
-gets the focus and command mode is left, so that typing goes into it.  The larger an
-element, the shorter its label: when there are more elements than characters, the last
-characters of =ladybird-hint-alphabet= begin longer labels.  (A server up to the release
-0.3.0 gives all labels of a page the same length.)  Each character narrows the labels the
-page shows; the echo area shows what has been typed, how many labels are left and, for
-the last one, its text or URL.  A character that continues no label is refused with a
-beep, =DEL= takes the last one back, and =C-g= or =<escape>= (in a graphical frame; in a
-terminal =ESC= starts a Meta key) ends without a choice.  Any other key, a click or the
-wheel ends the hints too and then does what it does otherwise; moving the mouse does not.
-With =C-u C-c C-o= a link opens in a new buffer, if it is an http or https URL, or a file
-URL on a page that is a file itself; another one is refused with a message.  Characters
-typed before the labels arrive count.  When the page ends the hints (it navigates,
-crashes or does not answer in time) or the server refuses them, they end here too, with a
-message.  So does a choice that the server cannot carry out, as when something covers the
-element or a dialog of the page waits; command mode left for a field comes back then.  It
-needs a server whose welcome lists the =hints= feature.
+** Forms and logins
+:properties:
+:custom_id: forms
+:end:
 
-=M-g l= (=l= in command mode) reads a link of the page by its text or its URL and loads
-that URL, with =C-u= in a new buffer; a link that runs a script needs a click or
-=C-c C-o=.  The links are the http and https ones of the page, and the file ones of a page
-that is a file itself, also those that do not show, but none in a frame or a shadow root.
-[[https://github.com/oantolin/embark][Embark]] acts on the URL of one, as to copy it or to open it in another browser.  It needs a
-server whose welcome lists the =eval= feature.
+=C-c '= opens the focused text field in a buffer of its own, where you have all of Emacs.
+=C-c C-c= puts the text back, and =C-c C-k= leaves the field as it was.  If the page is gone by
+then, your text is in the kill ring.  In a rich text editor this loses the formatting, and it
+doesn't work for passwords.
 
-=C-c '= shows the text of the focused field in a buffer below the page.  =C-c C-c= there
-puts a changed text in the field, in place of what it holds then, and =C-c C-k= leaves the
-field as it is.  When the field does not keep the text, as one that limits its length, or
-is gone, as after a reload, the text goes to the kill ring.  An editable element, as that
-of an editor in a page, gets plain text, without the formatting that it had.  The field of
-a password cannot be edited so, nor one in a frame from another site or in a closed shadow
-root.  It needs a server whose welcome lists the =eval= and =elements= features.
+=C-c C-u= fills in the user name and password that =auth-source= has for the site.  It never
+submits the form, and never fills in a form inside a frame.  If the page asks for the user name
+first, press it again for the password.  On a page without encryption it asks before it does
+anything.
 
-=C-c C-u= fills in the login that =auth-sources= has for the host and the port of the page;
-with more than one it reads the user name.  They go to the first form for a login that
-shows, and to the page itself alone, never to a frame in it.  A page that asks for the
-user name first gets that, and =C-c C-u= on the next one the password.  The form is not
-sent.  For a page without encryption, other than one of =localhost=, =127.0.0.1= or
-=[::1]=, it asks first.  Which entry is for a host is up to the backend:
-=auth-source-pass= takes that of a parent domain too, unless
-=auth-source-pass-extra-query-keywords= is set.  It needs a server whose welcome lists the
-=eval= and =elements= features.
+With =auth-source-pass=, a site also gets the login of its parent domain.  Set
+=auth-source-pass-extra-query-keywords= to t to prevent that.
 
-=M-x imenu= (=M-g i=) reads a heading of the page and scrolls to it.  The headings are
-those that show, =h1= to =h6=, indented by their level; one inside a frame is not among
-them.  =consult-imenu= and =consult-imenu-multi= of Consult offer them too.  It needs a
-server whose welcome lists the =eval= feature.
+** What a page asks you
+:properties:
+:custom_id: dialogs
+:end:
 
-What a page asks comes to the minibuffer: alerts (in the echo area; =ladybird-alert-style=
-makes them wait for a key), confirmations, prompts, the choices of a select element,
-files, colours, dates, permissions, user names and passwords for HTTP authentication and
-URLs for other programs.  =C-g= declines, and so
-does any other way out of the prompt.  While the minibuffer is in use a question waits
-for it.  A question the server withdraws closes by itself, and so do the questions of a
-connection that is detached, closed with its last page buffer or taken over by another
-client, without an answer: a server on a socket asks them again when a client connects.
-One of them open around another question, or around the minibuffer of a command run in it,
-closes once that one ends; neither its answer nor its decline is sent.
+Whatever a page would open a dialog for comes to the minibuffer: confirmations, prompts, select
+lists, files, colours, dates, permissions and logins.  =C-g= declines.  Alerts show in the echo
+area; set =ladybird-alert-style= to =prompt= if they should wait for a key.
 
-A date is read with the date prompt of Org: with its calendar, and with the date that the
-text stands for beside it, or the one in brackets for a text that is not understood.  With
-=org-read-date-popup-calendar= set to nil, and for a time alone, there is neither.  An empty
-text takes what is in brackets: the value of the field, or else today or now, or a limit of
-the page if it does not take that.
+For a permission, or a link that wants to open another program, you have to complete or type
+the whole answer, such as =allow once=.  That way keys you meant for the page can't answer it by
+accident.
 
-| Field         | Examples                                                                        |
-|---------------+---------------------------------------------------------------------------------|
-| date          | =2026-12-31=, =31.12.2026=, =31.12.=, =31 dec=, =fri=, =tomorrow=, =+2d=, =-1w= |
-| time          | =14:30=, =1430=, =2:30 pm=, =9=, =+2h=                                          |
-| date and time | =31.12. 14:30=, =tomorrow 2pm=, =fri 9:15=                                      |
-| month         | =2027-02=, =2/2027=, =feb=, or a date in it                                     |
-| week          | =2027-W03=, =w3=, or a date in it                                               |
+For a site with HTTP authentication Emacs asks for the user name, and takes the password from
+=auth-source= or asks for that, too.  It warns you when the connection isn't encrypted.  A password that you type isn't saved.  If you add
+an entry and Emacs doesn't find it, run =M-x auth-source-forget-all-cached=.
 
-=+2d= counts from today, =++2d= from the date in brackets and =+2h= from the time there; =w=,
-=m= and =y= are weeks, months and years.  In =5/6= the month comes first and in =5.6.= the
-day.  A date without a year is the next one.  Anything else, a day that does not exist and
-a date that the page does not take are asked for again.
+Dates are read with the date prompt of Org, calendar included:
 
-A permission and a URL for another program are answered with a word typed or completed in
-full (=allow once=, =allow always=, =deny=; =open on server=, =open here=, =deny=), and
-keys typed before the question appeared are discarded.  =RET= on a part of a choice, or on
-any other text, asks again with the input gone, so keys meant for the page do not answer
-it; =RET= on nothing declines.  =open here= hands the URL to
-=browse-url-secondary-browser-function= and is offered for http, https and mailto URLs
-only.
+| Field         | You can type                                                          |
+|---------------+-----------------------------------------------------------------------|
+| date          | =2026-12-31=, =31.12.=, =31 dec=, =fri=, =tomorrow=, =+2d=, =-1w=     |
+| time          | =14:30=, =1430=, =2:30 pm=, =9=, =+2h=                                |
+| date and time | =31.12. 14:30=, =tomorrow 2pm=, =fri 9:15=                            |
+| month         | =2027-02=, =2/2027=, =feb=                                            |
+| week          | =2027-W03=, =w3=                                                      |
 
-The prompt for a user name and a password names the site that asks, and says when the
-connection to it is not encrypted and when it asks for a part of a page of another site,
-such as a frame.  The page before is hidden while the next one asks.  The user name that
-=auth-sources= has for the site is the default, and its password is then not asked for,
-unless it was just sent and the site asks again.  An entry without a port is for every port
-of the host.  =C-g= shows the page that the site has for those who do not log in.  The server
-keeps the login until it stops, and that of a private page as long as its cookies; a password
-that you type is not saved.  =auth-source= also remembers that it found nothing: after you
-add an entry call =M-x auth-source-forget-all-cached=.
+=+2d= counts from today, =++2d= from the date in the field.  In =5/6= the month comes first, in
+=5.6.= the day.
 
-A right click pops up a menu for the link, image, selection or text field under the
-pointer.  Its "Open Link" and "Open Link in New Buffer" load the same URLs as
-=C-u C-c C-o=.
+** Downloads
+:properties:
+:custom_id: downloads
+:end:
 
-=(thing-at-point 'url)= in a page buffer is the URL of the link under the pointer, else
-the page's URL, so =browse-url-at-point= and Embark's actions on a URL act on it.
-=revert-buffer= and =C-x x g= reload the page.
+Downloads start without a question and never replace a file.  They go to the Downloads folder on
+the machine the server runs on, or to =ladybird-download-directory=.
 
-On a page of the local server, a link to a file of this machine opens the file in another
-window, not in the page, when it is clicked with the left button and no modifier, its
-label of =C-c C-o= is typed or =M-g l= reads it.  Such a link is a =file:= URL, or an http
-or https URL of =localhost=, =127.0.0.1= or =[::1]= whose path is the absolute name of an
-existing file, as a Markdown preview server writes them.  A fragment =#L23= goes to line
-23, =#L23C5= to its fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line
-or the lines pulse.
-=C-u C-c C-o=, =C-u M-g l= and the menu load such a link in a page as any other.
+=M-x ladybird-downloads= lists them, with their progress:
 
-The header line shows the page's URL first, at least its scheme and host, then the
-title in the room that is left, and the program that opened the page, if one did (see
-[[*Detach and attach]]).
+| Key        | Action                                    |
+|------------+-------------------------------------------|
+| =RET=, =o= | visit the file, in another window         |
+| =d=        | open Dired at the file                    |
+| =P=        | pause or resume                           |
+| =k=        | cancel, and delete what was saved         |
+| =C=        | forget the downloads that are over        |
+| =g=        | refresh                                   |
 
-* Visited pages
+If the server is on another machine and you reach it by ssh, Emacs visits the file over TRAMP.
 
-=M-x ladybird= and =C-c C-l= (=g= in command mode) read the URL with the pages the server
-visited last as completions, the one visited last first, with their titles beside them.
-Their completion category is =url=, which Embark and Marginalia act on.  The input starts
-empty: =RET= on it gives =ladybird-home-url= in =M-x ladybird= and the page's URL in
-=C-c C-l=, which =M-n= inserts.  =SPC= and =?= insert themselves, for text to search for,
-and =M-p= goes back through what was read before.
-
-The server records the pages its views visit in the History database of its profile (see
-[[*Profiles]]).  A server started with =--disable-sql-database= in
-=ladybird-program-arguments= keeps none, and a server on another machine has the history of
-its profile there.  =about:settings=, opened in a page buffer, clears the history with the
-rest of the browsing data; single entries cannot be removed, and =about:history= shows none.
-
-=M-x ladybird= connects to the host before it reads the URL, so that the prompt has the
-history.  The pages you opened on the server get buffers then, as with
-=M-x ladybird-connect=, also when the prompt is quit; a connection that no page then uses
-closes again.  A host that cannot be reached is an error before the prompt, with what the
-echo area said about it.
-
-* Dark pages
-
-Websites that have a dark design show it while Emacs has a dark theme or force dark mode
-is on, and their light one otherwise.  Open pages follow when the theme changes.  What
-counts is whether the background of the selected frame is dark, as the frame parameter
-=background-mode= says.  This is what "System" means in =about:settings=, under
-Appearance; "Light" and "Dark" there hold whatever the theme is.  "Websites" is the
-setting for websites; while it is "System", "Appearance", the one for the browser's own
-pages, goes for them too.  The server keeps the last theme it was told of when Emacs
-disconnects, and pages that programs open on it (see [[*Pages for agents and shell
-scripts]]) follow as well.
-
-=D= in command mode, =M-x ladybird-toggle-force-dark=, switches force dark mode, in
-which the server tells every page that you prefer dark, whatever the theme and the
-settings above say, and darkens the pages that have no dark design.  With a prefix
-argument, =C-u D=, it does so for the site of the page alone, which then keeps its own
-setting when =D= switches that of all sites; switched back to what holds for all, the
-site follows them again.  The server keeps both in the profile, but forgets what a
-private page set for its site.
-
-Both need a server that lists the =color_scheme= and =force_dark= features; on one without
-them "System" is light.
-
-* Screenshots
-
-=M-x ladybird-screenshot= (=S= in command mode) takes a picture of what the window shows,
-of the whole page, or of the element a CSS selector finds.  It reads a file name first: a
-file on the server's machine, where the PNG is saved.  With an empty name the picture
-opens in another window, from the file the server chose for it; Emacs reads that file by
-its name when the server runs on this machine and over TRAMP when the server is reached
-by ssh.  For a server reached in another way the echo area has the name of the file.
-
-* Page source
-
-=M-x ladybird-view-source= (=v= in command mode) shows the source of the page in another
-window, as the server received it and without what scripts changed since.  Pages of HTML
-and XML have one once they have arrived, and with a server newer than the release 0.2.0
-also text, such as plain text, JSON, CSS and JavaScript.  Audio, video and images other
-than SVG have none, and a PDF has that of its viewer.  It needs a server whose welcome
-lists the =source= feature.
-
-* Bookmarks and Org
-
-=C-x r m= (=bookmark-set=) in a page buffer bookmarks the page under its title, and
-=C-x r b= (=bookmark-jump=) opens it in a new page buffer.  The bookmark keeps the label
-the page's host has in =ladybird-hosts= and opens there; a page of the local server opens
-where =M-x ladybird= opens pages.
-
-=lisp/ladybird-org.el= brings pages to Org.  It is enabled with
-
-#+begin_src emacs-lisp
-(with-eval-after-load 'org (require 'ladybird-org))
-#+end_src
-
-- =org-store-link= in a page buffer stores the page's URL, with its title as the
-  description.
-- A key bound to =org-capture= runs =ladybird-org-capture= in a page buffer.  The page's
-  selection is the initial text then, =%i= in a template, as the region is elsewhere; =%a=
-  is the link to the page.  =M-x org-capture= has the link only.
-- =M-x ladybird-org-insert-screenshot= in an Org buffer takes a picture of the page used
-  last, attaches it to the entry at point, and inserts and shows a link to it.  It asks
-  what to take a picture of, as =ladybird-screenshot= does.  The server has to run on this
-  machine or be reached by ssh; for another one the picture stays there and the echo area
-  has its name.
-
-#+begin_src emacs-lisp
-(setq org-capture-templates
-      '(("w" "Web page" entry (file "notes.org") "* %a\n#+begin_quote\n%i\n#+end_quote\n%?")))
-#+end_src
-
-* Downloads
-
-What a page downloads is saved without asking, in =ladybird-download-directory= on the
-server's machine, by default the Downloads folder of the user that runs the server.  A
-name already taken there gets a number, =a (1).pdf=; no file is replaced.  The echo area
-says when a download begins and how it ends, also one that ends while a lost connection
-is dialled again.  A window that a page opens only for a download closes again; one that
-is blocked (see [[*Several pages]]) downloads nothing.  A server over standard input and
-output ends with its connection, and its downloads with it; a server on a socket goes on
-with them while Emacs is away, and lists them to the next connection.
-
-=M-x ladybird-downloads= lists the downloads of every server, with their progress, and
-goes on changing while it is shown:
-
-| Key   | Action                                                       |
-|-------+--------------------------------------------------------------|
-| =RET=   | visit the file                                               |
-| =o=     | visit it in another window                                   |
-| =d=     | Dired at the file                                            |
-| =k=     | cancel the download, deleting what it saved                  |
-| =P=     | pause it, or resume it when it is paused                     |
-| =C=     | forget the downloads that are over, on every server          |
-| =g=     | show the list again                                          |
-
-A file on a server reached by ssh is visited through TRAMP, as
-=/ssh:HOST:/home/me/Downloads/a.pdf=; one on a server reached otherwise, over TCP or a
-forwarded socket, cannot be visited from here.  Only a download whose server can ask for
-the rest later can be paused.  A server keeps its downloads while Emacs is away, and a
-server that keeps its profile has the paused ones of an earlier run.  While the connection
-to a server is down, its downloads that are not over show as =disconnected=.
-
-=ladybird-download-finished-functions= are called with a download that is over: an alist
-of its =status= (="completed"=, ="failed"= or ="canceled"=), =name=, =path= on the
-server's machine, =url=, =error=, and =file=, the name Emacs visits it by or nil.  They
-are called as the server's message arrives, so what visits a file or asks something goes
-through a timer:
+To do something with every finished download, add a function to
+=ladybird-download-finished-functions=.  This one opens PDFs:
 
 #+begin_src emacs-lisp
 (add-hook 'ladybird-download-finished-functions
@@ -1064,121 +491,467 @@ through a timer:
               (run-at-time 0 nil #'find-file-other-window (alist-get 'file download)))))
 #+end_src
 
+The alist has =status= (="completed"=, ="failed"= or ="canceled"=), =name=, =url=, =error=, =path= on
+the server's machine, and =file=, the name to visit it by, or nil.  The function runs in a
+process filter, so do anything that visits a file or asks a question from a timer.
+
+** Dark pages
+:properties:
+:custom_id: dark
+:end:
+
+Sites that have a dark design show it when your Emacs theme is dark, and switch when you change
+the theme.
+
+For the ones that don't, =D= forces dark mode for all pages, and =C-u D= only for the current site.
+Both are remembered.
+
+To make pages light or dark whatever your theme is, open =about:settings= and look under
+Appearance.
+
+** Screenshots and source
+:properties:
+:custom_id: screenshots
+:end:
+
+=S= takes a picture of what you see, of the whole page, or of the element that a CSS selector
+finds.  It asks for a file name on the server's machine.  Leave that empty to just look at the
+picture.
+
+=v= shows the source of the page as the server received it.
+
+** Sound and video
+:properties:
+:custom_id: sound
+:end:
+
+Sound plays when the server runs on this machine, also while the page is in no window.  A server
+on another machine stays silent, and so does every page while no Emacs is connected.
+
+The server for Linux can't play H.264 and AAC yet.
+
+** Links to files
+:properties:
+:custom_id: file-links
+:end:
+
+When a page of the local server links to a file on your machine, following the link opens the file
+in Emacs, at the right line if the link ends in =#L23= or =#L23-L42=.  This is handy with a Markdown
+preview server.  If it's a link to =http://localhost=, =O= and =C-u C-c C-o= load it in a page instead.
+
+* Pages and buffers
+:properties:
+:custom_id: pages
+:end:
+
+Every page is a buffer of its own.  =M-x ladybird= opens a new one, and so do =O= on a link and
+=c= for the current URL.  =s= or =C-c C-s= switches between pages by title or URL.  Killing a
+buffer closes its page, and =u= opens the last one again.
+
+=ladybird-new-page-display= says where a new page appears: =selected-window= (the default),
+=other-window=, or =background= for nowhere.
+
+A server holds 16 pages.  To allow more:
+
+#+begin_src emacs-lisp
+(setq ladybird-program-arguments '("--server-max-views=40"))
+#+end_src
+
+Arguments take effect when the server starts.  =M-x ladybird-stop-server= stops the one that is
+running, and closes its pages.
+
+** Private pages
+:properties:
+:custom_id: private
+:end:
+
+=M-x ladybird-private= opens a page that shares no cookies or logins with your other pages, and
+leaves nothing in the history of the server or of Emacs.  All private pages of a server share one
+session, which is forgotten when you close the last of them.  Quitting Emacs or detaching doesn't
+close them.  Pages opened from a private page are private, too.
+
+** Popups
+:properties:
+:custom_id: popups
+:end:
+
+When a page opens a new window, the new page gets a buffer in the background, so it can't steal
+your focus.  The echo area tells you, and =C-c C-s= gets you there.  To show these pages right
+away instead:
+
+#+begin_src emacs-lisp
+(add-to-list 'display-buffer-alist
+             '((category . ladybird-popup) (display-buffer-pop-up-window)))
+#+end_src
+
+=M-x ladybird-open-blocked-popup= opens a popup that the server had no room for.
+
+** Tabs
+:properties:
+:custom_id: tabs
+:end:
+
+For a tab for each page, use =tab-line-mode=:
+
+#+begin_src emacs-lisp
+(add-hook 'ladybird-mode-hook #'tab-line-mode)
+(setq tab-line-tabs-function #'tab-line-tabs-mode-buffers)
+#+end_src
+
+Or give every page a tab of the =tab-bar=, with popups still in the background:
+
+#+begin_src emacs-lisp
+(add-to-list 'display-buffer-alist
+             '("\\`\\*ladybird: " (display-buffer-in-tab)
+               (reusable-frames . t)))
+(add-to-list 'display-buffer-alist
+             '((category . ladybird-popup) (display-buffer-no-window)
+               (allow-no-window . t)))
+#+end_src
+
+** Pages you don't see
+:properties:
+:custom_id: hidden-pages
+:end:
+
+A page that no window shows is told that it's hidden, as in a background tab, and sends no pictures
+to Emacs until you look at it again.  When two windows show the same page, it has the size of the
+smaller one.
+
+* Keeping pages when Emacs quits
+:properties:
+:custom_id: sessions
+:end:
+
+The local server runs in the background and doesn't care whether Emacs is there.  Quit Emacs,
+start it again, and =M-x ladybird-connect= gives all your pages a buffer again, just as you left
+them.  =M-x ladybird= does the same before it opens the new page.
+
+The pages live as long as the server.  When it stops or the machine restarts, they are gone.
+
+#+attr_html: :alt A page shows how long it has been open; Emacs quits, a new Emacs connects, and the page is still there with its clock further on :width 100%
+[[file:assets/reconnect.webp]]
+
+** Starting and stopping the server
+:properties:
+:custom_id: start-stop
+:end:
+
+When no server is running, =M-x ladybird= asks whether to start one.  With
+=ladybird-autostart-server= set to t it doesn't ask.
+
+If you say no, or set the option to nil, Emacs runs a server for itself alone.  Its pages end with
+Emacs.
+
+=M-x ladybird-start-server= starts the background server without opening a page.
+=M-x ladybird-stop-server= stops it and closes all its pages, including those of other programs that
+use it.  Until then it keeps running, even without a single page.
+
+** Detaching and attaching
+:properties:
+:custom_id: detach
+:end:
+
+You can put pages away without quitting Emacs:
+
+| Key           | Command           |                                                     |
+|---------------+-------------------+-----------------------------------------------------|
+| =C-c C-d=     | =ladybird-detach= | kill the server's page buffers; the pages stay open |
+| =C-u C-c C-d= |                   | the same for this page only                         |
+| =C-c C-a=     | =ladybird-attach= | pick a page without a buffer and give it one        |
+
+=ladybird-attach= also works in a fresh Emacs, when you want one page back and not all of them.
+
+With =ladybird-keep-view-on-kill= set, killing a buffer leaves its page open as well.
+
+You can't detach from a server that runs for this Emacs alone, since its pages end with the
+connection.
+
+** When the connection breaks
+:properties:
+:custom_id: reconnect
+:end:
+
+If the connection is lost, Emacs dials again until the server answers.  The buffers keep showing
+their last picture, and the header line says what's going on.  If a new server answers, which
+doesn't know your pages, Emacs opens them there by their URLs.
+
+A server serves one Emacs at a time.  When a second one connects, the first shows =[taken over]= in
+its page buffers, and =M-x ladybird-reconnect= takes the pages back.
+
+Set =ladybird-reconnect= to nil to never dial again, or to =always= to also restart a server that
+ran for this Emacs alone and died.
+
+If a server doesn't start, the message has the last line that it printed.  The rest is in the
+buffer =" *ladybird-stderr*"= (with a leading space).  The background server writes a log,
+=zweipunkt-PID.log=, next to its socket; =M-: (ladybird-default-socket)= tells you where that is.
+
+** Starting the server with systemd
+:properties:
+:custom_id: systemd
+:end:
+
+With the units in =contrib/systemd=, systemd starts the server when something connects to it:
+
+#+begin_src sh
+mkdir -p ~/.config/systemd/user
+cp contrib/systemd/zweipunkt.{socket,service} ~/.config/systemd/user/
+# Unless zweipunkt is in /usr/local/bin or /usr/bin:
+sed -i 's|^ExecStart=zweipunkt|ExecStart=/path/to/zweipunkt|' ~/.config/systemd/user/zweipunkt.service
+systemctl --user enable --now zweipunkt.socket
+#+end_src
+
+The path of a server that =M-x ladybird-install= installed contains its version, so change it after
+an update and run =systemctl --user daemon-reload=.  If Emacs can't reach the server, look at
+=journalctl --user -u zweipunkt=.
+
+After =M-x ladybird-stop-server= the next connection starts a new server.  To really stop it, stop
+=zweipunkt.socket=.
+
+** Profiles
+:properties:
+:custom_id: profiles
+:end:
+
+Cookies, logins, history and settings are in a profile, separate from the one of the Ladybird app:
+
+| System | Directories                                                                                  |
+|--------+----------------------------------------------------------------------------------------------|
+| macOS  | =zweipunkt/Profiles/default= in =Preferences=, =Application Support= and =Caches= of =~/Library= |
+| Linux  | =zweipunkt/Profiles/default= in =~/.config=, =~/.local/share= and =~/.cache=                 |
+
+=ladybird-program-arguments= can choose another one, with =--profile NAME= or =--profile-path DIR=,
+the next time the server starts.  To use several at once, give each a host.  The pages of such a
+host end with Emacs:
+
+#+begin_src emacs-lisp
+(setq ladybird-hosts '(("work" :kind local :args ("--profile" "work"))))
+#+end_src
+
+To start with the logins of the Ladybird app, quit both and copy its profile before the server has
+one of its own:
+
+#+begin_src sh
+cd ~/Library/"Application Support"
+mkdir -p zweipunkt/Profiles
+cp -R Ladybird/Profiles/default zweipunkt/Profiles/default
+#+end_src
+
+In a Ladybird that you built yourself the profile is called =developer=.
+
+* Other machines
+:properties:
+:custom_id: remote
+:end:
+
+The server can run on any machine you reach by ssh.  Pages load from there, with the network of
+that machine, and Emacs shows them here.
+
+Install the server there first:
+
+#+begin_src sh
+ssh devbox 'curl -fsSL https://raw.githubusercontent.com/dakra/ladybird.el/main/install-zweipunkt.sh | sh'
+#+end_src
+
+The last line of the output is the path of the program.
+
+** For a quick look
+:properties:
+:custom_id: remote-quick
+:end:
+
+Let ssh start the server.  It ends with the connection:
+
+#+begin_src emacs-lisp
+(setq ladybird-hosts
+      '(("devbox" :ssh "devbox"
+         :program "/home/me/.local/share/zweipunkt/0.4.0/bin/zweipunkt")))
+#+end_src
+
+=C-u M-x ladybird= asks which host to use.  Set =ladybird-default-host= to ="devbox"= to always open
+pages there, or to =ask= to always be asked.  Without =:program= ssh runs =ladybird-program=
+if you have set it, else the =zweipunkt= in =PATH= there.
+
+** For pages that stay
+:properties:
+:custom_id: remote-stay
+:end:
+
+Run the server there in the background, on a socket:
+
+#+begin_src sh
+ssh devbox /home/me/.local/share/zweipunkt/0.4.0/bin/zweipunkt \
+    --server-socket=/run/user/1000/zweipunkt.sock --server-background
+#+end_src
+
+Then name the socket like a remote file:
+
+#+begin_src emacs-lisp
+(setq ladybird-hosts
+      '(("devbox" . "/ssh:devbox:/run/user/1000/zweipunkt.sock")))
+#+end_src
+
+Detaching, attaching and reconnecting now work as [[#sessions][described above]].  Only =ladybird-start-server= and
+=ladybird-stop-server= don't: they are for the server on this machine.  To stop the other one, end its
+process there.
+
+If that machine uses systemd, run =loginctl enable-linger= there once.  Without it =/run/user/1000= goes
+away when you log out, and the socket with it.  The [[#systemd][systemd units]] need it, too.
+
+** All kinds of hosts
+:properties:
+:custom_id: endpoints
+:end:
+
+=ladybird-hosts= is an alist of names and endpoints.  With several endpoints for a name, Emacs tries
+them in order.
+
+| Endpoint                               | Connects to                                       |
+|----------------------------------------+---------------------------------------------------|
+| ="local"=                              | a server on this machine, for this Emacs alone    |
+| ="ssh:HOST"=, ="ssh://USER@HOST:PORT"= | the same on HOST, started by ssh                  |
+| ="/PATH"=, ="unix:///PATH"=            | a Unix socket                                     |
+| ="/ssh:HOST:/PATH"=, ="/ssh:USER@HOST#PORT:/PATH"= | a Unix socket on HOST                 |
+| ="tcp://HOST:PORT"=, ="tls://HOST:PORT"= | a TCP port, without and with TLS                |
+| =(:ssh HOST :program P :args LIST)=    | ssh, with a program and arguments                 |
+| =(:kind local :args LIST)=             | a local server with other arguments               |
+| =(:kind unix :path PATH :shm nil)=     | a socket that leads to another machine            |
+| =(:command (PROGRAM ARG...))=          | any command that talks to a server                |
+
+Good to know:
+
+- ssh can't ask for a password in a terminal here.  Use keys and an agent, or an askpass program.
+- A socket that you forwarded yourself with =ssh -L= works as well.  Say =:shm nil= for it, so that
+  Emacs doesn't take the server for a local one.
+- The server doesn't listen on TCP; you need something in front of its socket.  Whoever reaches that
+  port controls your browser, so don't expose it.
+- Files are on the machine of the server: a page can only upload what is there, and downloads and
+  screenshots are saved there.
+
+* Org and bookmarks
+:properties:
+:custom_id: org
+:end:
+
+=C-x r m= bookmarks a page, and =C-x r b= opens it again.  A page of another machine opens there.
+
+For Org, load =ladybird-org=:
+
+#+begin_src emacs-lisp
+(use-package ladybird-org
+  :after org)
+#+end_src
+
+- =org-store-link= stores a link to the page, with its title.
+- =org-capture=, called with a key in a page buffer, has the selected text in =%i= and the link in
+  =%a=.  Called with =M-x= it only has the link.
+- =M-x ladybird-org-insert-screenshot= in an Org buffer attaches a picture of the page you used last
+  and shows it.
+
+A capture template for web pages:
+
+#+begin_src emacs-lisp
+(setq org-capture-templates
+      '(("w" "Web page" entry (file "notes.org")
+         "* %a\n#+begin_quote\n%i\n#+end_quote\n%?")))
+#+end_src
+
+#+attr_html: :alt A paragraph selected on a Wikipedia page, and below it an Org capture buffer with the page's link and the paragraph as a quote :width 100%
+[[file:assets/org-capture.webp]]
+
 * Pages from Lisp
+:properties:
+:custom_id: lisp
+:end:
 
-These functions act on the page of the current buffer, in a REPL on the REPL's page,
-and elsewhere on the page used last.  Without one they signal an error, and those that need the
-server also while its connection is down.
+These functions act on the page of the current buffer, or else on the page used last.
 
-| Function                                         | What it does                                    |
-|--------------------------------------------------+-------------------------------------------------|
-| =(ladybird-eval SOURCE &optional CALLBACK ARGS TIMEOUT)= | run JavaScript in the page and call CALLBACK with its value |
-| =(ladybird-eval-sync SOURCE &optional ARGS TIMEOUT)= | run it, wait for the value and return it    |
-| =(ladybird-current-url)=, =(ladybird-current-title)= | the page's URL and title                    |
-| =(ladybird-load-html HTML)=                      | show a string of HTML                           |
-| =(ladybird-page-source &optional CALLBACK TIMEOUT)= | the source of the page, returned or given to CALLBACK |
-| =(ladybird-screenshot PATH KIND &optional CALLBACK SELECTOR)= | save a PNG of the page: KIND ="visible"=, ="full"= or ="element"= for what SELECTOR finds, PATH nil for a file the server chooses |
-| =(ladybird-click SELECTOR &optional CALLBACK TIMEOUT)= | click the element that a CSS selector finds |
-| =(ladybird-fill SELECTOR TEXT &optional CALLBACK TIMEOUT)= | put TEXT in the field it finds, as typing does, choose an option of a select, or give an input for a date, a time, a colour or a range its value |
-| =(ladybird-wait-for SELECTOR &optional CALLBACK TIMEOUT)= | wait until an element it finds shows |
+| Function                                                      | What it does                                     |
+|---------------------------------------------------------------+--------------------------------------------------|
+| =(ladybird-eval SOURCE &optional CALLBACK ARGS TIMEOUT)=      | run JavaScript and call CALLBACK with the value  |
+| =(ladybird-eval-sync SOURCE &optional ARGS TIMEOUT)=          | run it, wait, and return the value               |
+| =(ladybird-click SELECTOR &optional CALLBACK TIMEOUT)=        | click the element a CSS selector finds           |
+| =(ladybird-fill SELECTOR TEXT &optional CALLBACK TIMEOUT)=    | fill in a field or choose from a select          |
+| =(ladybird-wait-for SELECTOR &optional CALLBACK TIMEOUT)=     | wait until an element shows                      |
+| =(ladybird-screenshot PATH KIND &optional CALLBACK SELECTOR)= | save a PNG; KIND is ="visible"=, ="full"= or ="element"= |
+| =(ladybird-page-source &optional CALLBACK TIMEOUT)=           | get the source of the page                       |
+| =(ladybird-load-html HTML)=                                   | show a string of HTML                            |
+| =(ladybird-current-url)=, =(ladybird-current-title)=          | the URL and the title                            |
 
-The value of a script is that of its last expression, as in a browser's console, and a
-promise is awaited.  It arrives as Lisp: an object as an alist, an array as a vector, and
-null, false and undefined as nil.  ARGS are passed to the script as data, so nothing has
-to be quoted into it; the script is a function then.
+** Running JavaScript
+:properties:
+:custom_id: eval
+:end:
+
+You get the value of the last expression, as in a browser's console.  Promises are awaited.
+Objects arrive as alists and arrays as vectors; null, false and undefined are nil.
 
 #+begin_src emacs-lisp
 (ladybird-eval-sync "document.title")
 
-;; Log in, waiting for each step.
+;; Without waiting
+(ladybird-eval "[...document.links].map(a => a.href)"
+               (lambda (links error)
+                 (if error
+                     (message "%s" error)
+                   (message "%d links" (length links)))))
+#+end_src
+
+Pass values as ARGS instead of pasting them into the script.  The script is a function then:
+
+#+begin_src emacs-lisp
+(ladybird-eval-sync "(id) => document.getElementById(id).value" '("name"))
+#+end_src
+
+CALLBACK gets the value and nil, or nil and an error message.  =ladybird-eval-sync= signals an error
+instead.  It gives up after 5 seconds and =ladybird-eval= after 30, unless you pass a TIMEOUT.
+
+Don't trust the value: the page can make it anything.
+
+=M-x ladybird-eval= does this from the minibuffer, and =M-x ladybird-repl= gives you a REPL with
+completion, where the page's console output shows up as well.
+
+** Clicking and filling in
+:properties:
+:custom_id: automate
+:end:
+
+#+begin_src emacs-lisp
+;; Log in
 (ladybird-fill "#user" "me")
 (ladybird-fill "#password" (auth-source-pick-first-password :host "example.com"))
 (ladybird-click "button[type=submit]")
 (ladybird-wait-for "#account")
-
-;; The links of a page, without waiting for them.
-(ladybird-eval "[...document.links].map(a => a.href)"
-               (lambda (links error)
-                 (if error (message "%s" error) (message "%d links" (length links)))))
-
-;; The file of a screenshot.
-(ladybird-screenshot nil "visible" (lambda (path error) (message "%s" (or path error))))
 #+end_src
 
-CALLBACK gets the value and nil, or nil and what went wrong: an error of the script, no
-value in time (30 seconds, TIMEOUT for another number), another page in the buffer, a
-crash, a closed page or a lost connection.  =ladybird-eval-sync= signals that as an error
-and waits 5 seconds by default.  A click made by a script is not one of the user: the page
-gets no user activation from it, so it may not open windows, for example.  Frames from
-other sites are out of a script's reach.  The page can make the value anything, so it is
-not to be trusted.
+You don't need to sleep between the steps.  Each function waits until the element is there, visible
+and enabled, and a click is done when the page it leads to has loaded.  After 30 seconds without
+success you get an error.  With a CALLBACK they return at once.
 
-=ladybird-click=, =ladybird-fill= and =ladybird-wait-for= act on the first element that
-the selector finds and that shows: in the document of the page, then in its shadow trees,
-then in the documents of its frames, those of other sites last.  A selector matches
-within one of them, so =iframe button= finds no button of a frame.  A server that does
-not list the =elements_in_frames= feature looks in the document of the page alone.  While
-there is none, or it is disabled, read-only or covered, they wait for it, also in the
-document the page goes to next.  They also wait for the element while a script of the
-page waits, in a dialog for instance.  Without CALLBACK they wait, return t and signal
-what went wrong as an error; with it they return at once.  Either way they give up after
-TIMEOUT seconds, 30 by default.  A click is a press and a release in the middle of the
-element, which is scrolled into view first, and the page takes it for one of the user.
-When the element has moved away from under the click, as in a page that still puts in what
-it fetched, nothing is clicked, and the click is made again where the element is then.
-When it leads to another page, as a click on a link or on a button that submits a form
-does, it is done when that page has loaded, so what comes next meets that page; a dialog
-that stays open after the click ends the wait.  A page that asks the network for the next
-one and shows it itself is waited for too, for up to three seconds.  When the page still
-loads after TIMEOUT, or could not be loaded, the error says that the click was made.  This
-needs a server that lists the =click_load= feature: an older one says done before the page
-has had the click.  =ladybird-fill= replaces what a text field, a text area or an editable
-element holds, with the events of typed text but without key events; a select chooses the
-option with the label TEXT, or else with the value TEXT.  An input for a date, a month, a
-week, a time, a local date and time, a colour or a range takes TEXT as its value, written
-as a script reads it, such as =2026-12-18=, =09:30=, =#ff0000= or =7=, with the =input= and
-=change= events of a choice of the user; a TEXT that is no value of the input is an error.
-It is done when what the page began with the text has ended, as a click is: the page that
-the choice of an option leads to has loaded, and what the page fetched for a text at once
-is there.
-=M-x ladybird-click= reads a selector and =M-x ladybird-fill= a selector and a text; they do
-not wait.  These need a server whose welcome lists the =elements= feature.
+To the page these look like clicks and input of the user.  A click that you make with
+=ladybird-eval= doesn't, so it can't open a window, for example.
 
-A page in no window renders nothing, except for a screenshot: its scripts see it become
-visible until that is taken.  A page that a program opened, or that such a page opened,
-renders all the time.
+A selector finds elements in frames and shadow trees too, but it has to match within one of them:
+=iframe button= finds nothing, =button= does.
 
-=M-x ladybird-eval= reads a script in the minibuffer and shows its value.  The scripts
-that it runs in a page share one scope: a =const= or a =let= of one is there in the next,
-and declaring it again is an error.  It needs a server whose welcome lists the =eval=
-feature.
+For a date, a time, a colour or a range, pass the value as a script reads it: =2026-12-18=, =09:30=,
+=#ff0000= or =7=.
 
-=M-x ladybird-repl= shows the JavaScript REPL of the page, a =comint= buffer.  A line of
-input runs as =ladybird-eval= runs a script, and its value is shown as a browser's console
-shows it: =<body>= for an element, =Object {"a": 1}= for an object.  =TAB= completes the
-name of a global or a property.  While the REPL is there the page sends its console
-output, and the REPL shows it too, errors and warnings in the faces =error= and =warning=;
-the console buffer of =C-c C-t= gets it only while that is on.  The output begins with what
-the server kept from before it was turned on, which with a server that lists the
-=console_messages= feature is the latest 1000 messages of the page, also from pages that
-the buffer showed before, and not a second time what it sent already.
+** Hooks
+:properties:
+:custom_id: hooks
+:end:
 
-A program outside Emacs, an agent for example, gets at the page through =emacsclient=:
+They run in the page buffer:
 
-#+begin_src sh
-emacsclient --eval '(ladybird-eval-sync "document.body.innerText")'
-#+end_src
-
-The hooks say what a page does.  Their functions are called in the page buffer:
-
-| Hook                               | Called with                                                   |
-|------------------------------------+---------------------------------------------------------------|
-| =ladybird-load-finished-functions= | the URL, when a page has loaded or its load ended in an error |
-| =ladybird-url-changed-functions=   | the new URL, which changes as a load starts                   |
-| =ladybird-title-changed-functions= | the new title                                                 |
-| =ladybird-console-functions=       | the level and the text of console output, while =C-c C-t= or the REPL has it on |
-| =ladybird-view-closed-functions=   | the reason, when the page was closed, before its buffer goes  |
-| =ladybird-field-focus-functions=   | whether a text field has the focus, and whether the user gave it |
+| Hook                               | Called with                                                |
+|------------------------------------+------------------------------------------------------------|
+| =ladybird-load-finished-functions= | the URL, when a page has loaded or failed to               |
+| =ladybird-url-changed-functions=   | the new URL, when a load starts                            |
+| =ladybird-title-changed-functions= | the new title                                              |
+| =ladybird-console-functions=       | level and text of console output, while =C-c C-t= or the REPL is on |
+| =ladybird-view-closed-functions=   | the reason, when a page closes without you killing its buffer |
+| =ladybird-field-focus-functions=   | see [[#field-focus][Switching modes your way]]             |
 
 #+begin_src emacs-lisp
 (add-hook 'ladybird-load-finished-functions
@@ -1187,632 +960,269 @@ The hooks say what a page does.  Their functions are called in the page buffer:
               (ladybird-eval "document.querySelector('#banner')?.remove()"))))
 #+end_src
 
-The hooks run in a process filter, as callbacks mostly do, and waiting is not possible
-there: =ladybird-eval= works, =ladybird-eval-sync= signals an error.
+Hooks and callbacks run in a process filter, where Emacs can't wait for the page.  Use
+=ladybird-eval= there; =ladybird-eval-sync= signals an error.
 
-* Pages for agents and shell scripts
-
-The Python package =zweipunkt= has a tool of that name that lets a program that is not Emacs,
-such as a coding agent, use the pages of a server while Emacs stays connected to it.
-[[https://docs.astral.sh/uv/][uv]] runs it without an installation:
-
-#+begin_src sh
-uvx zweipunkt install           # the server, and the skill for the agents in this project
-uvx zweipunkt install --global  # the skill for all projects
-#+end_src
-
-=install= installs the same release of the server as =M-x ladybird-install=, in the same place
-(see [[*The server]]), unless =LADYBIRD= names a program.  The skill tells an agent when the tool
-fits a task and how to work with it, on a server of its own.  It goes to each of these agents
-that is on the machine, or to those that are named, as in =install claude codex=:
-
-| Agent         | In the project     | With =--global=                                        |
-|---------------+--------------------+------------------------------------------------------|
-| =claude=      | =.claude/skills=   | =~/.claude/skills=, or =skills= in =CLAUDE_CONFIG_DIR=     |
-| =codex=       | =.agents/skills=   | =~/.agents/skills=                                     |
-| =opencode=    | =.opencode/skills= | =~/.config/opencode/skills=, or that in =XDG_CONFIG_HOME= |
-| =pi=          | =.pi/skills=       | =~/.pi/agent/skills=                                   |
-| =antigravity= | =.agents/skills=   | =~/.gemini/skills=                                     |
-
-The project is the nearest directory with a =.git=, an =AGENTS.md=, a =CLAUDE.md= or a
-directory of an agent, else the current one; in the home directory =install= does as with
-=--global=.  =uvx zweipunkt@latest install= brings the newest version of all of it.  In a
-checkout of this repository =python3 -I tools/zweipunkt.py= is the tool, with Python 3.11 or
-later, and =uv tool install --editable .= has =uvx zweipunkt= run it.
-
-Each argument of the tool, or line of standard input, is a message in JSON, and each answer
-a line of JSON.  It uses the server on the socket of =--socket=, or without that on the
-default socket, where a server started with =--server-default-socket= listens:
+** From other programs
+:properties:
+:custom_id: emacsclient
+:end:
 
 #+begin_src sh
-uvx zweipunkt '{"type":"request_views"}'
-uvx zweipunkt '{"type":"create_view","url":"https://example.org"}' \
-    '{"type":"wait_for_load"}' '{"type":"eval","source":"document.title"}' \
-    '{"type":"screenshot","kind":"full"}' '{"type":"close_view"}'
+emacsclient --eval '(ladybird-eval-sync "document.body.innerText")'
 #+end_src
 
-A message without a =view= is about the page of the answer before it, so in a run that
-opens a page none needs one.  On standard input a message needs no quoting for the
-shell, where as an argument the quotes of a script in it have to be escaped.  They are read
-from there when =-= is the only argument, or when there are only options:
+=(thing-at-point 'url)= in a page buffer is the URL of the link under the pointer, or else of the
+page, so =browse-url-at-point= and Embark work.
+
+* Agents and shell scripts
+:properties:
+:custom_id: agents
+:end:
+
+A coding agent can use the same browser, without Emacs in between.  In your project, run
 
 #+begin_src sh
-uvx zweipunkt - <<'EOF'
-{"type":"create_view","url":"https://example.org"}
-{"type":"wait_for_load"}
-{"type":"eval","source":"document.querySelector('h1').textContent"}
-EOF
+uvx zweipunkt install
 #+end_src
 
-=--help= lists the messages: open, load, resize and close pages, read the outline of a
-page, run JavaScript, click, fill, press keys, move the pointer over an element, wait for
-an element, go back, read the source, the selection and the console, take screenshots,
-answer dialogs.  An error ends the program with status 1.  When standard input ends
-without a message, the tool prints the pages that it has.
+This installs the server and a skill that tells the agent how to use it.  You need [[https://docs.astral.sh/uv/][uv]].  After that
+you can ask for things like "open the signup page, register a user and check the console for errors".
+Run =uvx zweipunkt@latest install= to update both.
 
-Without an argument, unless it is typed at a terminal, or with an option of the server
-first, =zweipunkt= is the server: it runs the program that =--start-server= starts, with the
-same arguments.  So Emacs, here or over ssh, finds the server when the =zweipunkt= in =PATH=
-is that of =uv tool install zweipunkt=.
+The skill goes to every one of these agents that is on your machine, or only to those you name, as in
+=install claude codex=.  With =--global= it's there for all projects:
 
-The tool keeps what it prints short.  In an answer, a string that is longer than 2000
-characters, such as the source of a page or the value of an =eval=, is cut to them, and a
-list that is longer than 100 items to those; =cut= in the answer names each and says how
-long it is.  =request_views= prints of each page its =view=, =url= and =title=, whether it is
-=loading= and =visible=, its =dialog=, its =opener= and =load_error= when it has them, and
-=private= for a private page.
-A list of =request_network= has of each request its =id=, =method=, =url=, =initiator=,
-=document=, =status=, =size=, =error= and =pending=, with at most 200 characters of each.
-=--full= prints every answer whole.  A message that is sent again for that does again what
-it does: where an =eval= changes the page, let its script return less instead.
+| Agent         | In the project     | With =--global=             |
+|---------------+--------------------+-----------------------------|
+| =claude=      | =.claude/skills=   | =~/.claude/skills=          |
+| =codex=       | =.agents/skills=   | =~/.agents/skills=          |
+| =opencode=    | =.opencode/skills= | =~/.config/opencode/skills= |
+| =pi=          | =.pi/skills=       | =~/.pi/agent/skills=        |
+| =antigravity= | =.agents/skills=   | =~/.gemini/skills=          |
 
-A message with a =selector= or a =ref= waits for 5 seconds when it has no =timeout=, where
-the server waits for 30, so that a selector that finds nothing is an error soon: =click=,
-=fill=, =hover=, =drag=, =wheel=, =wait_for=, a =press= in an element, and a
-=request_snapshot= and a =screenshot= of one.  A click on a link to a page that takes
-longer to load needs a =timeout=.  After an error that says that the click or the drag was
-made, the key was pressed or the wheel was turned, =wait_for_load= waits for the page: the
-same message again would do it twice.
+** From a shell script
+:properties:
+:custom_id: shell
+:end:
 
-A field that a message does not take is an error of the tool, which sends nothing then: the
-server ignores what it does not know, and would click with the left button for a =click=
-with a misspelt =button=.
-
-The tool has the pages that were opened under its name, by the tool or by a page of
-those, and no others: it lists them alone, and a page that you opened in Emacs is an
-=unknown view= for it, as is one of another name.  The name is =zweipunkt=, or
-that of =--name=, with which two programs on one server keep their pages apart.  With
-=--all-views= it has every page of the server, also those that you opened, where what it
-does shows; =request_views= then gives the =owner= of a page that a name opened, and
-=request_browsing_history= and =shut_down=, which ends the server, are answered.  This needs a server that lists the
-=control_own_views= feature: with an older one the tool works with =--all-views= only.
-
-With =--private= the pages that the tool opens are private (see [[*Several pages]]): their
-cookies and storage are apart from those of the pages opened without it, so a site can be
-tried as another user beside them, and they add nothing to the server's history.  This needs
-a server that lists the =private_views= feature.
-
-A page it opens is hidden and gets no buffer in Emacs: =M-x ladybird-attach= and
-=M-x ladybird-switch-to-page= offer it, with the name of the tool (see
-[[*Detach and attach]]).  Pages stay open until something closes them.  Such a page, and
-one that it opens, is not told that it is hidden, in a window or not: its animations,
-observers and timers run as those of a page in a window do, and it goes on drawing until
-it is closed.  While no window shows it, it gets no passkey, and a permission for the
-camera or the microphone does not count for it, unless a window shows a page that it
-opened or that opened it and that has the permission.
-
-=--start-server= starts a server for the tool alone, which has none of your pages, logins
-and history, and prints the path of its socket:
+Every argument is a message in JSON, and every answer is a line of JSON:
 
 #+begin_src sh
 S=$(uvx zweipunkt --start-server)
-uvx zweipunkt --socket "$S" '{"type":"create_view","url":"https://example.org"}'
+uvx zweipunkt --socket "$S" - <<'JSON'
+{"type":"create_view","url":"https://example.org"}
+{"type":"wait_for_load"}
+{"type":"request_snapshot"}
+{"type":"screenshot","kind":"full"}
+JSON
 uvx zweipunkt --stop-server "$S"
 #+end_src
 
-The server is the program that the environment variable =LADYBIRD= names, else the newest
-installed one, started with =--server-background=.  Its socket, its profile and its log are
-in a directory of its own, =zweipunkt-control-= with a random ending, under the one for
-temporary files, and what its pages download is in =downloads=
-there.  It is started with =--server-control-cookies= too, unless it is too old to know
-that.  It runs on after the command and after its last page is closed, until
-=--stop-server= with the path ends it and removes the directory; one that was never stopped
-is found by that directory, where the file =pid= has the id of its process.
-
-=--install-server= installs the server as =install= does, without the skill, and prints the
-path of the program.  Neither stops a server or deletes an older version.
-
-Every answer about a page that is open says how that page is: its =url= and =title=,
-whether it is =loading=, the =dialog= that is open in it or null, and the =status= or the
-=load_error= of its load.  So an answer tells where a click led, without a =request_views=
-behind it.  After a =load= the =url= is the new one at once.  The answer to the =load= has no
-=title=, =status= or =load_error= while the page is loading, and in an answer after it they can
-be those of the page before while =loading= is true.  This needs a server that lists the
-=answer_state= feature.
-
-=wait_for_load= is an error when the page could not be loaded, and its message has the
-reason: there was no connection, the host is unknown, the file is missing, or the server
-answered an error without a page.  It stays an error for as long as that is what the view
-shows.  For a page that did load the answer has the HTTP =status=, which tells a page that
-the server sent with a 404 from the one that was asked for.  =request_views= lists the
-=status= or the =load_error= of every page.  They are those of the page that shows: a load
-that makes no page, such as a download, leaves them as they were.  The tool stops at an
-error, so a page that it opened before stays open until a =close_view=.  This needs a
-server that lists the =load_result= feature: an older one says done for a page that could
-not be loaded.
-
-=request_console= answers with what the page wrote to its console and with the errors of
-its scripts: an error that no script caught and a promise whose rejection none handled are
-messages of the =level= =error=, with the =file=, =line= and =column= where the error was
-made.  So is an error that the script of an =eval= threw, whose =file= is =(eval)=.  The
-server keeps the latest 1000 messages of every page, fewer when they come to more than 4
-MiB, from the first page it loaded and through the pages it went to, whether Emacs shows
-the console or not.  The answer has the latest 100 of them, or as many as =limit= says,
-and =total= says how many there are after =since=.  Its =next= is the =since= of the next
-=request_console=, which then has only what came in between.  A message from before the
-page went to another URL has that =url=.
-
-Every answer about a page also has =errors=, how many messages of the level =error= the
-page has had.  When that is more than in the answer before, the page ran into an error
-and =request_console= shows it.  An error that a script threw while the page had a =click=
-is counted in the answer to that click, and one that comes later, from a timer or a
-rejected promise, in an answer after it.  This needs a server that lists the
-=console_messages= feature.
-
-A resource that the page asked for and did not get is a message of the =level= =error=
-too, with the request and how it ended as its =text=, such as
-=GET https://example.org/app.js 404 (Not Found)=, without the reason when the answer has
-none, or =... failed: Unable to connect=: a script, a style sheet or an image that is not
-there, and a =fetch= that the server answered with an error.  Those that the load of the
-page waits for are counted in the =errors= of the answer to =wait_for_load=.  The page of
-the view itself is not among them, as =status= and =load_error= tell how its load ended,
-and neither are the page of a frame, a request that the page gave up, and one that did
-not go to the network: a =file:= resource, one that the browser did not let the page make,
-and one that the browser's cache answered.  A site can let browsers keep a failed answer
-for a while, and then a reload in that time may give no message for it.  The console in
-Emacs shows these messages as well.  This needs a server that lists the
-=console_load_errors= feature.
-
-=request_network= answers with what the page asked the network for: of each request its
-=id=, =method= and =url=, what asked for it as =initiator=, the =status= and =mime= of
-the answer, its =size=, the =duration= in milliseconds, an =error= when it got no answer,
-and =pending= while it has not ended.  A list has the =mime= and the =duration= only with
-=--full=.  The server keeps the latest 1000 requests of every page, through the pages it
-went to.  The answer has the latest 100 of them, or as many as =limit= says, and =since=,
-=next= and =total= are as for =request_console=.  With the =id= of a request the answer has
-that one request with its =request_headers=, =response_headers=, =request_body= and =body=,
-or =body_base64= for a body that is no text.  The server keeps those for the pages that a
-program opened, of a body its first MiB and 32 MiB for a page, and not for the pages that
-Emacs opened.  What a frame of another site asks for is not listed, and neither is what
-the browser's cache in memory answered.  A request that the page gave up stays =pending=.
-This needs a server that lists the =network_requests= feature.
-
-The requests for the page itself and for the pages of its frames have ="document":true=,
-with each step of a redirect, for the pages that a program opened.  Their headers have
-what the server set, such as cookies and a =Content-Security-Policy=.  The =Cookie= header
-that the browser sent is in no request.  One whose answer became a download stays
-=pending=.  This needs a server that lists the =network_documents= feature.
-
-A =request_network= can ask the tool for some of the requests: ="match":"/api/"= for those
-with a URL in which the regular expression finds something, ="initiator":"fetch|xmlhttprequest"=
-for those that such an initiator asked for, and ="failed":true= for those with an =error= or
-a status of 400 or more.  The answer has the latest 100 that all of these hold for, or as
-many as =limit= says, and =total= counts them.
-
-=request_snapshot= answers with the outline of the page, which tells what is in it without
-a screenshot or its HTML: a line for each element, indented under the one it is in, with
-its role, its name, a =ref= and its state, and a line for each text.  The tool prints the
-outline as it is, and the rest of the answer as a line of JSON after it:
+=request_snapshot= gives you an outline of the page, much shorter than its HTML.  Every element has a
+=ref= that you can use to click it or fill it in:
 
 #+begin_example
-banner ref=e1
-  link "Home" ref=e2 url="/"
 main ref=e3
   heading "Sign in" ref=e4 level=1
   form ref=e5
-    text "Name"
-    textbox "Name" ref=e6 editable required
     textbox "Email" ref=e7 value="ada@example.org" editable
     checkbox "Remember me" ref=e8 checked
     button "Send" ref=e9
-{"type": "snapshot", "view": 3, "total": 290, "url": "https://example.org/", ...}
 #+end_example
 
-=click=, =fill=, =press=, =hover=, =wait_for= and a =screenshot= of an element take such a =ref= in
-place of a =selector=, as ={"type":"click","ref":"e9"}=.  A ref names its element in every snapshot
-for as long as the element is in the page, whichever frame or shadow tree it is in, where
-a selector finds the first of its matches.  Once the page has gone to another, its refs
-are an error that says to take a new snapshot.
-
-The outline is what the page tells a screen reader.  What is hidden from that has no
-line, such as an element with =display: none= or =aria-hidden= and what a closed =details=
-holds; what is off screen or transparent has one.  A =div= or a =span= without a name has
-none either, and what is in it is listed in its place, unless it has an =onclick=
-attribute, can have the focus, or has the cursor of a link (=cursor: pointer=) where the
-element around it has another: most pages give that cursor to what a script makes a
-button, with a listener.  One without it looks like text, and a =selector= clicks it.  An
-element of a tag of the page's own, such as =<my-button>=, is listed by the same rule, and
-its line begins with the name of the tag.  A =canvas=, a =video=, an =audio= with controls
-and an =input= have a line also where a screen reader is told nothing of them, as of an
-=input= for a time, a date or files: the line begins with the name of the tag, or the type
-of the input, and has the value of the input.  What is in a shadow tree is listed in the
-place of its host, and the page in a frame under the line of the frame, also that of
-another site; a server that does not list the =elements_in_frames= feature lists a frame
-as one line.  A ref is of its page: the same ref in another page is another element.
-
-The answer has the first 16000 bytes of the outline, or as many as =limit= says, and ends
-with a whole line, unless one line alone is longer.  =total= says how long the outline is,
-and when it goes on, =next= is the =offset= of the =request_snapshot= for what follows.
-With a =selector= or a =ref= the outline is that of one element: its line, also when the
-outline of the page has none for it, as for a =div= without a role, which is =generic=, and
-below it what is in it.  This needs a server that lists the =snapshot= feature.
-
-With a =match= the tool prints only the lines of the outline in which that regular
-expression finds something, whatever the case of the letters, each below the lines that it
-is in:
-
-#+begin_example
-$ uvx zweipunkt '{"type":"request_snapshot","view":3,"match":"send|remember"}'
-main ref=e3
-  form ref=e5
-    checkbox "Remember me" ref=e8 checked
-    button "Send" ref=e9
-{"type": "snapshot", "view": 3, "total": 290, "url": "https://example.org/", ..., "matches": 2}
-#+end_example
-
-The expression is searched for in a line without its indentation, so ="^(main|heading) "=
-finds the elements with one of these roles.  =matches= counts the lines in which it finds
-something.  The tool prints at most 16000 bytes of them, or as many as =limit= says, with
-=--full= too, and =cut= in the answer says when that leaves some out.  In JSON a backslash is
-written twice, as in ="match":"\\bedit\\b"=: ="\b"= is a backspace, which finds nothing.
-=match=, =initiator= and =failed= are fields of the tool and not of the protocol.
-
-When something lies over the whole page, such as a dialog or a consent message, the answer
-names it in =covered_by=, as ="dialog \"Cookies\" ref=e31"=, since nothing in the outline tells
-of it.  This needs a server that lists the =covered_by= feature.  The error for a click on
-an element that is covered names what lies over it in the same way.
-
-A =click= is answered when the page has had it and, when it leads to another page, when
-that page has loaded: the next message meets the new page, without a =wait_for_load= in
-between.  That holds for a link, for a button that submits a form and for one whose script
-sets =location=, reloads the page or goes back.  When the new page still loads after the
-=timeout=, as one with a request that never ends does, or could not be loaded, the answer
-is an error that says that the click was made.  Not waited for are a page that the click
-opens in a new view, a frame, and a page that goes on later by itself, as from a timer;
-=wait_for= an element of the next page does that.
-
-A page that shows the next one itself, as a single-page app does, asks the network for
-it and then changes what it shows and its URL, without a load.  The answer to a click
-waits for that too: for the requests that the page has made since the click, and a
-moment more for what the page does with their answers.  It waits for at most three
-seconds, and no longer than the =timeout=: an answer with ="settled":false= says that
-the page was not done then, as one with a request that never ends is not.  A request
-from before the click is not waited for, and neither is what the page does later, as
-from a timer: =wait_for= or another look tells when it has changed.  The answers to
-=fill=, =press= and =history= wait so too, and so does that to a =dialog_closed= for a
-dialog that held one of them up.
-
-A click on a link that opens a new tab, and one whose script opens a window, makes a new
-page.  The answer to the click names it: =opened= has its =view=, and =request_views= gives
-every page its =opener=.  The new page is hidden as the one that opened it is, and a
-=wait_for_load= with its =view= waits for it.  It stays open until something closes it,
-unless all it does is download a file: then it closes again, and no answer tells of the
-file.  When the server has no room for the page, because it holds all the pages it can
-or their sizes add up to too much, the answer says so in =popup_blocked=.  A page that
-has a buffer in Emacs opens its pages as buffers.  This needs a server that lists the
-=control_popups= feature: an older one opens no page without Emacs, and does not say so.
-
-=press= sends a key, which goes down and up as one that the user presses: the page sees a
-trusted event, and the browser does what it does with the key, so Return in a field sends
-its form and Tab moves the focus.  =key= is one character, for the key that types it, or
-the name of a key: =Return=, =Tab=, =Backspace=, =Escape=, =Delete=, =Space=, =Left=, =Right=, =Up=,
-=Down=, =Home=, =End=, =PageUp=, =PageDown=, =F5= and the other names of the protocol.  With a
-=selector= or a =ref= the element gets the focus first; without, the key goes where the focus
-is.  =modifiers= is a sum of 1 for shift, 2 for control, 4 for alt and 8 for super.  The
-answer waits as that of a =click=: for the page that the key leads to.
-
-=fill= with ="keys":true= types the text of a text field with such keys, one for each
-character, where a =fill= without it puts the text in at once and sends no key.  A field
-that a script of the page watches by its keys needs the keys: a date picker that reads
-the field when a key goes up, or an editor that counts what was typed.  The text that
-the field holds is selected before, so the first key takes its place; a line break is
-Return, which sends the form of a field of one line, and no text is Backspace.  Another
-control character in the text, as a tab, is an error.  A =select= and an input for a
-date, a time, a colour or a range are filled as without =keys=.  The answer waits as that
-of a =press=.  This needs a server that lists the =fill_keys= feature: one without it fills
-as without =keys=.
-
 #+begin_src sh
-  uvx zweipunkt '{"type":"fill","selector":"input[name=q]","text":"ladybird"}' \
-                '{"type":"press","selector":"input[name=q]","key":"Return"}'
+uvx zweipunkt --socket "$S" '{"type":"click","view":1,"ref":"e9"}'
 #+end_src
 
-=hover= moves the pointer over an element and leaves it there, which opens a menu that
-shows while the pointer is over it; a =click= on an entry of the menu then finds it.
+There are messages for everything else you'd do in a browser and its developer tools: forms, keys,
+drag and drop, uploads, downloads, dialogs, cookies, the console and the network.  The answer to a
+click comes when the page it leads to has loaded, so you don't need to sleep.  An error ends the
+command with status 1.
 
-A =click= takes ="button":"right"= or ="middle"=, ="clicks":2= for a double click or 3 for a
-triple one, and the =modifiers= of a =press=.  A right click that the page leaves to the
-browser opens no menu, also in the Emacs that shows the page.
+=uvx zweipunkt --help= is the reference.  To speak the protocol yourself, read
+[[https://github.com/dakra/ladybird.el/blob/main/plans/01-protocol.md][plans/01-protocol.md]], section 6.7.
 
-=drag= presses the button on an element, moves the pointer to the one that =to= names and
-releases it there: it moves an entry of a list, drops a card on a column, moves the thumb
-of a slider and selects text.  Both elements are in the same document, and both have to be
-in view at the same time; a larger =set_viewport= helps when they are not.  When a dialog
-opens before the release, the time is over or the page goes to another one, the press is
-cancelled and the answer is an error.
+** A server of its own, or yours
+:properties:
+:custom_id: agents-server
+:end:
 
-=wheel= turns the wheel over an element by =dx= and =dy=, where 120 is about a notch and more
-than 0 scrolls to the right and down.  It is answered when the scrolling is over.
+=--start-server= starts a server that has none of your logins, pages and history.  The skill tells
+agents to do this.  It runs until =--stop-server=, which also deletes its data and everything its pages
+downloaded.  If a script forgot
+that, look for a directory =zweipunkt-control-*= in your temporary directory; the file =pid= in it has
+the process id.
 
-A =click=, a =hover=, a =drag=, a =wheel= and the =to= of a =drag= take =x= and =y=, a place in the
-element, as a spot on a map or in a canvas: the pixel of a =screenshot= of that element,
-from 0, 0 at its top left.  Without them the server chooses a point of the element.  What
-covers the place is an error that names it.
+Without =--socket=, the command talks to the server that your Emacs uses.  There
 
-#+begin_src sh
-  uvx zweipunkt '{"type":"click","view":3,"ref":"e7","button":"right"}' \
-                '{"type":"drag","ref":"e4","to":{"ref":"e9"}}' \
-                '{"type":"click","selector":"#map","x":120,"y":80}' \
-                '{"type":"wheel","selector":"#map","dy":-240}'
+- a page that it opens has your logins,
+- it only sees the pages that were opened under its name, =zweipunkt= or the one you pass with
+  =--name=, unless you pass =--all-views=,
+- it can't ask for your cookies, unless you start the server with =--server-control-cookies=.  It can
+  still see cookies of the pages it opens.
+
+That keeps an agent from touching your pages by mistake.  It is no protection: every program that can
+connect to the socket can use your logins.
+
+** Watching an agent in Emacs
+:properties:
+:custom_id: agents-emacs
+:end:
+
+A page that an agent opened on your server gets no buffer by itself.  Pick it with =C-c C-a= or
+=C-c C-s=, where it's listed with the name of the program.  You can both use the page then, so you can
+log in or solve a captcha and let the agent go on.
+
+If such a page opens a dialog, Emacs asks you as well, and the first answer counts.  Alerts are
+answered at once.  Its sound plays only while a window shows it.
+
+* Display and performance
+:properties:
+:custom_id: display
+:end:
+
+A page can be rendered at the full resolution of a Retina or HiDPI display.  This is the default,
+except for GNU Emacs on macOS, which can't scale a canvas down.  There, pages are rendered at half
+the resolution and look a bit soft.  You can change that with an Emacs that has
+[[https://github.com/dakra/ladybird.el/blob/main/plans/emacs-canvas-ns-transform.patch][this patch]] and
+
+#+begin_src emacs-lisp
+(setq ladybird-device-pixel-ratio nil)
 #+end_src
 
-=drag=, =wheel= and these fields need a server that lists the =control_pointer= feature, and
-the tool sends none of them to one that does not.
+A smaller number means fewer pixels to send, which can help with a slow connection to another
+machine.
 
-=history= with a =delta= of -1 goes back and with 1 forward, and is answered when the page
-that this leads to is there; a step that the history does not have is an error.
+Frames from a local server come through shared memory.  From another machine only the parts that
+changed are sent, compressed.
 
-A page that =create_view= opens is 800 by 600 pixels at a =dpr= of 1, unless the message
-has a =width=, a =height= or a =dpr=.  =set_viewport= gives a page another =width=, =height=
-and =dpr=, as for a look at a layout at the width of a phone.  The answer has the size
-that the page took.  That goes for a page that Emacs does not show: the size of one in
-a window is that of the window, and the message is an error.
-
-=press=, =hover=, =history= and =set_viewport= need a server that lists the =control_input=
-feature.
-
-=set_media_features= sets what a page that a program opened is told that the user prefers,
-as for a look at it in dark mode: =color_scheme= is ="light"= or ="dark"=, =contrast= is
-="more"=, ="less"= or ="no-preference"=, and =reduced_motion= is ="reduce"= or
-="no-preference"=.  One that the message leaves out stays as it is, and =null= goes back to
-the setting of the server.  They stay for the pages that the view loads later and for the
-windows that these open.  =color_scheme= does nothing for a page that the settings of
-Ladybird force dark.  This needs a server that lists the =control_media_features= feature.
-
-A page behind HTTP authentication has the status 401 for a program, whose pages ask nobody
-unless Emacs shows them.  A =load= of that page's URL with the user name and the password in
-it, =https://USER:PASSWORD@HOST/PATH=, logs in until the server stops, for private pages
-apart from the others.  After that load URLs without them, since the =url= in the answers
-shows the password of one that has it.
-
-=request_cookies= gives the cookies of all sites, also those that scripts do not see, and
-=set_cookies= sets some, for a private page those of the private pages.  With a =path= the
-cookies go to that file, which only you can read, and come from there, so that a login can
-be kept for a later server without being printed:
-
-#+begin_src sh
-uvx zweipunkt --socket "$S" '{"type":"request_cookies","view":1,"path":"login.json"}'
-uvx zweipunkt --socket "$S" '{"type":"set_cookies","view":1,"path":"login.json"}'
-#+end_src
-
-What a page keeps in its local storage is not in the file.  Only a server that was started
-with =--server-control-cookies= takes the two messages, as one of =--start-server= is.  The
-server that Emacs starts is not, so that programs do not get at the cookies of your
-logins, unless you add the option to =ladybird-program-arguments=.
-
-A dialog, such as a confirmation, holds its page up until it is answered.  Every answer
-about the page has it as =dialog=, and =dialog_closed= answers it.  A =click= that opens one
-is answered while it is open, and the answer to the =dialog_closed= then waits as that of
-the click would have: for the script behind the dialog and the page it leads to.
-
-Once the dialog has been open for 300 ms, a message that needs the page to run a script
-or to draw is an error, which says that a dialog holds the page up: =eval=, =click=, =fill=,
-=press=, =hover=, =drag=, =wheel=, =wait_for=, =request_snapshot=, and a =screenshot= of a hidden
-page, of a =full= page or of an element.  A script
-of an =eval= that opens a dialog itself is such an error too; it goes on when the dialog is
-answered, and its value is lost.  =request_source= and =request_selection= are answered.
-With a server that does not list the =answer_state= feature, =eval=, =click=, =fill= and
-=wait_for= wait for their =timeout=, and a screenshot until the dialog is answered.  A
-=wait_for_load= that has a load to wait for is an error while a dialog holds the page up.
-
-Emacs asks about a dialog too, also for a page without a buffer, and the first answer
-counts.  It answers an alert at once, unless =ladybird-alert-style= is =prompt=, and a click
-then goes on waiting.  After another dialog that you answer in Emacs, nothing has waited
-for the page to go on.  A page asks whether it may be left only while Emacs shows it.
-
-What a page asks beside a dialog holds nothing up: the files for a file input that was
-clicked, the choice from the list of a =select= that a click opened, a colour, a date, a
-permission, and whether a link may open another program.  Every answer about the page
-has those that are open as =pickers=, each with its =type= and =id=, and the message of
-that type with =_closed= answers it, as Emacs does for its own pages:
-
-#+begin_src sh
-  uvx zweipunkt '{"type":"click","selector":"input[type=file]"}'
-  uvx zweipunkt '{"type":"file_picker_closed","view":3,"id":12,"paths":["/tmp/logo.png"]}'
-#+end_src
-
-=file_picker_closed= takes the =paths= of the files, which the server reads on its machine,
-and none choose nothing; =select_closed= the =item= with the =id= of one, or null;
-=color_picker_closed= a =color= as =#rrggbb=; =date_picker_closed= a =value=;
-=permission_closed= an =outcome= of =allow_once=, =allow_always=, =deny= or =dismiss=;
-=external_url_closed= whether to =open=.  The answer comes when the page has taken it, so
-the files are in the input by then, and when the page that this led to has loaded.  A
-page has one file chooser, list, colour or date open at a time: a click that would open
-another opens nothing until the first is answered or the page goes to another.  =fill=
-chooses the option of a =select= without opening its list, and gives an input for a date,
-a time or a colour its value without a picker.
-
-Emacs is not asked about these for a page that a program opened until a window shows
-the page; from then the first answer counts, as for a dialog.  This needs a server that
-lists the =control_pickers= feature.
-
-A link or an address that is a file to download leaves the page as it is, and the
-answers about the page tell of the download in =downloads=, with its =status= and the
-=path= of the file on the server's machine: in every answer until it is over, and in
-one more then.
-
-#+begin_src sh
-uvx zweipunkt '{"type":"click","view":3,"selector":"#export"}'
-# {"type": "done", "view": 3, …, "downloads": [{"id": 4, "name": "report.csv",
-#   "path": "/home/me/Downloads/report.csv", "status": "completed", …}]}
-#+end_src
-
-A =click= and the other messages that are answered as one wait for the downloads that
-begin while they wait, and so does =wait_for_load=, so the file is there when the
-answer names it as =completed=.  One that takes longer than the message waits is an
-error that names it; it goes on, and the answers after that show how far it is.  A
-download that only begins after the click was answered, as some that a script starts,
-is in an answer after that.  A window that opened for a download closes again, and the
-download is told with the page that opened it.  =request_downloads= lists the downloads
-of the pages that the tool reaches, whatever was told of them.  The files go where
-[[*Downloads][Downloads]] says, and Emacs lists them there; those of a server that =--start-server=
-started go to =downloads= in its directory.  A download that cannot be saved is told to
-Emacs alone.  This needs a server that lists the =control_downloads= feature.
-
-Whoever can connect to the socket can do all this in the pages you are logged in to, as
-with Emacs itself, and can answer for you what a page asks: give it a file of yours or
-the microphone, or let it start another program.  That the tool keeps to the pages of
-its name guards against a mistake: a program can ask for every page, and a page that the
-tool opens has your logins as every page of the server has.
-
-The server has to list the =control= feature; an older one refuses the connection.  The
-messages are described in [[file:plans/01-protocol.md][plans/01-protocol.md]], section 6.7, for programs that speak the
-protocol themselves.
-
-* Display resolution
-
-=ladybird-device-pixel-ratio= is the number of device pixels the server renders per Emacs
-pixel.
-
-On macOS it is 1.0 by default: the page is rendered at one pixel per point and Emacs
-scales the canvas up on a Retina display, so text is less sharp than in the rest of the
-frame.  The NS port of Emacs draws a canvas without its image transform (=:scale=), so a
-page rendered at the display's resolution would show only its top left part.
-
-With =ladybird-device-pixel-ratio= set to nil the ratio is the frame's scale factor
-(=frame-scale-factor=) and the canvas is shown scaled down by it, one canvas pixel per
-device pixel.  On macOS that needs an Emacs built with
-=plans/emacs-canvas-ns-transform.patch=, which makes the NS port keep the transform.
-For Homebrew's emacs-plus the patch is registered in =~/.config/emacs-plus/build.yml=
-under the name =canvas-ns-transform=.
-
-Elsewhere the default is nil.
+In GNU Emacs a page moves only while Emacs has time for it, so a video stutters while Lisp runs.  In
+[[https://github.com/dakra/emacs-dmacs][dmacs]] the thread that draws the frames gets the pages of a local server by itself, so videos and
+animations go on.
 
 * Options
+:properties:
+:custom_id: options
+:end:
 
-| Option                            | Default            | Meaning                                           |
-|-----------------------------------+--------------------+---------------------------------------------------|
-| =ladybird-program=                  | nil                | the local server's program; nil is the installed one, else =zweipunkt= in =PATH= |
-| =ladybird-program-arguments=        | nil                | further arguments for it                          |
-| =ladybird-ssh-program=              | ="ssh"=            | program that reaches a remote server              |
-| =ladybird-hosts=                    | nil                | other servers                                     |
-| =ladybird-default-host=             | nil                | where =ladybird= opens pages                        |
-| =ladybird-autostart-server=         | =ask=              | start a server on the default socket: t, =ask=, nil |
-| =ladybird-home-url=                 | ="about:blank"=    | URL of =ladybird= without one                       |
-| =ladybird-module-directory=         | nil                | where the native module is                        |
-| =ladybird-module-auto-install=      | =ask=              | how a command installs the missing module: =ask=, =download=, =build=, nil |
-| =ladybird-device-pixel-ratio=       | 1.0 on macOS, else nil | see above                                     |
-| =ladybird-resize-delay=             | 0.05               | seconds a window change waits before the resize   |
-| =ladybird-track-hover=              | t                  | send mouse movement with no button held           |
-| =ladybird-hover-interval=           | 0.016              | least seconds between two movements               |
-| =ladybird-show-link-hover=          | t                  | hovered link in the echo area                     |
-| =ladybird-header-line=              | t                  | icon, URL and title in a header line              |
-| =ladybird-buffer-name-format=       | ="*ladybird: %t*"=   | =%t= title, =%u= URL, =%h= host                   |
-| =ladybird-alert-style=              | =echo=             | =echo= or =prompt=                                |
-| =ladybird-scroll-step=              | nil                | pixels per line scroll; nil is three text lines   |
-| =ladybird-translated-keys=          | see above          | Emacs editing and motion keys done in the page    |
-| =ladybird-emacs-keys=               | =<f1>= =<f3>= =<f4>= =<f10>= =<f11>= | keys that keep their Emacs meaning |
-| =ladybird-initial-mode=             | =command=          | =command= or =page=: where a new buffer's keys go |
-| =ladybird-field-focus-functions=    | see above          | called when a text field gets or loses the focus  |
-| =ladybird-load-finished-functions=, =ladybird-url-changed-functions=, =ladybird-title-changed-functions=, =ladybird-console-functions=, =ladybird-view-closed-functions= | nil | see [[*Pages from Lisp][Pages from Lisp]] |
-| =ladybird-keep-view-on-kill=        | nil                | leave the page open when its buffer is killed     |
-| =ladybird-new-page-display=         | =selected-window=  | where a page a command opens appears: =selected-window=, =other-window=, =background= |
-| =ladybird-hint-alphabet=            | ="fjdkslaghrueivmcn"= | characters of the labels of =C-c C-o=, easiest first; leave out hard ones; 2 to 36 of a-z and 0-9 |
-| =ladybird-reconnect=                | t                  | nil, t or =always=                                |
-| =ladybird-keepalive-interval=       | 30                 | idle seconds before a ping                        |
-| =ladybird-ping-timeout=             | 10                 | seconds to wait for its answer                    |
-| =ladybird-connect-timeout=          | 10                 | seconds to wait for a connection and its welcome  |
-| =ladybird-download-directory=       | nil                | where downloads go on the server's machine; nil for its Downloads folder |
-| =ladybird-download-finished-functions= | nil             | see [[*Downloads][Downloads]]                                   |
-| =ladybird-console-buffer=           | ="*ladybird-console*"= | where console output goes                       |
-| =ladybird-console-max-lines=        | 10000              | lines of console output kept                      |
+=M-x customize-group RET ladybird= has all of them.
 
-=ladybird-track-hover= sets =track-mouse= and =mouse-fine-grained-tracking= while a page
-buffer's window is selected and restores them afterwards.
+*Server and hosts*
 
-A page's tooltips appear in a frame of their own when =tooltip-mode= is on and the frame is
-graphical, else in the echo area, where they take the place of the hovered link until
-they end.
+| Option                        | Default | Meaning                                                              |
+|-------------------------------+---------+----------------------------------------------------------------------|
+| =ladybird-autostart-server=   | =ask=   | start the background server: t, =ask= or nil                         |
+| =ladybird-program=            | nil     | the server's program; nil for the installed one, else =zweipunkt= in =PATH= |
+| =ladybird-program-arguments=  | nil     | more arguments for it                                                |
+| =ladybird-hosts=              | nil     | [[#remote][other servers]]                                           |
+| =ladybird-default-host=       | nil     | where =M-x ladybird= opens pages: nil for the local server, a name, or =ask= |
+| =ladybird-ssh-program=        | ="ssh"= | the ssh to use                                                       |
+| =ladybird-reconnect=          | t       | dial a lost connection again: t, nil or =always=                     |
+| =ladybird-connect-timeout=    | 10      | seconds to wait for a connection                                     |
+| =ladybird-keepalive-interval= | 30      | seconds of silence before Emacs checks the connection                |
+| =ladybird-ping-timeout=       | 10      | seconds to wait for the answer to that                               |
+| =ladybird-module-auto-install= | =ask=  | how to get a missing module: =ask=, =download=, =build= or nil       |
+| =ladybird-module-directory=   | nil     | where the native module is                                           |
 
-The page has the size of the smallest window that shows its buffer.  It keeps that size
-while the minibuffer or the echo area grows beyond one line and borrows lines from the
-window.
+*Pages and buffers*
 
-* Testing
+| Option                         | Default             | Meaning                                                 |
+|--------------------------------+---------------------+---------------------------------------------------------|
+| =ladybird-home-url=            | ="about:blank"=     | the URL when you enter none                             |
+| =ladybird-new-page-display=    | =selected-window=   | where a new page appears: also =other-window=, =background= |
+| =ladybird-keep-view-on-kill=   | nil                 | leave the page open when you kill its buffer            |
+| =ladybird-buffer-name-format=  | ="*ladybird: %t*"=  | =%t= is the title, =%u= the URL, =%h= the host          |
+| =ladybird-header-line=         | t                   | show icon, URL and title in the header line             |
+| =ladybird-show-link-hover=     | t                   | show the link under the pointer in the echo area        |
+| =ladybird-alert-style=         | =echo=              | show alerts in the echo area; =prompt= waits for a key  |
+| =ladybird-download-directory=  | nil                 | where downloads go on the server's machine; nil for its Downloads folder |
+| =ladybird-console-buffer=      | ="*ladybird-console*"= | where =C-c C-t= shows console output                 |
+| =ladybird-console-max-lines=   | 10000               | how much of it to keep                                  |
 
-#+begin_src sh
-make test                            # test-zig, test-native, test-elisp
-make byte-compile checkdoc           # warnings are errors
-make package-lint                    # installs package-lint under ~/.cache on first use
-make test-mock                       # ERT against tools/mock-server.py, fake module
-make test-mock-native                # the same with the native module
-test/elate/run.sh                    # the mock matrix
-test/elate/run-live.sh               # the live matrix; also make live
-#+end_src
+*Keys and mouse*
 
-- The unit suites need nothing but Emacs, Zig and Python: =make test= runs the module's
-  Zig tests, its tests in Emacs against stream fixtures, and the ERT tests of the package
-  with a module written in Lisp.  =make test-mock= and =make test-mock-native= run the
-  package against =tools/mock-server.py=.
-- The mock matrix, =test/elate/run.sh=, drives the package in sandboxed Emacs sessions of
-  [[https://github.com/dakra/elate][elate]] against the mock server over standard input and output, a Unix socket and TCP,
-  and on the default socket, started in the background.
-- The live matrix, =test/elate/run-live.sh=, does the same against a real Ladybird server
-  with pages it serves itself: over standard input and output and over a Unix socket on
-  this machine, and over ssh and an ssh-forwarded socket on another one; a server it
-  starts in the background on the default socket, here and on the other machine.  It
-  checks what the page reports about itself and the colours on the canvas.
-- The servers of =tools/checks/run.sh= keep their data in a directory of their own, and
-  those of the live matrix have a profile of their own, so the pages they visit stay out
-  of the history of the user's profile.
+| Option                       | Default                | Meaning                                                |
+|------------------------------+------------------------+--------------------------------------------------------|
+| =ladybird-initial-mode=      | =command=              | start in =command= or =page= mode                      |
+| =ladybird-translated-keys=   | [[#editing-keys][the table above]] | Emacs editing keys that work in the page  |
+| =ladybird-emacs-keys=        | =<f1>= =<f3>= =<f4>= =<f10>= =<f11>= | keys that stay with Emacs in page mode   |
+| =ladybird-hint-alphabet=     | ="fjdkslaghrueivmcn"=  | characters for the labels of links, easiest first; 2 to 36 of a-z and 0-9 |
+| =ladybird-scroll-step=       | nil                    | pixels to scroll with =n= and =p=; nil for three lines |
+| =ladybird-track-hover=       | t                      | tell the page where the mouse is                       |
+| =ladybird-hover-interval=    | 0.016                  | seconds between two reports of that                    |
 
-The live matrix takes its servers from the environment:
+*Display*
 
-| Variable                       | Meaning                                              |
-|--------------------------------+------------------------------------------------------|
-| =LADYBIRD_LIVE_PROGRAM=        | the local server; without it the local variants are skipped |
-| =LADYBIRD_LIVE_SSH_HOST=       | ssh destination of a remote machine; without it the remote variants are skipped |
-| =LADYBIRD_LIVE_REMOTE_PROGRAM= | the server on that machine                           |
+| Option                         | Default                         | Meaning                              |
+|--------------------------------+---------------------------------+--------------------------------------|
+| =ladybird-device-pixel-ratio=  | nil; 1.0 in GNU Emacs on macOS  | pixels to render for each Emacs pixel; nil for those of the [[#display][display]] |
+| =ladybird-resize-delay=        | 0.05                            | seconds to wait before a page follows the size of its window |
 
-[[file:test/elate/README.md][test/elate/README.md]] has the scenarios, the other variables and how the pages reach a
-remote server.
+*Hooks*
+
+[[#hooks][Hooks]] has the ones for Lisp: =ladybird-load-finished-functions=, =ladybird-url-changed-functions=,
+=ladybird-title-changed-functions=, =ladybird-console-functions=, =ladybird-view-closed-functions= and
+=ladybird-field-focus-functions=.  =ladybird-download-finished-functions= is described in
+[[#downloads][Downloads]].
+
+* What doesn't work yet
+:properties:
+:custom_id: limitations
+:end:
+
+- Ladybird is in alpha, so some sites break.
+- A page of a server on another machine can't upload files from this one.
+- Pages get silence from the microphone.
+- The server for Linux can't play H.264 and AAC.
+- Sound on Linux and connections over TCP haven't been tested.
 
 * Development
+:properties:
+:custom_id: development
+:end:
 
 #+begin_src sh
-python3 -I tools/mock-server.py --help
+make build                    # the native module
+make test                     # Zig tests, module tests and ERT tests
+make test-mock                # ERT against a mock server
+make byte-compile checkdoc    # warnings are errors
+make html                     # this manual, in public/
+test/elate/run.sh             # end to end in a sandboxed Emacs, against the mock server
+test/elate/run-live.sh        # end to end against a real server
 #+end_src
 
-- =lisp/ladybird-keys.el= translates Emacs events into the protocol's key and mouse fields.
-- =lisp/ladybird-conn.el= has the hosts, the transports, the connection state machine and
-  the dispatch of incoming records.
-- =lisp/ladybird.el= has the major mode, the canvas and its sizing, input, the page's
-  dialogs, the commands and the functions for Lisp.
-- =install-zweipunkt.sh= downloads and installs a release of the server, for Emacs, the
-  Python package and shells.
-- =lisp/ladybird-date.el= reads the dates and times for a page.
-- =lisp/ladybird-org.el= has the Org links, capture and attached screenshots.
-- =src/= is the native module: it parses the stream, decodes zstd and shared memory
-  frames and copies pixels into the canvas.
-- =tools/zweipunkt.py= sends the messages of agents and shell scripts to a server.  It is the
-  Python package =zweipunkt=, which =pyproject.toml= describes, with the skill in =skills/=.
-- =test/ladybird-fake-module.el= implements the module's functions in Lisp; the ERT tests
-  of the package run with it.
-- =test/elate/= has the scenarios of the mock matrix and, under =live/=, those of the
-  live matrix with their pages.
-- =plans/= has the protocol and the design of each part.
+You need Zig 0.17 and Python 3.11 or later, and nothing else for =make test=.
+[[https://github.com/dakra/ladybird.el/blob/main/test/elate/README.md][test/elate/README.md]] describes the end-to-end tests.
+
+| Where                          | What                                                              |
+|--------------------------------+-------------------------------------------------------------------|
+| =lisp/ladybird.el=             | the major mode, input, dialogs, commands, functions for Lisp      |
+| =lisp/ladybird-conn.el=        | hosts, connections, incoming messages                             |
+| =lisp/ladybird-keys.el=        | translates Emacs events for the server                            |
+| =lisp/ladybird-install.el=     | installs the server with =install-zweipunkt.sh=                   |
+| =lisp/ladybird-module-load.el= | finds, downloads or builds the module                             |
+| =lisp/ladybird-date.el=        | reads dates and times                                             |
+| =lisp/ladybird-org.el=         | Org links, capture and screenshots                                |
+| =src/=                         | the native module, in Zig                                         |
+| =tools/zweipunkt.py=           | the command for agents and scripts, on PyPI as =zweipunkt=        |
+| =tools/mock-server.py=         | the mock server                                                   |
+| =plans/=                       | the design; [[https://github.com/dakra/ladybird.el/blob/main/plans/01-protocol.md][01-protocol.md]] is the protocol |
+
+To try the package without a browser, use the mock server:
+
+#+begin_src emacs-lisp
+(setq ladybird-hosts
+      '(("mock" :command ("python3" "-I" "/path/to/ladybird.el/tools/mock-server.py")))
+      ladybird-default-host "mock")
+;; M-x ladybird RET mock://start RET
+#+end_src
+
+To have =uvx zweipunkt= run your checkout, use =uv tool install --editable .= there.
 
 * License
+:properties:
+:custom_id: license
+:end:
 
-GPL-3.0-or-later, see [[file:LICENSE][LICENSE]].  The decoder in =vendor/zstd= has its own license,
-[[file:vendor/zstd/LICENSE][vendor/zstd/LICENSE]].
+GPL-3.0-or-later, see [[https://github.com/dakra/ladybird.el/blob/main/LICENSE][LICENSE]].  The decoder in =vendor/zstd= has [[https://github.com/dakra/ladybird.el/blob/main/vendor/zstd/LICENSE][its own license]].

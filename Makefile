@@ -57,4 +57,4 @@ test-module: test-zig test-native
 test: test-module $(EXTRA_TEST_TARGETS)
 
 clean:
-	rm -rf .build .zig-cache zig-out ladybird-module.dylib ladybird-module.so ladybird-module.version
+	rm -rf .build .zig-cache zig-out public ladybird-module.dylib ladybird-module.so ladybird-module.version

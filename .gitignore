@@ -8,3 +8,4 @@ zig-out/
 __pycache__/
 /test/fixtures/*.ladybird
 /test/fixtures/*.json
+/public/

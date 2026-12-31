@@ -89,6 +89,11 @@ A variant says where the server is:
 The local variants are skipped when the local server is missing, the remote ones when
 the variables below are unset or the server is not there.
 
+The matrix has been run with a macOS server on this machine and a Linux server in a
+virtual machine, at a device pixel ratio of 1.  Checked by hand: a ratio of 2 on a Retina
+display, a server across the internet as `/ssh:HOST:/PATH`, socket activation by systemd,
+and Emacs on Linux with X11 and with Wayland.  Not tested: TCP, and sound on Linux.
+
 | Variable | Meaning | Default |
 |---|---|---|
 | `LADYBIRD_LIVE_PROGRAM` | the local server | the build in `/Users/daniel/src/ladybird` |

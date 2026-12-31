@@ -19,7 +19,7 @@ ELISP_TEST_MODULE_DIR ?= $(CURDIR)/.build/test-module
 EXTRA_TEST_TARGETS += test-elisp
 
 .PHONY: byte-compile test-elisp test-mock test-mock-native checkdoc lint-elisp \
-        package-lint selftest-mock mock elate live
+        package-lint selftest-mock mock elate live html
 
 # The compiled files go to $(ELISP_ELC_DIR), so the tests load the sources.
 byte-compile:
@@ -115,3 +115,34 @@ elate:
 # the module that has the test accessors.
 live: $(TEST_MODULE)
 	test/elate/run-live.sh
+
+# README.org as the site https://dakra.github.io/ladybird.el, in public/.  A
+# link inside the manual that leads nowhere is an error.  htmlize colours the
+# source blocks.
+DOC_ELPA_DIR    ?= $(XDG_CACHE_HOME)/ladybird-doc-elpa
+DOC_DEPS_STAMP  := $(DOC_ELPA_DIR)/.deps-installed
+DOC_FILES       := $(shell find docs/org-html-themes assets -type f)
+
+$(DOC_DEPS_STAMP):
+	$(EMACS) --batch $(EMACSFLAGS) -Q \
+		--eval "(setq package-user-dir \"$(DOC_ELPA_DIR)\")" \
+		--eval "(package-initialize)" \
+		--eval "(add-to-list 'package-archives '(\"melpa\" . \"https://melpa.org/packages/\"))" \
+		--eval "(package-refresh-contents)" \
+		--eval "(package-install 'htmlize)"
+	@touch $@
+
+html: public/index.html
+
+public/index.html: README.org $(DOC_DEPS_STAMP) $(DOC_FILES)
+	@mkdir -p public
+	$(EMACS) --batch $(EMACSFLAGS) -Q \
+		--eval "(setq package-user-dir \"$(DOC_ELPA_DIR)\")" \
+		--eval "(package-initialize)" \
+		--eval "(require 'htmlize)" \
+		--eval "(require 'ox-html)" \
+		--eval "(setq make-backup-files nil org-html-validation-link nil \
+		              org-html-htmlize-output-type 'css)" \
+		--eval "(with-current-buffer (find-file-noselect \"README.org\") \
+		          (org-export-to-file 'html \"public/index.html\"))"
+	cp -R docs/org-html-themes/src assets public/
