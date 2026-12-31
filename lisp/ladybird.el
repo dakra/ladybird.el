@@ -4,7 +4,7 @@
 
 ;; Author: Daniel Kraus <daniel@kraus.my>
 ;; URL: https://github.com/dakra/ladybird.el
-;; Version: 0.3.0
+;; Version: 0.4.0
 ;; Package-Requires: ((emacs "32.1"))
 ;; Keywords: comm, hypermedia
 ;; SPDX-License-Identifier: GPL-3.0-or-later
