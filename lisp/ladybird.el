@@ -2277,6 +2277,12 @@ prefix argument only this buffer."
               mode-line-process '(:eval (ladybird--mode-line-process))
               bookmark-make-record-function #'ladybird-bookmark-make-record
               revert-buffer-function #'ladybird--revert
+              imenu-create-index-function #'ladybird--imenu-index
+              imenu-auto-rescan t
+              imenu-max-item-length nil
+              imenu-space-replacement nil
+              ;; `which-function-mode' would ask the page in an idle timer.
+              which-func-mode nil
               thing-at-point-provider-alist
               (cons '(url . ladybird--url-at-point) thing-at-point-provider-alist))
   (when ladybird-header-line
@@ -3677,6 +3683,57 @@ Interactively, read SELECTOR and TEXT and do not wait."
 The element is found as `ladybird-click' finds it.  CALLBACK and
 TIMEOUT are those of `ladybird-click'."
   (ladybird--act "wait_for" selector nil callback timeout))
+
+
+;;; Headings
+
+(defconst ladybird--headings-source
+  "Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'),
+  (heading) => [Number(heading.localName[1]),
+                heading.getClientRects().length ? heading.innerText : ''])"
+  "JavaScript whose value is the headings of a page.
+Each is an array of its level and its text, which is empty for one that
+does not show.")
+
+(defconst ladybird--scroll-to-heading-source
+  "(index, text) => {
+  const headings = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+  const heading = [headings[index], ...headings].find((h) => h?.innerText === text)
+    ?? headings[index];
+  if (!heading) throw new Error('The page has this heading no more');
+  heading.scrollIntoView({block: 'start', behavior: 'instant'});
+}"
+  "JavaScript function that scrolls to a heading of a page.
+It takes the index and the text that `ladybird--headings-source' had for
+it.  When the headings have changed since, the text finds it.")
+
+(defun ladybird--imenu-index ()
+  "Return the headings of the page as an index for `imenu'.
+They are in the order of the page, indented by their level, and a name
+that is there already gets a number."
+  ;; The page changes without a change of the buffer, so an index that a
+  ;; command has kept for `buffer-modified-tick' is not to be used again.
+  (restore-buffer-modified-p t)
+  (restore-buffer-modified-p nil)
+  (cl-loop
+   with names = (make-hash-table :test #'equal)
+   for heading across (ladybird-eval-sync ladybird--headings-source)
+   for index from 0
+   for text = (aref heading 1)
+   for name = (string-clean-whitespace (ladybird--clean text))
+   unless (string-empty-p name)
+   ;; The page can answer with any level.
+   collect (let* ((level (max 1 (min 6 (aref heading 0))))
+                  (indent (make-string (* 2 (1- level)) ?\s))
+                  (name (concat indent name))
+                  (count (cl-incf (gethash name names 0))))
+             (list (if (= count 1) name (format "%s (%d)" name count))
+                   (point-min) #'ladybird--scroll-to-heading index text))))
+
+(defun ladybird--scroll-to-heading (_name _position index text)
+  "Scroll the page to the heading with INDEX and TEXT.
+See `ladybird--scroll-to-heading-source'."
+  (ladybird-eval ladybird--scroll-to-heading-source nil (list index text)))
 
 
 ;;; JavaScript REPL

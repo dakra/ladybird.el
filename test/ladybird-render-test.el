@@ -3817,6 +3817,37 @@ argument as type and the others as fields."
     (should-error (ladybird-eval "1") :type 'user-error)
     (should-not (ladybird-test-sent))))
 
+(ert-deftest ladybird-render-test-imenu ()
+  (ladybird-render-test-with-eval
+    (require 'imenu)
+    (cl-letf* ((headings [[1 "Mock"] [2 "Setup"] [3 " Exam\nple "] [2 ""]
+                          [3 "Exam\tple"] [1000000 "Deep"]])
+               ((symbol-function 'ladybird-eval-sync)
+                (lambda (source &rest _)
+                  (should (eq source ladybird--headings-source))
+                  headings))
+               (tick (buffer-modified-tick))
+               (index (imenu--make-index-alist)))
+      ;; One without a text is left out, and the names differ.
+      (should (equal (mapcar #'car index)
+                     '("Mock" "  Setup" "    Exam ple" "    Exam ple (2)"
+                       "          Deep")))
+      (imenu (nth 3 index))
+      (should (equal (map-delete (copy-alist (car (ladybird-test-sent))) 'request)
+                     `((type . "eval") (view . 1)
+                       (source . ,ladybird--scroll-to-heading-source)
+                       (args . [4 "Exam\tple"]))))
+      (should (equal (ladybird-render-test-messages
+                       (funcall answer "error" '(message . "Error: gone")))
+                     '("ladybird: Error: gone")))
+      ;; What was kept is not used again.
+      (should-not (= tick (buffer-modified-tick)))
+      (should-not (buffer-modified-p))
+      (setq headings [[1 "Other"]])
+      (should (equal (mapcar #'car (imenu--make-index-alist)) '("Other")))
+      (setq headings [])
+      (should-error (imenu--make-index-alist) :type 'imenu-unavailable))))
+
 (ert-deftest ladybird-render-test-eval-command ()
   (ladybird-render-test-with-eval
     (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "1")))

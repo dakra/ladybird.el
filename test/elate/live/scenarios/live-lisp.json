@@ -101,6 +101,28 @@
       }
     },
     {
+      "group": "headings",
+      "comment": "imenu lists the headings that show and scrolls to one"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.body.insertAdjacentHTML('beforeend', '<div id=headings><h1>Top</h1><h2 hidden>Hidden</h2><h2 style=position:absolute;top:3000px>Far<br>away</h2></div>'); 0\") t)"
+    },
+    {
+      "assert": {
+        "eval": "(equal (mapcar (function car) (ladybird-live-in-page (funcall imenu-create-index-function))) (list \"Top\" \"  Far away\"))"
+      }
+    },
+    {
+      "eval": "(progn (ladybird-live-in-page (imenu (nth 1 (funcall imenu-create-index-function)))) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(> (ladybird-eval-sync \"scrollY\") 1000)"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"scrollTo(0, 0); document.getElementById('headings').remove(); 0\") t)"
+    },
+    {
       "group": "screenshot",
       "comment": "a screenshot of one element"
     },
