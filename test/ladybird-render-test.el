@@ -3454,6 +3454,7 @@ Buffers of files in `dir' are killed afterwards."
                          ("C-c C-y" . ladybird-yank) ("C-y" . ladybird-yank)
                          ("C-c C-e" . ladybird-command-mode)
                          ("C-c C-j" . ladybird-page-mode)
+                         ("C-c '" . ladybird-edit-field)
                          ("C-s" . ladybird-find) ("C-r" . ladybird-find-backward)
                          ("M-s n" . ladybird-find-next)
                          ("M-s p" . ladybird-find-previous)
@@ -3816,6 +3817,59 @@ argument as type and the others as fields."
   (ladybird-render-test-with-view
     (should-error (ladybird-eval "1") :type 'user-error)
     (should-not (ladybird-test-sent))))
+
+(ert-deftest ladybird-render-test-edit-field ()
+  (ladybird-render-test-with-eval
+    (let ((page (current-buffer))
+          (text "One\ntwo")
+          (id nil)
+          (kill-ring nil))
+      (cl-letf* (((symbol-function 'ladybird-eval-sync)
+                  (lambda (source &optional args &rest _)
+                    (should (eq source ladybird--edit-field-source))
+                    (setq id (car args))
+                    text))
+                 (edit (lambda (finish &optional insert)
+                         (with-current-buffer page
+                           (ladybird-edit-field)
+                           (with-current-buffer (window-buffer)
+                             (should (equal (buffer-string) text))
+                             (when insert (insert insert))
+                             (funcall finish))
+                           (car (ladybird-test-sent))))))
+        (save-window-excursion
+          (should-not (funcall edit #'string-edit-abort "x"))
+          (should-not (funcall edit #'string-edit-done))
+          (let ((sent (funcall edit #'string-edit-done "é ")))
+            (should (equal (map-delete (copy-alist sent) 'request)
+                           `((type . "fill") (view . 1)
+                             (selector . ,(format "[data-ladybird-field=\"%s\"]" id))
+                             (text . "é One\ntwo") (timeout . 5000)))))
+          (funcall answer "done")
+          (should (equal (map-delete (copy-alist (car ladybird-test-sent)) 'request)
+                         `((type . "eval") (view . 1)
+                           (source . ,ladybird--edit-field-source) (args . [nil]))))
+          (funcall answer "eval_result" '(value . "é One\n\ntwo\n"))
+          (should-not kill-ring)
+          ;; What the field does not take is kept.
+          (funcall edit #'string-edit-done "1 ")
+          (funcall answer "done")
+          (should (equal (ladybird-render-test-messages
+                           (funcall answer "eval_result" '(value . "1 On")))
+                         '("ladybird: the field has another text now; \
+the text is in the kill ring")))
+          (should (equal (car kill-ring) "1 One\ntwo"))
+          (funcall edit #'string-edit-done "2 ")
+          (should (equal (ladybird-render-test-messages
+                           (funcall answer "error" '(message . "nothing matches")))
+                         '("ladybird: nothing matches; the text is in the kill ring")))
+          (should (equal (car kill-ring) "2 One\ntwo"))
+          (setq ladybird--view nil
+                ladybird-test-sent nil)
+          (should-not (funcall edit #'string-edit-done "3 "))
+          (should (equal (car kill-ring) "3 One\ntwo"))
+          (setq text nil)
+          (should-error (ladybird-edit-field) :type 'user-error))))))
 
 (ert-deftest ladybird-render-test-imenu ()
   (ladybird-render-test-with-eval

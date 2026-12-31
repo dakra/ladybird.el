@@ -723,6 +723,7 @@ The package's commands are under =C-c=:
 | =C-c C-n=, =C-c C-p=           | focus the next, the previous link or field (=TAB=, =S-TAB=) |
 | =C-c C-q=, =C-q=               | send the next key to the page as it is            |
 | =C-c C-y=, =C-y=               | paste the latest kill into the page               |
+| =C-c '=                        | edit the text of the focused field in a buffer    |
 | =M-w=                          | copy the page's selection                         |
 | =C-x h=                        | select all                                        |
 | =C-s=, =C-r=                   | find in page                                      |
@@ -813,6 +814,14 @@ hints (it navigates, crashes or does not answer in time) or the server refuses t
 end here too, with a message.  So does a choice that the server cannot carry out, as when
 something covers the element or a dialog of the page waits; command mode left for a field
 comes back then.  It needs a server whose welcome lists the =hints= feature.
+
+=C-c '= shows the text of the focused field in a buffer below the page.  =C-c C-c= there
+puts a changed text in the field, in place of what it holds then, and =C-c C-k= leaves the
+field as it is.  When the field does not keep the text, as one that limits its length, or
+is gone, as after a reload, the text goes to the kill ring.  An editable element, as that
+of an editor in a page, gets plain text, without the formatting that it had.  The field of
+a password cannot be edited so, nor one in a frame from another site or in a closed shadow
+root.  It needs a server whose welcome lists the =eval= and =elements= features.
 
 =M-x imenu= (=M-g i=) reads a heading of the page and scrolls to it.  The headings are
 those that show, =h1= to =h6=, indented by their level; one inside a frame is not among

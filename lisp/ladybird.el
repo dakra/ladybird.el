@@ -2214,6 +2214,7 @@ keys are commands; `page' sends them to the page."
     (define-key map [remap quoted-insert] #'ladybird-send-next-key)
     (define-key map (kbd "C-c C-y") #'ladybird-yank)
     (define-key map (kbd "C-y") #'ladybird-yank)
+    (define-key map (kbd "C-c '") #'ladybird-edit-field)
     (define-key map (kbd "C-c C-e") #'ladybird-command-mode)
     (define-key map (kbd "C-c C-j") #'ladybird-page-mode)
     (define-key map (kbd "C-s") #'ladybird-find)
@@ -2250,6 +2251,7 @@ mouse and the wheel act on the page.  Other keys, such as \\`C-x',
   \\[ladybird-focus-next], \\[ladybird-focus-previous]  focus the next, the previous link or field
   \\[ladybird-send-next-key], \\`C-q'  send the next key to the page as it is
   \\[ladybird-yank]  paste the latest kill
+  \\[ladybird-edit-field]  edit the text of the focused field in a buffer
   \\[ladybird-copy-selection]  copy the page's selection
   \\[ladybird-select-all]  select all
   \\[ladybird-find], \\[ladybird-find-backward]  find in the page
@@ -3683,6 +3685,76 @@ Interactively, read SELECTOR and TEXT and do not wait."
 The element is found as `ladybird-click' finds it.  CALLBACK and
 TIMEOUT are those of `ladybird-click'."
   (ladybird--act "wait_for" selector nil callback timeout))
+
+
+;;; Editing a field in a buffer
+
+(defconst ladybird--edit-field-source
+  "(id) => {
+  let field = document.activeElement;
+  for (let inner = field; inner;
+       inner = field.shadowRoot?.activeElement ?? field.contentDocument?.activeElement)
+    field = inner;
+  const isInput = field?.matches('input, textarea');
+  if (!(isInput ? field.matches(':read-write') && field.type !== 'password'
+        : field?.isContentEditable && field.hasAttribute('contenteditable')))
+    return null;
+  if (id) field.setAttribute('data-ladybird-field', id);
+  else field.removeAttribute('data-ladybird-field');
+  if (isInput) return field.value;
+  // innerText has an empty line between two paragraphs, which would become a
+  // paragraph when the text is put back.
+  const parts = [...field.childNodes].filter(
+    (node) => node.nodeType === 1 || (node.nodeType === 3 && node.data.trim()));
+  return parts.length && parts.every(
+    (node) => node.nodeType === 1 && getComputedStyle(node).display === 'block')
+    ? parts.map((node) => node.innerText.replace(/\\n$/, '')).join('\\n')
+    : field.innerText;
+}"
+  "JavaScript function that returns the text of the focused field.
+It is null without a field that can be edited, and for a password.  The
+field gets the argument as an attribute, by which it is found again, and
+loses that for null.")
+
+(defun ladybird-edit-field ()
+  "Edit the text of the page's focused field in a buffer of its own.
+\\<string-edit-minor-mode-map>\\[string-edit-done] in that buffer puts \
+the text in the field and \\[string-edit-abort] leaves
+the field as it is.  A text that the field does not take goes to the
+kill ring."
+  (interactive nil ladybird-mode)
+  (let* ((page (current-buffer))
+         (id (format "%x" (random most-positive-fixnum)))
+         (text (ladybird-eval-sync ladybird--edit-field-source (list id))))
+    (unless (stringp text)
+      (user-error "No text field that can be edited here has the focus"))
+    (string-edit
+     nil text
+     (lambda (edited)
+       (unless (equal edited text)
+         (ladybird--fill-edited page (format "[data-ladybird-field=\"%s\"]" id)
+                                edited))))))
+
+(defun ladybird--fill-edited (page selector text)
+  "Put TEXT in the field that SELECTOR finds in the page of the buffer PAGE.
+When the field does not have it then, put it in the kill ring."
+  (let* ((keep (lambda (why)
+                 (kill-new text)
+                 (message "ladybird: %s; the text is in the kill ring" why)))
+         (words (lambda (string) (split-string string "[ \t\n\r\u00a0]+" t)))
+         (check (lambda (value error)
+                  ;; An editable element has white space of its own.
+                  (unless (and (stringp value)
+                               (equal (funcall words value) (funcall words text)))
+                    (funcall keep (or error "the field has another text now")))))
+         (done (lambda (_done error)
+                 (if error
+                     (funcall keep error)
+                   (ladybird-eval ladybird--edit-field-source check '(nil))))))
+    (condition-case err
+        (with-current-buffer page
+          (ladybird-fill selector text done 5))
+      (error (funcall keep (error-message-string err))))))
 
 
 ;;; Headings

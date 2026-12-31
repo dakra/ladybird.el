@@ -101,6 +101,91 @@
       }
     },
     {
+      "group": "edit",
+      "comment": "the text of the focused field in a buffer, put back also when the focus has moved; an editable element in a frame; no password"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.body.insertAdjacentHTML('beforeend', '<div id=edit><textarea id=area></textarea><input id=other><input id=secret type=password value=x><iframe id=inner srcdoc=\\\"<div id=rich contenteditable>a <b>b</b></div>\\\"></iframe></div>'); area.value = 'one\\\\ntwo'; area.focus(); 0\") t)"
+    },
+    {
+      "eval": "(progn (ladybird-live-in-page (ladybird-edit-field)) t)"
+    },
+    {
+      "assert": {
+        "eval": "(with-current-buffer \"*edit string*\" (equal (buffer-string) \"one\\ntwo\"))"
+      }
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"other.focus(); 0\") (with-current-buffer \"*edit string*\" (goto-char (point-max)) (insert \"\\nthrée\")) t)"
+    },
+    {
+      "eval": "(progn (pop-to-buffer \"*edit string*\") (string-edit-done) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"[area.value, other.value]\") [\"one\\ntwo\\nthrée\" \"\"])"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"inner.contentDocument.getElementById('rich').focus(); 0\") (ladybird-live-in-page (ladybird-edit-field)) t)"
+    },
+    {
+      "assert": {
+        "eval": "(with-current-buffer \"*edit string*\" (equal (buffer-string) \"a b\"))"
+      }
+    },
+    {
+      "eval": "(progn (pop-to-buffer \"*edit string*\") (insert \"x \") (goto-char (point-max)) (insert \"\\nsecond\") (string-edit-done) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"inner.contentDocument.getElementById('rich').innerText\") \"x a b\\nsecond\")"
+    },
+    {
+      "eval": "(progn (setq kill-ring nil) (ladybird-eval-sync \"edit.insertAdjacentHTML('beforeend', '<div id=prose contenteditable><p>one</p><p>two</p></div><input id=short maxlength=5>'); prose.focus(); 0\") t)"
+    },
+    {
+      "eval": "(progn (ladybird-live-in-page (ladybird-edit-field)) (pop-to-buffer \"*edit string*\") (goto-char (point-max)) (insert \"!\") (string-edit-done) t)",
+      "comment": "paragraphs stay as many as they are"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"[...prose.children].map((line) => line.innerText.trim().replaceAll('\\\\u00a0', ' ')).join('|')\") \"one|two!\")"
+    },
+    {
+      "eval": "(progn (ladybird-live-in-page (ladybird-edit-field)) (pop-to-buffer \"*edit string*\") (goto-char (point-max)) (insert \"  ?\") (string-edit-done) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"[...prose.children].map((line) => line.innerText.trim().replaceAll('\\\\u00a0', ' ')).join('|')\") \"one|two!  ?\")"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"short.focus(); 0\") t)"
+    },
+    {
+      "eval": "(progn (ladybird-live-in-page (ladybird-edit-field)) (pop-to-buffer \"*edit string*\") (goto-char (point-max)) (insert \"longer\") (string-edit-done) t)",
+      "comment": "what a field does not keep is in the kill ring"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal kill-ring (list \"longer\"))"
+    },
+    {
+      "assert": {
+        "eval": "(equal (ladybird-eval-sync \"[short.value, document.querySelectorAll('[data-ladybird-field]').length]\") [\"longe\" 0])"
+      }
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"secret.focus(); 0\") t)"
+    },
+    {
+      "assert": {
+        "eval": "(equal (condition-case err (ladybird-live-in-page (ladybird-edit-field)) (user-error (cadr err))) \"No text field that can be edited here has the focus\")"
+      }
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.getElementById('edit').remove(); 0\") t)"
+    },
+    {
       "group": "headings",
       "comment": "imenu lists the headings that show and scrolls to one"
     },
