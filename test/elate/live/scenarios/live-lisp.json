@@ -186,6 +186,23 @@
       "eval": "(progn (ladybird-eval-sync \"document.getElementById('edit').remove(); 0\") t)"
     },
     {
+      "group": "links",
+      "comment": "a link read by its text, with one that does not show among them"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.body.insertAdjacentHTML('beforeend', '<div id=links><a href=#one><img alt=Picture></a><a href=#two hidden>Two <b>words</b></a></div>'); 0\") t)"
+    },
+    {
+      "eval": "(progn (cl-letf (((symbol-function (quote completing-read)) (lambda (_prompt table &rest _) (seq-find (lambda (link) (string-prefix-p \"Two words\" link)) (all-completions \"\" table))))) (ladybird-live-in-page (call-interactively (function ladybird-follow-link)))) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"location.hash\") \"#two\")"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.getElementById('links').remove(); 0\") t)"
+    },
+    {
       "group": "headings",
       "comment": "imenu lists the headings that show and scrolls to one"
     },

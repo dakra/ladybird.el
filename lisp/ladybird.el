@@ -2045,6 +2045,8 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "S" #'ladybird-screenshot)
     (define-key map "v" #'ladybird-view-source)
     (define-key map "o" #'ladybird-follow-hint)
+    (define-key map "O" #'ladybird-follow-hint-new-buffer)
+    (define-key map "l" #'ladybird-follow-link)
     (define-key map "q" #'ladybird-quit)
     (define-key map "Q" #'ladybird-close)
     (define-key map "d" #'ladybird-detach)
@@ -2209,6 +2211,7 @@ keys are commands; `page' sends them to the page."
     (set-keymap-parent map ladybird--page-map)
     (define-key map (kbd "C-c C-l") #'ladybird-goto-url)
     (define-key map (kbd "C-c C-o") #'ladybird-follow-hint)
+    (define-key map (kbd "M-g l") #'ladybird-follow-link)
     (define-key map (kbd "C-c C-b") #'ladybird-back)
     (define-key map (kbd "C-c C-f") #'ladybird-forward)
     (define-key map (kbd "C-c C-r") #'ladybird-reload)
@@ -2252,6 +2255,7 @@ mouse and the wheel act on the page.  Other keys, such as \\`C-x',
 \\<ladybird-mode-map>
   \\[ladybird-goto-url]  open a URL; with a prefix argument in a new buffer
   \\[ladybird-follow-hint]  activate a link, button or field by its label
+  \\[ladybird-follow-link]  follow a link by its text or URL
   \\[ladybird-back], \\[ladybird-forward]  back, forward
   \\[ladybird-reload]  reload; with a prefix argument bypass the cache
   \\[ladybird-stop]  stop loading
@@ -3820,6 +3824,69 @@ See `ladybird--scroll-to-heading-source'."
   (ladybird-eval ladybird--scroll-to-heading-source nil (list index text)))
 
 
+;;; Links by text
+
+(defconst ladybird--links-source
+  "Array.from(document.links, (link) => [
+  link.innerText.trim() || link.getAttribute('aria-label') || link.title
+    || link.alt || link.querySelector('img[alt]')?.alt || '',
+  link.href])"
+  "JavaScript whose value is the links of a page.
+Each is an array of its text and its URL.")
+
+(defun ladybird--read-link ()
+  "Read a link of the current page by its text or its URL and return the URL.
+The links are in the order of the page, the first one the default.  Only
+those that `ladybird--link-url-p' accepts are among them.  Any part of a
+text or a URL completes."
+  (let* ((completion-category-defaults
+          (cons '(multi-category (styles substring basic))
+                completion-category-defaults))
+         (links
+          (cl-loop
+           for link across (ladybird-eval-sync ladybird--links-source)
+           for text = (string-clean-whitespace (ladybird--clean (aref link 0)))
+           for url = (aref link 1)
+           when (ladybird--link-url-p url (ladybird--url))
+           collect (cons (propertize
+                          (concat (truncate-string-to-width text 80 nil nil t)
+                                  (unless (string-empty-p text) "  ")
+                                  (propertize (ladybird--clean url)
+                                              'face 'completions-annotations))
+                          ;; By this Embark acts on the URL.
+                          'multi-category (cons 'url url))
+                         url)))
+         (links (or (delete-dups links) (user-error "The page has no links"))))
+    (cdr (assoc (completing-read
+                 "Link: "
+                 (lambda (string predicate action)
+                   (if (eq action 'metadata)
+                       '(metadata (category . multi-category)
+                                  (display-sort-function . identity)
+                                  (cycle-sort-function . identity))
+                     (complete-with-action action links string predicate)))
+                 nil t nil t (caar links))
+                links))))
+
+(defun ladybird-follow-link (url &optional new-buffer)
+  "Load URL, that of a link of the page.
+Interactively, read one of the links of the page by its text or its URL,
+also one that does not show, but none in a frame or a shadow root.  A
+link to a file here shows the file in another window, as a click does.
+With a prefix argument NEW-BUFFER the link opens in a new page buffer."
+  (interactive
+   (let ((page (current-buffer)))
+     (ladybird--check-view)
+     (list (prog1 (ladybird--read-link)
+             (unless (eq (current-buffer) page)
+               (user-error "The page has closed")))
+           current-prefix-arg))
+   ladybird-mode)
+  (if-let* ((file (and (not new-buffer) (ladybird--file-link url))))
+      (ladybird--open-file-link file)
+    (ladybird--follow-link url new-buffer)))
+
+
 ;;; JavaScript REPL
 
 (defvar ladybird-repl-mode-map
@@ -4741,6 +4808,12 @@ of a-z and 0-9"))
       (add-hook 'pre-command-hook #'ladybird--hint-pre-command)
       (add-hook 'minibuffer-setup-hook #'ladybird--hint-minibuffer)
       (ladybird--hint-prompt))))
+
+(defun ladybird-follow-hint-new-buffer ()
+  "Open a link of the page in a new buffer by typing its label.
+This is `ladybird-follow-hint' with a prefix argument."
+  (interactive nil ladybird-mode)
+  (ladybird-follow-hint t))
 
 (defun ladybird-hint-add-char ()
   "Add the character typed to the label of `ladybird-follow-hint'.

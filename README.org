@@ -575,10 +575,10 @@ every page is muted.  Pages that may use the microphone get silence from it.
 * Several pages
 
 Every page is a buffer of its own.  =M-x ladybird=, =C-u C-c C-l=, =c= in command mode,
-=C-u C-c C-o= on a link, "Open Link in New Buffer" and =ladybird-open-blocked-popup= open a
-new page on the server of the current one (=M-x ladybird= on =ladybird-default-host=), with
-a view of its own on that server; the pages of a server share its cookies and storage,
-but for private pages.
+=C-u C-c C-o= or =C-u M-g l= on a link, "Open Link in New Buffer" and
+=ladybird-open-blocked-popup= open a new page on the server of the current one
+(=M-x ladybird= on =ladybird-default-host=), with a view of its own on that server; the
+pages of a server share its cookies and storage, but for private pages.
 =ladybird-new-page-display= says where the new buffer appears: in the selected window
 (the default), in another window, or nowhere (=background=).  The buffer goes through
 =display-buffer=, so a rule of =display-buffer-alist= for =*ladybird:= buffers comes first.
@@ -730,6 +730,7 @@ The package's commands are under =C-c=:
 | =C-x h=                        | select all                                        |
 | =C-s=, =C-r=                   | find in page                                      |
 | =M-s n=, =M-s p=               | next, previous match                              |
+| =M-g l=                        | read a link of the page by its text               |
 | =C-x C-+=, =C-x C-==, =C-x C--=, =C-x C-0= | zoom in, in, out, reset; then =+=, =-=, =0= go on |
 | =C-c C-e=                      | =ladybird-command-mode=                             |
 | =C-c C-j=                      | back to page mode                                 |
@@ -758,7 +759,8 @@ shows =:Page= or =:Command=; a click on it switches.
 | =<=, =>=, =M-<=, =M->=         | top, bottom                                     |
 | =+=, ===, =-=, =0=             | zoom in, in, out, reset                         |
 | =D=                            | force dark mode on or off, see [[*Dark pages]]      |
-| =o=                            | =ladybird-follow-hint=                            |
+| =o=, =O=                       | =ladybird-follow-hint=, for a link in a new buffer |
+| =l=                            | =ladybird-follow-link=                            |
 | =w=                            | copy the page's URL                             |
 | =c=                            | the same URL in a new buffer                    |
 | =S=                            | screenshot, shown or saved, see [[*Screenshots]]    |
@@ -816,6 +818,13 @@ hints (it navigates, crashes or does not answer in time) or the server refuses t
 end here too, with a message.  So does a choice that the server cannot carry out, as when
 something covers the element or a dialog of the page waits; command mode left for a field
 comes back then.  It needs a server whose welcome lists the =hints= feature.
+
+=M-g l= (=l= in command mode) reads a link of the page by its text or its URL and loads
+that URL, with =C-u= in a new buffer; a link that runs a script needs a click or
+=C-c C-o=.  The links are the http and https ones of the page, and the file ones of a page
+that is a file itself, also those that do not show, but none in a frame or a shadow root.
+[[https://github.com/oantolin/embark][Embark]] acts on the URL of one, as to copy it or to open it in another browser.  It needs a
+server whose welcome lists the =eval= feature.
 
 =C-c '= shows the text of the focused field in a buffer below the page.  =C-c C-c= there
 puts a changed text in the field, in place of what it holds then, and =C-c C-k= leaves the
@@ -887,12 +896,13 @@ the page's URL, so =browse-url-at-point= and Embark's actions on a URL act on it
 =revert-buffer= and =C-x x g= reload the page.
 
 On a page of the local server, a link to a file of this machine opens the file in another
-window, not in the page, when it is clicked with the left button and no modifier or its
-label of =C-c C-o= is typed.  Such a link is a =file:= URL, or an http or https URL of
-=localhost=, =127.0.0.1= or =[::1]= whose path is the absolute name of an existing file, as
-a Markdown preview server writes them.  A fragment =#L23= goes to line 23, =#L23C5= to its
-fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line or the lines pulse.
-=C-u C-c C-o= and the menu load such a link in a page as any other.
+window, not in the page, when it is clicked with the left button and no modifier, its
+label of =C-c C-o= is typed or =M-g l= reads it.  Such a link is a =file:= URL, or an http
+or https URL of =localhost=, =127.0.0.1= or =[::1]= whose path is the absolute name of an
+existing file, as a Markdown preview server writes them.  A fragment =#L23= goes to line
+23, =#L23C5= to its fifth column, and =#L23-L42= makes lines 23 to 42 the region; the line
+or the lines pulse.
+=C-u C-c C-o=, =C-u M-g l= and the menu load such a link in a page as any other.
 
 The header line shows the page's URL first, at least its scheme and host, then the
 title in the room that is left, and the program that opened the page, if one did (see

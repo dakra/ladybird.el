@@ -3464,6 +3464,7 @@ Buffers of files in `dir' are killed afterwards."
                          ("C-s" . ladybird-find) ("C-r" . ladybird-find-backward)
                          ("M-s n" . ladybird-find-next)
                          ("M-s p" . ladybird-find-previous)
+                         ("M-g l" . ladybird-follow-link)
                          ("M-w" . ladybird-copy-selection)
                          ("C-x h" . ladybird-select-all)
                          ("C-x C-+" . ladybird-zoom-adjust)
@@ -3483,7 +3484,8 @@ Buffers of files in `dir' are killed afterwards."
                        ("0" . ladybird-zoom-reset) ("w" . ladybird-copy-url)
                        ("c" . ladybird-new-buffer) ("S" . ladybird-screenshot)
                        ("v" . ladybird-view-source)
-                       ("o" . ladybird-follow-hint) ("q" . ladybird-quit)
+                       ("o" . ladybird-follow-hint) ("O" . ladybird-follow-hint-new-buffer)
+                       ("l" . ladybird-follow-link) ("q" . ladybird-quit)
                        ("Q" . ladybird-close) ("i" . ladybird-page-mode)
                        ("RET" . ladybird-page-mode)))
       (should (eq (key-binding (kbd (car binding))) (cdr binding))))
@@ -3907,6 +3909,61 @@ the text is in the kill ring")))
       (should (equal (mapcar #'car (imenu--make-index-alist)) '("Other")))
       (setq headings [])
       (should-error (imenu--make-index-alist) :type 'imenu-unavailable))))
+
+(ert-deftest ladybird-render-test-follow-link ()
+  (ladybird-render-test-with-eval
+    (let ((links [["" "https://example.org/a"] ["Mail" "mailto:a@example.org"]
+                  [" Set\nup " "https://example.org/b"]
+                  ["Setup" "https://example.org/b"] ["Setup" "https://example.org/b"]
+                  ["Setup" "https://example.org/c"]])
+          (choice "Setup  https://example.org/c")
+          (opened nil))
+      (cl-letf (((symbol-function 'ladybird-eval-sync)
+                 (lambda (source &rest _)
+                   (should (eq source ladybird--links-source))
+                   links))
+                ((symbol-function 'completing-read)
+                 (lambda (_prompt table &rest _)
+                   (let ((all (all-completions "" table)))
+                     (should (equal all '("https://example.org/a"
+                                          "Set up  https://example.org/b"
+                                          "Setup  https://example.org/b"
+                                          "Setup  https://example.org/c")))
+                     ;; What Embark takes for the target.
+                     (should (equal (get-text-property 0 'multi-category (nth 1 all))
+                                    '(url . "https://example.org/b"))))
+                   (should (eq (completion-metadata-get
+                                (completion-metadata "" table nil) 'category)
+                               'multi-category))
+                   ;; A part of the URL completes too.
+                   (should (equal (car (completion-try-completion
+                                        "org/c" table nil 5
+                                        (completion-metadata "" table nil)))
+                                  "Setup  https://example.org/c"))
+                   (if (functionp choice) (funcall choice) choice)))
+                ((symbol-function 'ladybird--open)
+                 (lambda (&rest arguments) (push arguments opened))))
+        (call-interactively #'ladybird-follow-link)
+        (should (equal (ladybird-test-sent)
+                       '(((type . "load") (view . 1) (url . "https://example.org/c")))))
+        (let ((current-prefix-arg '(4)))
+          (call-interactively #'ladybird-follow-link))
+        (should (equal opened `(("https://example.org/c" ,ladybird--host nil))))
+        ;; A link to a file here shows the file.
+        (cl-letf (((symbol-function 'ladybird--file-link) #'identity)
+                  ((symbol-function 'ladybird--open-file-link)
+                   (lambda (file) (push file opened))))
+          (call-interactively #'ladybird-follow-link)
+          (should (equal (pop opened) "https://example.org/c")))
+        ;; A page that closes while its link is read has no other follow it.
+        (let ((other (ladybird--make-view-buffer conn 2 "https://example.org/other"))
+              (page (current-buffer)))
+          (setq choice (lambda () (set-buffer other) "Setup  https://example.org/c"))
+          (should-error (call-interactively #'ladybird-follow-link) :type 'user-error)
+          (set-buffer page))
+        (setq links [["Mail" "mailto:a@example.org"]])
+        (should-error (call-interactively #'ladybird-follow-link) :type 'user-error)
+        (should (equal (length (ladybird-test-sent "load")) 1))))))
 
 (ert-deftest ladybird-render-test-eval-command ()
   (ladybird-render-test-with-eval
@@ -5498,7 +5555,12 @@ ID defaults to the last one sent, ITEMS to the test items."
       (should (equal (ladybird-test-sent)
                      `(((type . "hints_narrow") (view . 1) (id . ,id) (prefix . "a"))
                        ((type . "hints_end") (view . 1) (id . ,id) (activate . 1)))))
-      (should-not (ladybird-test-sent "create_view")))))
+      (should-not (ladybird-test-sent "create_view")))
+    (setq ladybird-test-sent nil)
+    (ladybird-command-mode 1)
+    (ladybird-render-test-hint-start "O")
+    (ladybird-render-test-keys "aa")
+    (should (ladybird-test-sent "create_view"))))
 
 (ert-deftest ladybird-render-test-hint-file-link ()
   ;; A link to a file here shows the file instead of being activated.
