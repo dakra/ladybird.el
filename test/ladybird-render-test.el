@@ -3744,13 +3744,14 @@ CONN is ready it gets a welcome whose server keeps a history."
                                       (funcall (completion-metadata-get
                                                 metadata 'display-sort-function)
                                                '("z" "a"))
-                                      (lookup-key minibuffer-local-completion-map " ")
-                                      (lookup-key minibuffer-local-completion-map "?"))))
+                                      (with-temp-buffer
+                                        (run-hooks 'minibuffer-setup-hook)
+                                        (list (key-binding " ") (key-binding "?"))))))
                    "search words?")))
         (call-interactively #'ladybird-goto-url))
       (should (equal read '("URL: " ("https://b.example/" "https://a.example/") nil nil
                             ladybird-url-history "mock://one" url (" B" nil) ("z" "a")
-                            self-insert-command self-insert-command)))
+                            (self-insert-command self-insert-command))))
       (should (equal (ladybird-test-sent)
                      '(((type . "load") (view . 1) (url . "search words?")))))
       ;; A history that cannot be had leaves the prompt without completions.
@@ -3772,6 +3773,89 @@ CONN is ready it gets a welcome whose server keeps a history."
         (call-interactively #'ladybird-goto-url))
       (should (equal (ladybird-test-sent)
                      '(((type . "load") (view . 1) (url . "y"))))))))
+
+(ert-deftest ladybird-render-test-remove-from-history ()
+  (ladybird-render-test-with-view
+    (setf (alist-get 'features (ladybird--conn-server-info conn))
+          ["history" "history_removal"])
+    (let ((ladybird-url-history (list "https://b.example/" "https://a.example/"))
+          (serve (ladybird-render-test-serve-history
+                  conn [((url . "https://b.example/") (title . "B"))
+                        ((url . "https://a.example/") (title . "A"))
+                        ((url . "https://home.example/") (title . "Home"))]))
+          (removal '((type . "browsing_history_removed")))
+          (removed nil))
+      (cl-letf* (((symbol-function 'accept-process-output)
+                  (lambda (&rest _)
+                    (dolist (request (ladybird-test-sent "remove_browsing_history"))
+                      (setq ladybird-test-sent (delete request ladybird-test-sent))
+                      (push (alist-get 'url request) removed)
+                      (ladybird-test-receive
+                       conn `((request . ,(alist-get 'request request)) ,@removal)))
+                    (funcall serve)))
+                 ((symbol-function 'sit-for) #'ignore)
+                 (typed
+                  (lambda (keys)
+                    (setq removed nil)
+                    (ert-simulate-keys (append (kbd keys) nil)
+                      (ladybird--read-url "URL: " "https://home.example/" conn)))))
+        ;; The prompt goes on without the page.
+        (should (equal (funcall typed "https://b TAB C-c C-d https:// TAB h TAB RET")
+                       "https://home.example/"))
+        (should (equal removed '("https://b.example/")))
+        (should (equal ladybird-url-history '("https://home.example/" "https://a.example/")))
+        ;; A completion interface selects another page for the text typed
+        ;; last before its own command for RET, and the text stays.
+        (let ((selected "https://home.example/"))
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (use-local-map
+                 (define-keymap :parent (current-local-map)
+                   "RET" (lambda ()
+                           (interactive)
+                           (delete-minibuffer-contents)
+                           (insert selected)
+                           (exit-minibuffer))))
+                (add-hook 'pre-command-hook
+                          (lambda ()
+                            (when (and (equal (this-command-keys) "\r")
+                                       (equal (minibuffer-contents) "a.ex"))
+                              (setq selected "https://a.example/")))
+                          nil t))
+            (should (equal (funcall typed "a.ex C-c C-d C-e C-j") "a.ex"))))
+        (should (equal removed '("https://a.example/")))
+        ;; Emacs also forgets the page's URL as it was typed.
+        (setq ladybird-url-history
+              (list "b.example" "https://b.example/#part" "http://b.example"
+                    "https://ada:secret@b.example/"
+                    "https://b.example/other" "b example"))
+        (funcall typed "https://b TAB C-c C-d x RET")
+        (should (equal ladybird-url-history
+                       '("x" "https://b.example/other" "b example")))
+        (setq ladybird-url-history
+              (list "https://home.example/" "https://a.example/"))
+        ;; Without a page of the history nothing is removed: not the default
+        ;; that no text stands for, and not what else was typed.
+        (should (equal (remove "" (ladybird-render-test-messages
+                                    (should (equal (funcall typed "C-c C-d x C-c C-d y RET")
+                                                   "xy"))))
+                       (make-list 2 "No page of the history is selected")))
+        (should-not removed)
+        (should (equal ladybird-url-history
+                       '("xy" "https://home.example/" "https://a.example/")))
+        ;; The prompt also goes on when the server removes nothing.
+        (setq removal '((type . "error") (message . "no luck")))
+        (should (member "no luck"
+                        (ladybird-render-test-messages
+                         (funcall typed "https://a TAB C-c C-d z RET"))))
+        (should (equal removed '("https://a.example/")))
+        (setf (alist-get 'features (ladybird--conn-server-info conn)) ["history"])
+        (should (seq-some (lambda (message)
+                            (string-search "cannot remove a page" message))
+                          (ladybird-render-test-messages
+                           (funcall typed "https://a TAB C-c C-d z RET"))))
+        (should-not removed)
+        (should (member "https://a.example/" ladybird-url-history))))))
 
 (ert-deftest ladybird-render-test-read-url-connects ()
   (ladybird-render-test-with-view

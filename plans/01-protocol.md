@@ -112,7 +112,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio","history_removal"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -125,7 +125,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"content_blocking"`, §6; `"authentication"`, §7; `"shm_ring"`, §4.5; `"audio"`, §2); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"content_blocking"`, §6; `"authentication"`, §7; `"shm_ring"`, §4.5; `"audio"`, §2; `"history_removal"`, §6.5); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1), and `authentication` that it asks its user for a user name and a password (§7); each is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -1002,10 +1002,12 @@ visit and lists them on request.
 | Client → server | Fields | Meaning |
 | --- | --- | --- |
 | `request_browsing_history` | `request`, `limit` | List the pages visited last, at most `limit`, from 1 to 2000 |
+| `remove_browsing_history`, with `"history_removal"` (§2) | `request`, `url` | Remove the page at `url` from the history |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
 | `browsing_history` | `request`, `entries` | The answer: an array of `{url, title}`, the page visited last first |
+| `browsing_history_removed` | `request` | The page is not in the history any more, or was not in it |
 
 ```json
 {"type":"request_browsing_history","request":7,"limit":1000}
@@ -1022,7 +1024,9 @@ Rules:
   first, and its title again when that changes. A window that the server does not show
   (`popup_blocked`, §3.1) records nothing, and neither does a private view (§3). Only
   pages of `http`, `https` and `file` URLs are listed. Clearing the history in
-  `about:settings` of a view clears the server's.
+  `about:settings` of a view clears the server's, and `about:history` lists it and
+  removes single pages and those of a site, but does neither in a private view or in
+  one with an owner (§6.7).
 - A server run with `--disable-sql-database` records nothing and lists nothing. A
   server whose History database cannot be opened or is from a newer Ladybird keeps its
   history in memory until it exits.
@@ -1032,6 +1036,9 @@ Rules:
 - The answer is an `error` without `view` that carries the `request`:
   "request_browsing_history needs a request" without one and
   "request_browsing_history needs a limit from 1 to 2000" without such a `limit`.
+- `remove_browsing_history` is a message for the client alone, not for a control
+  connection (§6.7). Without a `url` that parses, its answer is the `error`
+  "remove_browsing_history needs a url", without `view`.
 
 ### 6.6 Page source
 
@@ -1074,7 +1081,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio","history_removal"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -1760,8 +1767,9 @@ requests with its cookies, but for an image only if it is of the origin of the v
 end the connection.
 
 `create_view`, `request_selection`, `request_source`, `screenshot`, `eval`, `complete`,
-`click`, `fill`, `drag`, `wheel`, `wait_for`, `wait_for_load`, `request_views` and
-`request_browsing_history` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
+`click`, `fill`, `drag`, `wheel`, `wait_for`, `wait_for_load`, `request_views`,
+`request_browsing_history`, `remove_browsing_history`, `toggle_force_dark` and
+`toggle_content_blocking` take a `request`, an integer the client chooses. Each that has one is answered once, with its result or with an
 `error`, and the answer carries the `request`. The answers of a view that closes come
 before its `view_closed`. A connection that ends takes the answers still to come with it:
 the next client gets none of them.

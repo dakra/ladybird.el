@@ -68,8 +68,8 @@ Usage: python3 -I tools/mock-server.py [OPTIONS]
                       fields that a click and a hover have with it
   --no-downloads      leave "downloads" and the downloads out of the
                       welcome and refuse downloads with an error
-  --no-history        leave "history" out of the welcome's features and
-                      ignore request_browsing_history
+  --no-history        leave "history" and "history_removal" out of the
+                      welcome's features and ignore their messages
   --no-source         leave "source" out of the welcome's features and
                       ignore request_source
   --no-own-views      leave "control_own_views" out of the welcome's features
@@ -213,7 +213,7 @@ load, so no message waits for one.
 Browsing history (protocol section 6.5): a page that finishes loading,
 other than about:blank, is recorded under its URL without the fragment,
 with its title, and request_browsing_history lists the pages recorded,
-the one recorded last first.
+the one recorded last first.  remove_browsing_history removes one.
 """
 
 import argparse
@@ -882,7 +882,8 @@ class Server:
                                              ("content_blocking", False),
                                              ("authentication", False),
                                              ("shm_ring", not self.args.shm),
-                                             ("audio", False))
+                                             ("audio", False),
+                                             ("history_removal", self.args.no_history))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1446,6 +1447,16 @@ class Server:
             self.tell({"type": "browsing_history", **request,
                        "entries": [{"url": url, "title": title}
                                    for url, title in self.history[:limit]]})
+
+    def on_remove_browsing_history(self, _client, m):
+        if self.args.no_history:
+            return
+        url = m.get("url")
+        if not isinstance(url, str) or not urllib.parse.urlsplit(url).scheme:
+            self.tell({"type": "error", **self.request_of(m), "message": "remove_browsing_history needs a url"})
+            return
+        self.history = [entry for entry in self.history if entry[0] != url.partition("#")[0]]
+        self.tell({"type": "browsing_history_removed", **self.request_of(m)})
 
     def navigate(self, view, url):
         if url.startswith("mock://") and url[len("mock://"):].partition("/")[0] in DOWNLOAD_KINDS:
@@ -3256,7 +3267,7 @@ def selftest_hints(serve, hello):
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
                                    "control_media_features", "color_scheme", "force_dark", "content_blocking",
-                                   "authentication", "audio"]
+                                   "authentication", "audio", "history_removal"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3689,6 +3700,12 @@ def selftest_history(serve, hello):
     assert error == {"type": "error", "request": 3,
                      "message": "request_browsing_history needs a limit from 1 to 2000"}, error
     assert history(limit=1) == {"type": "error", "message": "request_browsing_history needs a request"}
+    client.send({"type": "remove_browsing_history", "request": 4, "url": "mock://one#b"})
+    assert next_of(client, "browsing_history_removed") == {"type": "browsing_history_removed", "request": 4}
+    assert [entry["url"] for entry in history(request=5, limit=10)["entries"]] == ["mock://two"]
+    client.send({"type": "remove_browsing_history", "request": 6, "url": "two"})
+    assert next_of(client, "error") == {"type": "error", "request": 6,
+                                        "message": "remove_browsing_history needs a url"}
     client.sock.close()
     thread.join(5)
 

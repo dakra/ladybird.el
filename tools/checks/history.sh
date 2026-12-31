@@ -1,6 +1,6 @@
 #!/bin/bash
 # Browsing history (protocol section 6.5) on the check's new profile, then on another server of that profile, then on
-# a server without a profile database.
+# a server without a profile database, then removing pages from it.
 set -u
 . "$(dirname "$0")/common.sh"
 
@@ -25,5 +25,8 @@ find "$XDG_DATA_HOME" -name History.db | grep -q . || fail "no History.db in $XD
 
 "${CLIENT[@]}" --server "$SERVER --disable-sql-database" --timeout 15 --url "$(page text.html)" \
     --script "$WORK/history-off.txt" || fail "history-off script"
+
+start_socket_server "$WORK/p.sock" --profile page
+python3 -I "$CHECKS_DIR/history-page.py" "$WORK/p.sock" || fail "history-page"
 
 echo "history: ok"

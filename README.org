@@ -401,7 +401,8 @@ you'd have to scroll to.  [[https://github.com/oantolin/embark][Embark]] can act
 page, =g= loads the URL in the current one.  Leave the input empty for =ladybird-home-url= in
 =M-x ladybird=.  In =g=, =M-n= inserts the current URL so you can edit it.
 
-To clear the history, open =about:settings= in a page.  You can't remove single entries yet.
+=C-c C-d= in the prompt removes the selected page from the history.  =about:history= shows all of it,
+and can remove every page of a site.  To clear the history, open =about:settings=.
 
 ** Searching
 :properties:

@@ -8,13 +8,12 @@ import http.server
 import json
 import os
 import pathlib
-import socket
 import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import ladybird_protocol as proto  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from checkclient import Client, proto  # noqa: E402
 
 path, config = sys.argv[1:]
 
@@ -48,55 +47,7 @@ port = server.server_address[1]
 site, other_site = f"http://127.0.0.1:{port}/", f"http://localhost:{port}/"
 
 
-class Client:
-    def __init__(self):
-        self.reader, self.messages, self.requests = proto.RecordReader(), [], 0
-        self.socket = socket.socket(socket.AF_UNIX)
-        self.socket.connect(path)
-        self.socket.settimeout(0.05)
-        self.send(type="hello", protocol=proto.PROTOCOL_VERSION)
-        self.features = self.waits_for("welcome")["features"]
-
-    def send(self, **message):
-        self.socket.sendall(proto.encode_control(message))
-
-    def hear(self):
-        try:
-            data = self.socket.recv(1 << 20)
-        except TimeoutError:
-            return
-        assert data, "the server closed the connection"
-        for kind, payload in self.reader.feed(data):
-            if kind == proto.KIND_FRAME:
-                header, _pixels = proto.FrameHeader.parse(payload)
-                self.send(type="frame_ack", view=header.view, seq=header.seq)
-            else:
-                self.messages.append(json.loads(payload))
-
-    def waits_for(self, kind, **fields):
-        """Return the first message of KIND with FIELDS and forget it."""
-        deadline = time.monotonic() + 15
-        while True:
-            for message in self.messages:
-                if message["type"] == kind and all(message.get(name) == value for name, value in fields.items()):
-                    self.messages.remove(message)
-                    return message
-            assert time.monotonic() < deadline, (kind, fields, self.messages[-5:])
-            self.hear()
-
-    def ask(self, kind, answer, **fields):
-        self.requests += 1
-        self.send(type=kind, request=self.requests, **fields)
-        return self.waits_for(answer, request=self.requests)
-
-    def value(self, source, view):
-        return self.ask("eval", "eval_result", view=view, source=source)["value"]
-
-    def open(self, url, **fields):
-        view = self.ask("create_view", "view_created", url=url, width=300, height=200, dpr=1, **fields)["view"]
-        self.waits_for("load_finished", view=view, url=url)
-        return view
-
+class AdClient(Client):
     def shows_ads(self, url, view):
         """Load URL and return whether its script ran and whether its banner shows."""
         self.messages = [message for message in self.messages if message["type"] != "load_finished"]
@@ -112,7 +63,7 @@ class Client:
         return self.ask("toggle_content_blocking", "error", **fields)["message"]
 
 
-client = Client()
+client = AdClient(path)
 assert "content_blocking" in client.features, client.features
 page = client.open(site)
 if config == "--disabled":

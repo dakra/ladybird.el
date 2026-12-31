@@ -1,6 +1,6 @@
 {
   "name": "live-navigation",
-  "comment": "Moving between pages: a clicked link, C-c C-l with a URL, back and forward with their limits, reload with and without the cache, zoom, and stopping a page that is slow to arrive.",
+  "comment": "Moving between pages: a clicked link, C-c C-l with a URL, back and forward with their limits, a page removed from the history, reload with and without the cache, zoom, and stopping a page that is slow to arrive.",
   "params": {"server": "stdio"},
   "variants": {"stdio": {"server": "stdio"}, "socket": {"server": "socket"}, "ssh": {"server": "ssh"}, "forward": {"server": "forward"}},
   "defaults": {"timeout": 20},
@@ -47,6 +47,19 @@
     {"eval": "(with-selected-window (active-minibuffer-window) (insert (ladybird-live-url \"find.html\")))"},
     {"keys": "RET", "delivery": "events"},
     {"wait": "until", "pred": "(ladybird-live-page-p \"find\")"},
+
+    {"group": "removal", "comment": "C-c C-d in the prompt removes a page from the history and leaves the prompt open; about:history lists what is left"},
+    {"keys": "C-c C-l", "delivery": "events"},
+    {"wait": "prompt"},
+    {"eval": "(with-selected-window (active-minibuffer-window) (insert (ladybird-live-url \"second.html\")))"},
+    {"keys": "C-c C-d", "delivery": "events"},
+    {"wait": "until", "pred": "(and (active-minibuffer-window) (not (member (ladybird-live-url \"second.html\") (all-completions \"\" minibuffer-completion-table))))"},
+    {"assert": {"eval": "(member (ladybird-live-url \"index.html\") (all-completions \"\" minibuffer-completion-table))"}},
+    {"assert": {"eval": "(equal (with-selected-window (active-minibuffer-window) (minibuffer-contents)) \"\")"}},
+    {"eval": "(with-selected-window (active-minibuffer-window) (insert \"about:history\"))"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-in-page (string-search (ladybird-live-url \"index.html\") (ladybird-eval-sync \"document.body.innerHTML\")))"},
+    {"assert": {"eval": "(not (ladybird-live-in-page (string-search (ladybird-live-url \"second.html\") (ladybird-eval-sync \"document.body.innerHTML\"))))"}},
 
     {"group": "zoom", "comment": "C-x C-+, C-x C-- and C-x C-0 change the zoom the page sees, and + - 0 go on after them"},
     {"eval": "(ladybird-live-load \"index.html\")"},

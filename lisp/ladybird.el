@@ -2755,11 +2755,12 @@ private too.  URL and HOST are as for `ladybird'."
                 (if (consp host) host (ladybird--host host))
                 t))
 
-(defvar-keymap ladybird--url-completion-map
-  :doc "Keys of the URL prompt over `minibuffer-local-completion-map'.
+(defvar-keymap ladybird-url-prompt-map
+  :doc "Keys of the URL prompt over those of the completion interface.
 Text to search for has spaces and question marks."
   "SPC" #'self-insert-command
-  "?" #'self-insert-command)
+  "?" #'self-insert-command
+  "C-c C-d" #'ladybird-remove-from-history)
 
 (defconst ladybird--history-limit 1000
   "The number of pages of the browsing history that a URL prompt offers.")
@@ -2786,34 +2787,103 @@ or its server keeps no history; a failure is reported in the echo area."
                       (error-message-string err))
              nil))))
 
+(defun ladybird--remove-from-history (conn url)
+  "Remove the page at URL from the history of CONN's server and of Emacs.
+The one of Emacs may have the URL as it was typed: without the scheme or
+the last slash, or with a user name, a password or a fragment."
+  (unless (ladybird--feature-p conn "history_removal")
+    (user-error "The server on %s cannot remove a page from its history"
+                (ladybird--conn-name conn)))
+  (ladybird--wait
+   (lambda (callback)
+     (ladybird--request
+      conn "remove_browsing_history" `((url . ,url))
+      (lambda (msg)
+        (funcall callback t (and (equal (alist-get 'type msg) "error")
+                                 (alist-get 'message msg))))))
+   5 conn)
+  (let* ((bare (lambda (text)
+                 (replace-regexp-in-string
+                  "\\`https?://\\(?:[^/?#@]*@\\)?\\|/?\\(?:#.*\\)?\\'" "" text)))
+         (page (funcall bare url)))
+    (setq ladybird-url-history
+          (seq-remove (lambda (text) (equal (funcall bare text) page))
+                      ladybird-url-history))))
+
+(defvar ladybird--url-to-remove nil
+  "What `ladybird-remove-from-history' ended the URL prompt with, or nil.
+This is a cons of the text typed there and the URL selected.")
+
+(defun ladybird-remove-from-history ()
+  "Remove the page selected in a URL prompt from the server's history.
+The prompt goes on without it."
+  (declare (completion ignore))
+  (interactive)
+  (let ((text (minibuffer-contents-no-properties)))
+    ;; The completion interface knows which page is selected, and inserts
+    ;; its URL as it exits.
+    (add-hook 'minibuffer-exit-hook
+              (lambda ()
+                (setq ladybird--url-to-remove
+                      (cons text (minibuffer-contents-no-properties))))
+              nil t)
+    (setq history-add-new-input nil)
+    ;; As a command of its own, RET acts on the text typed last, which the
+    ;; completion interface may not have looked at yet.
+    (push '(no-record . ?\r) unread-command-events)))
+
 (defun ladybird--read-url (prompt &optional default conn)
   "Read a URL in the minibuffer with PROMPT and return it.
 Empty input gives DEFAULT, which
 \\<minibuffer-local-map>\\[next-history-element] inserts.  The
 completions are the pages that CONN's server visited last, the one
-visited last first, with their titles beside them."
+visited last first, with their titles beside them.
+\\<ladybird-url-prompt-map>\\[ladybird-remove-from-history] removes one \
+from the history."
   (let* ((pages (and conn (ladybird--browsing-history conn)))
-         (titles (make-hash-table :test #'equal)))
+         (titles (make-hash-table :test #'equal))
+         (table (lambda (string predicate action)
+                  (if (eq action 'metadata)
+                      `(metadata (category . url)
+                                 (annotation-function
+                                  . ,(lambda (url)
+                                       (when-let* ((title (gethash url titles)))
+                                         (concat " " (propertize
+                                                      title 'face
+                                                      'completions-annotations)))))
+                                 (display-sort-function . identity)
+                                 (cycle-sort-function . identity))
+                    (complete-with-action action pages string predicate))))
+         (read (lambda (text)
+                 (let ((history-add-new-input history-add-new-input))
+                   (setq ladybird--url-to-remove nil)
+                   (minibuffer-with-setup-hook
+                       (:append (lambda ()
+                                  (use-local-map
+                                   (make-composed-keymap ladybird-url-prompt-map
+                                                         (current-local-map)))))
+                     (completing-read prompt table nil nil text
+                                      'ladybird-url-history default)))))
+         (ladybird--url-to-remove nil)
+         (answer nil))
     (pcase-dolist (`(,url . ,title) pages)
       (when title
         (puthash url title titles)))
-    (let ((minibuffer-local-completion-map
-           (make-composed-keymap ladybird--url-completion-map
-                                 minibuffer-local-completion-map)))
-      (completing-read
-       prompt
-       (lambda (string predicate action)
-         (if (eq action 'metadata)
-             `(metadata (category . url)
-                        (annotation-function
-                         . ,(lambda (url)
-                              (when-let* ((title (gethash url titles)))
-                                (concat " " (propertize title 'face
-                                                        'completions-annotations)))))
-                        (display-sort-function . identity)
-                        (cycle-sort-function . identity))
-           (complete-with-action action pages string predicate)))
-       nil nil nil 'ladybird-url-history default))))
+    (setq answer (funcall read nil))
+    (while ladybird--url-to-remove
+      (pcase-let ((`(,text . ,url) ladybird--url-to-remove))
+        (condition-case err
+            (progn
+              (unless (assoc url pages)
+                (user-error "No page of the history is selected"))
+              (ladybird--remove-from-history conn url)
+              (setq pages (assoc-delete-all url pages))
+              (when (equal text url)
+                (setq text nil)))
+          (error (message "%s" (error-message-string err))
+                 (sit-for 1)))
+        (setq answer (funcall read text))))
+    answer))
 
 (defun ladybird--read-url-on (host prompt default)
   "Read a URL with PROMPT and DEFAULT as `ladybird--read-url' does.
