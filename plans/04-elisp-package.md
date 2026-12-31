@@ -66,7 +66,7 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-autostart-server` | `ask` | When the local server would be `ladybird-program` over stdio because nothing accepts connections on the default socket and no connection to the local server is open: `t` runs `ladybird-start-server`, `ask` asks with `y-or-n-p`, `nil` (or no, or `ask` in batch Emacs) keeps stdio and says once per connection that its pages end with Emacs. Not consulted for hosts of `ladybird-hosts` or for a redial. |
 | `ladybird-ssh-program` | `"ssh"` | with `-T` added, and `-W PATH` for a socket on another machine. |
 | `ladybird-home-url` | `"about:blank"` | URL of `ladybird` without argument. |
-| `ladybird-device-pixel-ratio` | `1.0` on NS, else `nil` | `nil` = `(frame-scale-factor)`; a number overrides (1.0 renders in logical pixels, no `:scale` in the spec). On NS `nil` needs an Emacs with the canvas transform patch (03 §7). |
+| `ladybird-device-pixel-ratio` | `1.0` on NS without `gpu-canvas-set-source`, else `nil` | `nil` = `(frame-scale-factor)`; a number overrides (1.0 renders in logical pixels, no `:scale` in the spec). On NS `nil` needs an Emacs with the canvas transform patch (03 §7). |
 | `ladybird-resize-delay` | `0.05` | Seconds the viewport resize is debounced. |
 | `ladybird-hover-interval` | `0.016` | Minimum seconds between `mouse move` messages. |
 | `ladybird-track-hover` | `t` | Send mouse moves without a button held (needs `track-mouse`). |

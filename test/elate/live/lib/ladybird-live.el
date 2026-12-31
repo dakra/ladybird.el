@@ -76,7 +76,8 @@
 (require 'ladybird)
 
 ;; The scenarios type into the page unless they turn command mode on.
-(setq ladybird-initial-mode 'page)
+(setq ladybird-initial-mode 'page
+      ladybird-device-pixel-ratio 1.0)
 
 (unless (ladybird-load-module)
   (error "The native module does not load; run `make build'"))

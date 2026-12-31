@@ -5,7 +5,7 @@
 ;; Author: Daniel Kraus <daniel@kraus.my>
 ;; URL: https://github.com/dakra/ladybird.el
 ;; Version: 0.4.0
-;; Package-Requires: ((emacs "32.1"))
+;; Package-Requires: ((emacs "32.0.50"))
 ;; Keywords: comm, hypermedia
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -102,17 +102,17 @@ server as `ladybird-install' does, also with t; with nil they do not."
                  (const :tag "Never" nil))
   :group 'ladybird)
 
-(defcustom ladybird-device-pixel-ratio (if (featurep 'ns) 1.0 nil)
+(defcustom ladybird-device-pixel-ratio
+  (if (and (featurep 'ns) (not (fboundp 'gpu-canvas-set-source))) 1.0 nil)
   "Device pixels the server renders per Emacs pixel.
 With nil this is the frame's scale factor (`frame-scale-factor'): the
 page is rendered at the display's resolution and the canvas is shown
 scaled down by that factor.  A number sets the ratio; with 1.0 the
 canvas is shown unscaled.
 
-On macOS Emacs draws a canvas unscaled, which shows only a part of a
-page rendered at a higher ratio, so the default there is 1.0.  Set
-this to nil on an Emacs whose NS port applies the image transform to
-canvases."
+On macOS GNU Emacs draws a canvas unscaled, which shows only a part of
+a page rendered at a higher ratio, so the default there is 1.0.  In
+dmacs, which scales it, and on other systems the default is nil."
   :type '(choice (const :tag "The frame's scale factor" nil)
                  (number :tag "Ratio"))
   :group 'ladybird)
@@ -2863,6 +2863,7 @@ with Emacs."
              (not (ladybird--conn-in-use-p conn)))
         (ladybird--disconnect conn))))))
 
+;;;###autoload
 (defun ladybird-connect (&optional host)
   "Connect to HOST without opening a page.
 Every page open on the server gets a buffer, also on a connection that
