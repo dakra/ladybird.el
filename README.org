@@ -251,6 +251,7 @@ If you'd rather start in page mode, set =ladybird-initial-mode= to =page=.
 | =w=                                   | copy the URL                                   |
 | =D=                                   | [[#dark][force dark mode]] on or off; with =C-u= for this site |
 | =B=                                   | [[#blocking][ad blocking]] on or off for this site; with =C-u= for all sites |
+| =m=                                   | [[#sound][mute the page]], or let it play again |
 | =S=                                   | take a [[#screenshots][screenshot]]            |
 | =v=                                   | view the source                                |
 | =a=, =d=                              | [[#detach][attach, detach]]                    |
@@ -561,6 +562,12 @@ picture.
 
 Sound plays when the server runs on this machine, also while the page is in no window.  A server
 on another machine stays silent, and so does every page while no Emacs is connected.
+
+=m= mutes a page.  The header line shows which page plays or is muted, and so does the list of pages
+(=C-c C-s=), in case the sound comes from one that you don't see.
+
+Your screen stays on while you watch a video with sound, and your machine awake while a page plays
+sound.
 
 The server for Linux can't play H.264 and AAC yet.
 

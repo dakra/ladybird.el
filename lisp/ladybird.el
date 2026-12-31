@@ -1343,6 +1343,11 @@ connection is being dialled again is closed when it is back."
     ((or 'dialing 'hello) " [connecting]")
     (_ " [disconnected]")))
 
+(defun ladybird--sound (state)
+  "Return the word for the sound of the page with STATE, an alist, or nil."
+  (cond ((alist-get 'muted state) "muted")
+        ((alist-get 'audible state) "playing")))
+
 (defun ladybird--url-origin (url)
   "Return the start of URL that names its scheme and host."
   (cond ((string-match "\\`[[:alpha:]][[:alnum:]+.-]*://[^/?#]*" url)
@@ -1372,7 +1377,9 @@ there is room for it, and the page's title in the room that is left."
          (icon (if ladybird--favicon
                    (concat " " (propertize " " 'display ladybird--favicon) " ")
                  " "))
-         (tags (concat (and (alist-get 'loading ladybird--state) " [loading]")
+         (sound (ladybird--sound ladybird--state))
+         (tags (concat (and sound (format " [%s]" sound))
+                       (and (alist-get 'loading ladybird--state) " [loading]")
                        (ladybird--conn-tag)))
          ;; The icon is about two columns wide.
          (room (max 0 (- (window-width) (string-width icon) (string-width tags)
@@ -2102,6 +2109,7 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "0" #'ladybird-zoom-reset)
     (define-key map "D" #'ladybird-toggle-force-dark)
     (define-key map "B" #'ladybird-toggle-content-blocking)
+    (define-key map "m" #'ladybird-toggle-mute)
     (define-key map "w" #'ladybird-copy-url)
     (define-key map "c" #'ladybird-new-buffer)
     (define-key map "u" #'ladybird-reopen)
@@ -3061,6 +3069,15 @@ order of PAGES.  TAKEN is an alist of strings that are in use already."
   "Return the connection of PAGE, a value of `ladybird--page-candidates'."
   (if (bufferp page) (buffer-local-value 'ladybird--conn page) (car page)))
 
+(defun ladybird--page-sound (page)
+  "Return an annotation that says whether PAGE plays or is muted, or nil.
+PAGE is a value of `ladybird--page-candidates'."
+  (when-let* ((sound (ladybird--sound
+                      (if (bufferp page)
+                          (buffer-local-value 'ladybird--state page)
+                        (cdr (assq (cdr page) (ladybird--conn-kept (car page))))))))
+    (format "  [%s]" sound)))
+
 (defun ladybird--opener-name (page)
   "Return the name of the open page that opened PAGE, or nil.
 PAGE is a value of `ladybird--page-candidates'."
@@ -3120,10 +3137,10 @@ The pages of every server are offered, also those of a connected server
 without a buffer here: of buffers killed with `ladybird-keep-view-on-kill'
 or detached alone with `ladybird-detach', those `ladybird-attach' gave
 none and those another program opened.  Such a page gets a buffer.  A
-page that a program or a page opened is annotated with that, and with
-several servers each page with its host.  Any part of a title or URL
-completes, in the completion category `ladybird-page'.  The page chosen
-enters no history."
+page that a program or a page opened is annotated with that, one that
+plays sound or is muted with that, and with several servers each page
+with its host.  Any part of a title or URL completes, in the completion
+category `ladybird-page'.  The page chosen enters no history."
   (interactive
    (let* ((candidates (or (ladybird--page-candidates)
                           (user-error "No page is open")))
@@ -3132,13 +3149,16 @@ enters no history."
                           candidates)))
           (annotate
            (and (or (cdr hosts)
-                    (seq-some (lambda (candidate) (ladybird--opened-by (cdr candidate)))
+                    (seq-some (lambda (candidate)
+                                (or (ladybird--page-sound (cdr candidate))
+                                    (ladybird--opened-by (cdr candidate))))
                               candidates))
                 (lambda (name)
                   (when-let* ((page (cdr (assoc name candidates))))
                     (concat (and (cdr hosts)
                                  (format "  [%s]" (ladybird--conn-name
                                                    (ladybird--page-conn page))))
+                            (ladybird--page-sound page)
                             (ladybird--opened-by page)))))))
      (ladybird--read-args t
        (list (ladybird--read-page "Page: " candidates annotate)))))
@@ -3515,6 +3535,19 @@ no longer at URL is not reloaded."
                          "; no filters are loaded yet, see about:settings#blocking")))))
     (when (and .filters (if all-sites .site .all) (equal url (ladybird--url)))
       (ladybird--send-view "reload" '(bypass_cache . :false)))))
+
+(defun ladybird-toggle-mute ()
+  "Mute the page, or let it be heard again.
+It stays muted when it goes to another URL.  The header line says
+whether a page is muted or plays sound."
+  (interactive nil ladybird-mode)
+  (ladybird--check-view)
+  (unless (ladybird--feature-p ladybird--conn "mute")
+    (user-error "The server on %s cannot mute a page"
+                (ladybird--conn-name ladybird--conn)))
+  (let ((mute (not (alist-get 'muted ladybird--state))))
+    (ladybird--send-view "set_muted" `(muted . ,(ladybird--bool mute)))
+    (message "ladybird: %s" (if mute "page muted" "page no longer muted"))))
 
 (defun ladybird-copy-url ()
   "Copy the page's URL to the kill ring."

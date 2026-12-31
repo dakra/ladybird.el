@@ -1,0 +1,41 @@
+{
+  "name": "live-sound",
+  "comment": "m mutes a page, also one that goes on to another URL, and the header line and C-c C-s say which page plays and which is muted.",
+  "params": {"server": "stdio"},
+  "variants": {"stdio": {"server": "stdio"}, "socket": {"server": "socket"}},
+  "defaults": {"timeout": 20},
+  "session": {"ui": "gui", "size": "100x35", "eval_file": ["../lib/ladybird-live.el"]},
+  "steps": [
+    {"group": "setup"},
+    {"eval": "(progn (ladybird-live-start \"{{server}}\" \"index.html\") t)", "timeout": 120},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"index\")", "timeout": 60},
+    {"assert": {"eval": "(not (string-match-p \"\\\\[playing\\\\]\\\\|\\\\[muted\\\\]\" (ladybird-live-header)))"}},
+
+    {"group": "playing", "comment": "a tone that is hardly heard, once the user has clicked in the page"},
+    {"eval": "(ladybird-live-in-page (ladybird-eval-sync \"document.body.innerHTML = '<button>Play</button>'; document.querySelector('button').onclick = () => { const audio = new AudioContext(), tone = audio.createOscillator(), quiet = audio.createGain(); quiet.gain.value = 0.002; tone.connect(quiet).connect(audio.destination); tone.start(); }; 0\"))"},
+    {"eval": "(progn (ladybird-live-in-page (ladybird-click \"button\")) t)"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\[playing\\\\]\" (ladybird-live-header))"},
+    {"assert": {"eval": "(equal (mapcar (lambda (page) (ladybird--page-sound (cdr page))) (ladybird--page-candidates)) (list \"  [playing]\"))"}},
+
+    {"group": "muted"},
+    {"keys": "C-c C-e", "delivery": "events"},
+    {"keys": "m", "delivery": "events"},
+    {"wait": "until", "pred": "(string-match-p \"\\\\[muted\\\\]\" (ladybird-live-header))"},
+    {"assert": {"eval": "(ladybird-live-messages-p \"ladybird: page muted$\")"}},
+    {"assert": {"eval": "(ladybird-live-state (quote audible))"}, "comment": "the page goes on playing"},
+    {"eval": "(progn (ladybird-live-load \"second.html\") t)"},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"second\")"},
+    {"wait": "until", "pred": "(not (ladybird-live-state (quote audible)))"},
+    {"assert": {"eval": "(string-match-p \"\\\\[muted\\\\]\" (ladybird-live-header))"}},
+    {"keys": "m", "delivery": "events"},
+    {"wait": "until", "pred": "(not (string-match-p \"\\\\[muted\\\\]\" (ladybird-live-header)))"},
+    {"assert": {"eval": "(ladybird-live-messages-p \"ladybird: page no longer muted$\")"}},
+
+    {"group": "health", "comment": "every frame was acknowledged and none dropped"},
+    {"eval": "(progn (sleep-for 0.5) t)"},
+    {"assert": {"eval": "(ladybird-live-healthy-p)"}},
+
+    {"group": "cleanup"},
+    {"eval": "(ladybird-live-cleanup)", "timeout": 60}
+  ]
+}

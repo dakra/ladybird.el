@@ -214,6 +214,9 @@ Browsing history (protocol section 6.5): a page that finishes loading,
 other than about:blank, is recorded under its URL without the fragment,
 with its title, and request_browsing_history lists the pages recorded,
 the one recorded last first.  remove_browsing_history removes one.
+
+Sound (protocol section 6): a page with the word sound in its URL plays
+sound.
 """
 
 import argparse
@@ -352,6 +355,7 @@ class View:
         self.pickers = []
         # The id of the question for a user name and a password that is open, or None.
         self.login = None
+        self.muted = False
         self.asked = set()
         self.seq = 0
         self.in_flight = None
@@ -461,7 +465,9 @@ class View:
                 "title": self.title, "loading": self.loading,
                 "can_go_back": self.can_go_back,
                 "can_go_forward": self.can_go_forward, "zoom": self.zoom,
-                **({"covered": True} if self.login else {})}
+                **({"covered": True} if self.login else {}),
+                **({"audible": True} if "sound" in self.url else {}),
+                **({"muted": True} if self.muted else {})}
 
     def describe(self):
         return {"view": self.id, "url": self.url, "title": self.title,
@@ -487,6 +493,7 @@ class Client:
         self.encoding = "raw"
         self.shm = False
         self.shm_ring = False
+        self.audio = False
         self.viewport = (800, 600, 1.0)
         self.popups = False
         self.authentication = False
@@ -883,7 +890,8 @@ class Server:
                                              ("authentication", False),
                                              ("shm_ring", not self.args.shm),
                                              ("audio", False),
-                                             ("history_removal", self.args.no_history))
+                                             ("history_removal", self.args.no_history),
+                                             ("mute", False))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1403,7 +1411,10 @@ class Server:
         self.after(1 / self.args.fps, self.tick)
 
     def send_state(self, view):
-        self.tell(view.state())
+        state = view.state()
+        if not (self.client and self.client.audio):
+            state.pop("audible", None)
+        self.tell(state)
 
     def request_id(self):
         self.next_id += 1
@@ -1851,6 +1862,7 @@ class Server:
             client.encoding = "zstd"
         client.shm = bool(self.args.shm and m.get("shm"))
         client.shm_ring = bool(client.shm and m.get("shm_ring"))
+        client.audio = m.get("audio") is True
         client.popups = m.get("popups") is True
         client.authentication = m.get("authentication") is True
         client.ready = True
@@ -2183,6 +2195,12 @@ class Server:
             excepted ^= {host}
         self.tell({"type": "content_blocking", "view": view.id, **self.request_of(m), "all": self.content_blocking,
                    **({"site": host not in excepted} if host else {}), "host": host, "filters": True})
+
+    def on_set_muted(self, _client, m):
+        view = self.view_of(m)
+        if view:
+            view.muted = m.get("muted") is not False
+            self.send_state(view)
 
     def on_zoom(self, _client, m):
         view = self.view_of(m)
@@ -3267,7 +3285,7 @@ def selftest_hints(serve, hello):
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
                                    "control_media_features", "color_scheme", "force_dark", "content_blocking",
-                                   "authentication", "audio", "history_removal"]
+                                   "authentication", "audio", "history_removal", "mute"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3418,7 +3436,7 @@ def selftest_hints(serve, hello):
     client.send(hello)
     welcome = client.expect("welcome")
     assert welcome["features"] == ["private_views", "color_scheme", "force_dark", "content_blocking",
-                                   "authentication", "audio"], welcome
+                                   "authentication", "audio", "mute"], welcome
     assert "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")
@@ -3433,7 +3451,7 @@ def selftest_hints(serve, hello):
 def selftest_eval(serve, hello):
     client, thread = serve("--views", "1", "--max-views", "2")
     client.loads = True
-    client.send({**hello, "authentication": True})
+    client.send({**hello, "authentication": True, "audio": True})
     view = client.expect("welcome")["views"][0]["view"]
     client.control("state")
 
@@ -3519,6 +3537,18 @@ def selftest_eval(serve, hello):
     client.send({"type": "stop", "view": view})
     client.control("state")
     client.quiet()
+
+    # A muted page stays so when it goes to another one.
+    for message, sound in (({"type": "load", "url": "mock://sound"}, {"audible": True}),
+                           ({"type": "set_muted", "muted": True}, {"audible": True, "muted": True}),
+                           ({"type": "load", "url": "mock://two"}, {"muted": True}),
+                           ({"type": "set_muted", "muted": False}, {})):
+        client.send({**message, "view": view})
+        state = client.control("state")
+        if message["type"] == "load":
+            state = client.control("state")
+            client.control("load_finished")
+        assert {key: state[key] for key in ("audible", "muted") if key in state} == sound, state
 
     # The scheme of the client has an answer only when it is none.
     client.send({"type": "set_color_scheme", "color_scheme": "dark"})

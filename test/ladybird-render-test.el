@@ -416,6 +416,33 @@ the canvas."
     (should (string-match-p " \\[reconnecting in [01]s\\]\\'"
                             (ladybird--header-line)))))
 
+(ert-deftest ladybird-render-test-mute ()
+  (ladybird-render-test-with-view
+    (should-error (ladybird-toggle-mute) :type 'user-error)
+    (should-not (ladybird-test-sent))
+    (setf (alist-get 'features (ladybird--conn-server-info conn)) ["mute"])
+    (ladybird-command-mode 1)
+    (should (eq (key-binding "m") #'ladybird-toggle-mute))
+    (let ((header (lambda (&rest fields)
+                    (ladybird-test-receive
+                     conn (apply #'ladybird-render-test-state fields))
+                    (substring-no-properties (ladybird--header-line))))
+          (name "One  mock://one"))
+      (should (equal (funcall header '(audible . t)) " mock://one — One [playing]"))
+      (should (equal (ladybird-render-test-annotation name) "  [playing]"))
+      (should (equal (ladybird-render-test-messages (ladybird-toggle-mute))
+                     '("ladybird: page muted")))
+      ;; Muted is what the page is, also while it plays or loads.
+      (should (equal (funcall header '(audible . t) '(muted . t) '(loading . t))
+                     " mock://one — One [muted] [loading]"))
+      (should (equal (ladybird-render-test-annotation name) "  [muted]"))
+      (should (equal (ladybird-render-test-messages (ladybird-toggle-mute))
+                     '("ladybird: page no longer muted")))
+      (should (equal (ladybird-test-sent "set_muted")
+                     '(((type . "set_muted") (view . 1) (muted . t))
+                       ((type . "set_muted") (view . 1) (muted . nil)))))
+      (should (equal (funcall header) " mock://one — One")))))
+
 (ert-deftest ladybird-render-test-welcome-views ()
   (ladybird-render-test-with-view
     (ladybird-test-receive conn (ladybird-test-frame 1 1 4 3 nil 1 t))
