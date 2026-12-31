@@ -5,7 +5,7 @@ sleep 0.5
 sleep 0.2
 echo eval is waiting
 expect error request=1 message~=crashed timeout=20
-expect error request=3 message~=crashed
+expect error request=3 "message~=cannot take a screenshot"
 expect crashed
 sleep 1
 {"type":"request_selection","request":4}

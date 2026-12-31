@@ -1684,7 +1684,7 @@ the answer, as Ladybird's dialogs do. Device pixels for `x`, `y`.
 
 | Server → client | Fields | Client → server |
 | --- | --- | --- |
-| `dialog` | `view`, `id`, `kind`: `"alert"`, `"confirm"`, `"prompt"`, `"beforeunload"`, `message`, `default`, `origin` | `dialog_closed` `{view, id, accepted, text}` |
+| `dialog` | `view`, `id`, `kind`: `"alert"`, `"confirm"`, `"prompt"`, `"beforeunload"`, `message`, `default`, `origin` (of the document that asks, which can be in a frame) | `dialog_closed` `{view, id, accepted, text}` |
 | `dialog_update` | `view`, `id`, `default` | The default text of an open prompt changed; the client may ignore it |
 | `select` | `view`, `id`, `x`, `y`, `min_width` (device px), `items`: `[{id,label,selected,disabled,group}]` or `{separator:true}` | `select_closed` `{view, id, item}` (item id or null) |
 | `file_picker` | `view`, `id`, `multiple`, `accept`, `directory` (hint, may be null) | `file_picker_closed` `{view, id, paths}` with paths on the server's machine; `[]` cancels. Uploading a local file first is v2 |

@@ -171,6 +171,15 @@ assert colour["current"] == "#ff0000", colour
 done("color_picker_closed", id=colour["id"], color="#00ff80")
 assert value("document.getElementById('tint').value") == "#00ff80"
 
+# One that the page takes back is over: the input is no colour input any more.
+opened("#tint", "color_picker")
+value("document.getElementById('tint').type = 'text'")
+deadline = time.monotonic() + 5
+while listed() and time.monotonic() < deadline:
+    time.sleep(0.05)
+assert listed() == []
+value("document.getElementById('tint').type = 'color'")
+
 # fill gives an input whose value a user picks that value, with the events of the choice and without a picker.
 value("heard.splice(0)")
 for selector, text, taken in (("#day", "2026-12-18", "2026-12-18"), ("#hour", "09:30", "09:30"),
