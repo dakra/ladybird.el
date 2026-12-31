@@ -723,8 +723,10 @@ The package's commands are under =C-c=:
 | =C-c C-n=, =C-c C-p=           | focus the next, the previous link or field (=TAB=, =S-TAB=) |
 | =C-c C-q=, =C-q=               | send the next key to the page as it is            |
 | =C-c C-y=, =C-y=               | paste the latest kill into the page               |
+| =M-y=                          | paste a kill chosen from the kill ring            |
 | =C-c '=                        | edit the text of the focused field in a buffer    |
 | =M-w=                          | copy the page's selection                         |
+| =C-w=                          | cut the selection of the focused field            |
 | =C-x h=                        | select all                                        |
 | =C-s=, =C-r=                   | find in page                                      |
 | =M-s n=, =M-s p=               | next, previous match                              |

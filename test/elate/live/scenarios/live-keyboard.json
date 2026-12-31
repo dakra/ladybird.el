@@ -86,6 +86,10 @@
     {"keys": "C-y"},
     {"wait": "until", "pred": "(equal (ladybird-live-field \"value\") \"firstsecondpasted ✓\")"},
     {"assert": {"eval": "(= (ladybird-live-number \"pastes\") 1)"}, "comment": "the page saw a paste event"},
+    {"keys": "C-x h C-w"},
+    {"wait": "until", "pred": "(and (equal (ladybird-live-field \"value\") \"\") (equal (car kill-ring) \"firstsecondpasted ✓\"))", "comment": "C-w cuts the selection"},
+    {"keys": "M-y M-p RET"},
+    {"wait": "until", "pred": "(equal (ladybird-live-field \"value\") \"firstsecondpasted ✓\")", "comment": "M-y pastes a kill that is read in the minibuffer"},
 
     {"group": "motion", "comment": "the Emacs motion keys move the caret in the textarea: M-< and M-> to its start and end, C-n and C-p by lines, C-a and C-e to a line's ends, C-b and C-f by characters"},
     {"keys": "RET"},

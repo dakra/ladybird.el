@@ -1833,6 +1833,11 @@ event is handled as usual."
   (interactive nil ladybird-mode)
   (ladybird--paste (current-kill 0)))
 
+(defun ladybird-yank-from-kill-ring (text)
+  "Paste TEXT, interactively a kill that is read with completion, into the page."
+  (interactive (list (read-from-kill-ring "Paste into the page: ")) ladybird-mode)
+  (ladybird--paste text))
+
 (defun ladybird-xterm-paste (event)
   "Paste the text of the terminal's paste EVENT into the page."
   (interactive "e")
@@ -1855,6 +1860,11 @@ event is handled as usual."
                          (message "The page has no selection"))
                         (t (kill-new text)
                            (message "Copied the page's selection")))))))
+
+(defun ladybird-cut-selection ()
+  "Move the selected text of the page's focused field to the kill ring."
+  (interactive nil ladybird-mode)
+  (ladybird--send-view "edit" '(op . "cut")))
 
 (defun ladybird-select-all ()
   "Select everything in the page, or in its focused field."
@@ -2214,6 +2224,7 @@ keys are commands; `page' sends them to the page."
     (define-key map [remap quoted-insert] #'ladybird-send-next-key)
     (define-key map (kbd "C-c C-y") #'ladybird-yank)
     (define-key map (kbd "C-y") #'ladybird-yank)
+    (define-key map (kbd "M-y") #'ladybird-yank-from-kill-ring)
     (define-key map (kbd "C-c '") #'ladybird-edit-field)
     (define-key map (kbd "C-c C-e") #'ladybird-command-mode)
     (define-key map (kbd "C-c C-j") #'ladybird-page-mode)
@@ -2222,6 +2233,7 @@ keys are commands; `page' sends them to the page."
     (define-key map (kbd "M-s n") #'ladybird-find-next)
     (define-key map (kbd "M-s p") #'ladybird-find-previous)
     (define-key map (kbd "M-w") #'ladybird-copy-selection)
+    (define-key map (kbd "C-w") #'ladybird-cut-selection)
     (define-key map [remap mark-whole-buffer] #'ladybird-select-all)
     (define-key map [remap text-scale-adjust] #'ladybird-zoom-adjust)
     map)
@@ -2250,9 +2262,9 @@ mouse and the wheel act on the page.  Other keys, such as \\`C-x',
   \\[ladybird-toggle-console]  console output on or off
   \\[ladybird-focus-next], \\[ladybird-focus-previous]  focus the next, the previous link or field
   \\[ladybird-send-next-key], \\`C-q'  send the next key to the page as it is
-  \\[ladybird-yank]  paste the latest kill
+  \\[ladybird-yank], \\[ladybird-yank-from-kill-ring]  paste the latest kill, a chosen one
   \\[ladybird-edit-field]  edit the text of the focused field in a buffer
-  \\[ladybird-copy-selection]  copy the page's selection
+  \\[ladybird-copy-selection], \\[ladybird-cut-selection]  copy the page's selection, cut it from a field
   \\[ladybird-select-all]  select all
   \\[ladybird-find], \\[ladybird-find-backward]  find in the page
   \\[ladybird-find-next], \\[ladybird-find-previous]  next, previous match
