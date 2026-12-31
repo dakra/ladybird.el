@@ -1697,7 +1697,9 @@ session.  A canvas of the first frame's size is attached to view 1."
   (let* ((log nil)
          (ladybird--queued-prompts nil)
          (depth 1)
-         (later nil))
+         (later nil)
+         ;; Non-nil, it keeps Emacs from starting a timer of its own.
+         (undo-auto-current-boundary-timer t))
     (cl-letf (((symbol-function 'minibuffer-depth) (lambda () depth))
               ((symbol-function 'run-at-time)
                (lambda (delay _repeat function &rest args)
