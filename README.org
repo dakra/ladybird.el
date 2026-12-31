@@ -725,6 +725,7 @@ The package's commands are under =C-c=:
 | =C-c C-y=, =C-y=               | paste the latest kill into the page               |
 | =M-y=                          | paste a kill chosen from the kill ring            |
 | =C-c '=                        | edit the text of the focused field in a buffer    |
+| =C-c C-u=                      | fill in the stored login of the site              |
 | =M-w=                          | copy the page's selection                         |
 | =C-w=                          | cut the selection of the focused field            |
 | =C-x h=                        | select all                                        |
@@ -833,6 +834,16 @@ is gone, as after a reload, the text goes to the kill ring.  An editable element
 of an editor in a page, gets plain text, without the formatting that it had.  The field of
 a password cannot be edited so, nor one in a frame from another site or in a closed shadow
 root.  It needs a server whose welcome lists the =eval= and =elements= features.
+
+=C-c C-u= fills in the login that =auth-sources= has for the host and the port of the page;
+with more than one it reads the user name.  They go to the first form for a login that
+shows, and to the page itself alone, never to a frame in it.  A page that asks for the
+user name first gets that, and =C-c C-u= on the next one the password.  The form is not
+sent.  For a page without encryption, other than one of =localhost=, =127.0.0.1= or
+=[::1]=, it asks first.  Which entry is for a host is up to the backend:
+=auth-source-pass= takes that of a parent domain too, unless
+=auth-source-pass-extra-query-keywords= is set.  It needs a server whose welcome lists the
+=eval= and =elements= features.
 
 =M-x imenu= (=M-g i=) reads a heading of the page and scrolls to it.  The headings are
 those that show, =h1= to =h6=, indented by their level; one inside a frame is not among

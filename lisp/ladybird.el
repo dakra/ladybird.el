@@ -2229,6 +2229,7 @@ keys are commands; `page' sends them to the page."
     (define-key map (kbd "C-y") #'ladybird-yank)
     (define-key map (kbd "M-y") #'ladybird-yank-from-kill-ring)
     (define-key map (kbd "C-c '") #'ladybird-edit-field)
+    (define-key map (kbd "C-c C-u") #'ladybird-fill-login)
     (define-key map (kbd "C-c C-e") #'ladybird-command-mode)
     (define-key map (kbd "C-c C-j") #'ladybird-page-mode)
     (define-key map (kbd "C-s") #'ladybird-find)
@@ -2268,6 +2269,7 @@ mouse and the wheel act on the page.  Other keys, such as \\`C-x',
   \\[ladybird-send-next-key], \\`C-q'  send the next key to the page as it is
   \\[ladybird-yank], \\[ladybird-yank-from-kill-ring]  paste the latest kill, a chosen one
   \\[ladybird-edit-field]  edit the text of the focused field in a buffer
+  \\[ladybird-fill-login]  fill in the login that `auth-sources' has for the site
   \\[ladybird-copy-selection], \\[ladybird-cut-selection]  copy the page's selection, cut it from a field
   \\[ladybird-select-all]  select all
   \\[ladybird-find], \\[ladybird-find-backward]  find in the page
@@ -3732,6 +3734,10 @@ It is null without a field that can be edited, and for a password.  The
 field gets the argument as an attribute, by which it is found again, and
 loses that for null.")
 
+(defun ladybird--marked-field (id)
+  "Return a selector for the field that a script gave the attribute ID."
+  (format "[data-ladybird-field=\"%s\"]" id))
+
 (defun ladybird-edit-field ()
   "Edit the text of the page's focused field in a buffer of its own.
 \\<string-edit-minor-mode-map>\\[string-edit-done] in that buffer puts \
@@ -3748,8 +3754,7 @@ kill ring."
      nil text
      (lambda (edited)
        (unless (equal edited text)
-         (ladybird--fill-edited page (format "[data-ladybird-field=\"%s\"]" id)
-                                edited))))))
+         (ladybird--fill-edited page (ladybird--marked-field id) edited))))))
 
 (defun ladybird--fill-edited (page selector text)
   "Put TEXT in the field that SELECTOR finds in the page of the buffer PAGE.
@@ -3771,6 +3776,103 @@ When the field does not have it then, put it in the kill ring."
         (with-current-buffer page
           (ladybird-fill selector text done 5))
       (error (funcall keep (error-message-string err))))))
+
+
+;;; Logins
+
+(defconst ladybird--login-fields-source
+  "(origin, id) => {
+  // A page can replace self.origin, and location.origin of a sandboxed one is
+  // that of its URL.
+  if (location.origin !== origin || self.origin !== origin) return null;
+  const fields = [...document.querySelectorAll('input')].filter(
+    (field) => field.matches(':read-write') && field.offsetWidth && field.offsetHeight
+      && field.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  const names = (field, ...purposes) =>
+    (field.getAttribute('autocomplete') ?? '').toLowerCase().split(/\\s+/)
+      .some((word) => purposes.includes(word));
+  const passwords = fields.filter((field) => field.type === 'password'
+    && !names(field, 'new-password', 'one-time-code'));
+  const password = passwords.find((field) => names(field, 'current-password'))
+    ?? passwords[0];
+  const users = fields.filter((field) => ['text', 'email', 'tel'].includes(field.type)
+    && (!password || (field.form === password.form
+                      && fields.indexOf(field) < fields.indexOf(password))));
+  const user = users.find((field) => names(field, 'username'))
+    ?? (password ? users.at(-1) : users.find((field) => names(field, 'email')));
+  user?.setAttribute('data-ladybird-field', id + '-user');
+  password?.setAttribute('data-ladybird-field', id + '-password');
+  return [Boolean(user), Boolean(password)];
+}"
+  "JavaScript function that finds the login form of a page.
+It returns whether there are a field for the user name and one for the
+password, and gives them its second argument as an attribute.  On a page
+that is not of the origin that is its first argument it returns null.")
+
+(defun ladybird--page-origin ()
+  "Return the origin of the current page, or nil if it is no http(s) page."
+  (let ((url (url-generic-parse-url (ladybird--url))))
+    (when (member (url-type url) '("http" "https"))
+      (concat (url-type url) "://" (url-host url)
+              (when-let* ((port (url-port-if-non-default url)))
+                (format ":%d" port))))))
+
+(defun ladybird--read-login (origin)
+  "Return a login that `auth-sources' has for ORIGIN.
+With those of more than one user, read the name of the user."
+  (let ((logins (seq-uniq
+                 (mapcar (lambda (login) (cons (or (plist-get login :user) "") login))
+                         (ladybird--stored-logins origin nil 100))
+                 (lambda (one other) (equal (car one) (car other))))))
+    (unless logins
+      (user-error "No login for %s is stored" origin))
+    (cdr (if (cdr logins)
+             (assoc (completing-read (format-prompt "User name for %s" (caar logins) origin)
+                                     logins nil t nil t (caar logins))
+                    logins)
+           (car logins)))))
+
+(defun ladybird-fill-login ()
+  "Fill in the login that `auth-sources' has for the site of the page.
+The user name and the password go to the first form for them that shows,
+outside the frames of the page.  On a page that asks for the user name
+alone only that is filled in.  The form is not sent."
+  (interactive nil ladybird-mode)
+  (ladybird--check-view)
+  (let* ((page (current-buffer))
+         (origin (or (ladybird--page-origin) (user-error "This page is of no site")))
+         (login (ladybird--read-login origin))
+         (name (plist-get login :user))
+         (id (format "%x" (random most-positive-fixnum))))
+    (unless (or (string-match-p
+                 "\\`\\(?:https:\\|http://\\(?:localhost\\|127\\.0\\.0\\.1\\|\\[::1]\\)\\(?:\\'\\|:\\)\\)"
+                 origin)
+                (yes-or-no-p (format "%s is not encrypted; fill in the login? " origin)))
+      (user-error "Nothing was filled in"))
+    (pcase (ladybird-eval-sync ladybird--login-fields-source (list origin id))
+      ;; The page can have gone to another site while the login was read.
+      ((guard (not (equal origin (ladybird--page-origin))))
+       (user-error "The page has gone to another site"))
+      (`[,user ,password]
+       (unless (or password (and user name))
+         (user-error "The page has no form for the login"))
+       (let* ((secret (and password (auth-info-password login)))
+              ;; An error can quote the password.
+              (failed (lambda () (message "ladybird: the password was not filled in")))
+              (fill-password
+               (lambda (_done error)
+                 (cond (error (ladybird--report-error nil error))
+                       ((and password (buffer-live-p page))
+                        (condition-case nil
+                            (ladybird-fill
+                             (ladybird--marked-field (concat id "-password")) secret
+                             (lambda (_done error) (when error (funcall failed))) 5)
+                          (error (funcall failed))))))))
+         (if (and user name)
+             (ladybird-fill (ladybird--marked-field (concat id "-user"))
+                            name fill-password 5)
+           (funcall fill-password t nil))))
+      (_ (user-error "The page is not known to be one of %s" origin)))))
 
 
 ;;; Headings
@@ -5351,17 +5453,21 @@ A page names the URL; only web and mail addresses are passed on."
 (defun ladybird--stored-login (origin &optional username)
   "Return what `auth-source-search' has for ORIGIN, or nil.
 With USERNAME it is the login of that user."
+  (car (ladybird--stored-logins origin username 1)))
+
+(defun ladybird--stored-logins (origin username max)
+  "Return up to MAX logins that `auth-source-search' has for ORIGIN.
+With USERNAME they are those of that user."
   (let* ((url (url-generic-parse-url origin))
          (port (url-port url)))
     (with-demoted-errors "ladybird: no stored passwords: %S"
       (require 'auth-source)
-      (car (auth-source-search
-            :host (string-trim (url-host url) "\\[" "\\]")
-            :port (cons (number-to-string port)
-                        (unless (url-port-if-non-default url)
-                          (list (url-type url))))
-            :user (or username t)
-            :require '(:secret) :max 1)))))
+      (auth-source-search
+       :host (string-trim (url-host url) "\\[" "\\]")
+       :port (cons (number-to-string port)
+                   (unless (url-port-if-non-default url)
+                     (list (url-type url))))
+       :user username :require '(:secret) :max max))))
 
 (ladybird--defhandler "authentication" (conn msg)
   "Ask for the user name and the password that a web server on CONN wants.

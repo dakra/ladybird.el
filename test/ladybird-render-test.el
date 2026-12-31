@@ -3461,6 +3461,7 @@ Buffers of files in `dir' are killed afterwards."
                          ("C-c C-j" . ladybird-page-mode)
                          ("M-y" . ladybird-yank-from-kill-ring) ("C-w" . ladybird-cut-selection)
                          ("C-c '" . ladybird-edit-field)
+                         ("C-c C-u" . ladybird-fill-login)
                          ("C-s" . ladybird-find) ("C-r" . ladybird-find-backward)
                          ("M-s n" . ladybird-find-next)
                          ("M-s p" . ladybird-find-previous)
@@ -3878,6 +3879,106 @@ the text is in the kill ring")))
           (should (equal (car kill-ring) "3 One\ntwo"))
           (setq text nil)
           (should-error (ladybird-edit-field) :type 'user-error))))))
+
+(ert-deftest ladybird-render-test-fill-login ()
+  (ladybird-render-test-with-eval
+    (let ((fields [t t])
+          (arguments nil)
+          (during nil)
+          (confirm nil))
+      (cl-letf* (((symbol-function 'ladybird-eval-sync)
+                  (lambda (source args)
+                    (should (eq source ladybird--login-fields-source))
+                    (setq arguments args)
+                    (when during (funcall during))
+                    fields))
+                 ((symbol-function 'completing-read)
+                  (lambda (_prompt logins &rest _)
+                    (should (member (mapcar #'car logins)
+                                    '(("ada" "bob") ("ada" "eve"))))
+                    (car (car (last logins)))))
+                 ((symbol-function 'yes-or-no-p) (lambda (_) confirm))
+                 (visit (lambda (url) (setf (alist-get 'url ladybird--state) url)))
+                 (login (lambda (url)
+                          (setq ladybird-test-sent nil)
+                          (funcall visit url)
+                          (ladybird-fill-login)
+                          (cl-loop while (cdr (assq 'text (car ladybird-test-sent)))
+                                   for sent = (car ladybird-test-sent)
+                                   for filled = (cons (alist-get 'selector sent)
+                                                      (alist-get 'text sent))
+                                   until (member filled all)
+                                   collect filled into all
+                                   do (funcall answer "done")
+                                   finally return all)))
+                 (field (lambda (kind)
+                          (format "[data-ladybird-field=\"%s-%s\"]"
+                                  (cadr arguments) kind))))
+        (ladybird-render-test-logging-in "machine example.org login ada password one
+machine example.org port 443 login bob password two
+machine example.org port https login ada password one
+machine example.org port 8443 login eve password three
+machine localhost login joe password four\n"
+            nil
+          (should (equal (funcall login "https://example.org/login?a=b")
+                         `((,(funcall field "user") . "bob")
+                           (,(funcall field "password") . "two"))))
+          (should (equal (car arguments) "https://example.org"))
+          (setq fields [t nil])
+          (should (equal (funcall login "https://example.org/")
+                         `((,(funcall field "user") . "bob"))))
+          (setq fields [nil t])
+          (should (equal (funcall login "https://example.org/")
+                         `((,(funcall field "password") . "two"))))
+          ;; A user name that cannot be filled in keeps the password back.
+          (setq fields [t t]
+                ladybird-test-sent nil)
+          (ladybird-fill-login)
+          (funcall answer "error" '(message . "hidden"))
+          (should (= (length ladybird-test-sent) 1))
+          ;; A page that is killed meanwhile leaves it to no other page.
+          (let ((page (current-buffer))
+                (live (symbol-function 'buffer-live-p)))
+            (setq ladybird-test-sent nil)
+            (ladybird-fill-login)
+            (cl-letf (((symbol-function 'buffer-live-p)
+                       (lambda (object) (and (not (eq object page)) (funcall live object)))))
+              (funcall answer "done"))
+            (should (= (length ladybird-test-sent) 1)))
+          ;; What the server says about the password can quote it.
+          (setq fields [nil t])
+          (ladybird-fill-login)
+          (should (equal (ladybird-render-test-messages
+                           (funcall answer "error" '(message . "no value: two")))
+                         '("ladybird: the password was not filled in")))
+          ;; Ports, and a page that is not encrypted but of the machine itself.
+          (setq fields [t t])
+          (should (equal (mapcar #'cdr (funcall login "https://example.org:8443/"))
+                         '("eve" "three")))
+          (should (equal (car arguments) "https://example.org:8443"))
+          (should (equal (mapcar #'cdr (funcall login "http://localhost:8080/"))
+                         '("joe" "four")))
+          ;; Without a form, for another site, or in the clear.
+          (setq ladybird-test-sent nil)
+          (dolist (answer '([nil nil] nil))
+            (setq fields answer)
+            (should-error (ladybird-fill-login) :type 'user-error))
+          (setq fields [t t]
+                during (lambda () (funcall visit "https://example.com/")))
+          (should-error (ladybird-fill-login) :type 'user-error)
+          (setq during nil)
+          (dolist (url '("https://example.com/" "about:blank" "file:///example.org"
+                         "http://example.org/"))
+            (funcall visit url)
+            (should-error (ladybird-fill-login) :type 'user-error))
+          (should-not ladybird-test-sent)
+          (setq confirm t)
+          (should (= (length (funcall login "http://example.org/")) 2))
+          (should (equal (car arguments) "http://example.org")))
+        ;; Some backends take t for the name of a user.
+        (cl-letf (((symbol-function 'auth-source-search) #'list))
+          (should-not (plist-get (ladybird--stored-logins "https://example.org" nil 1)
+                                 :user)))))))
 
 (ert-deftest ladybird-render-test-imenu ()
   (ladybird-render-test-with-eval

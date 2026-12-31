@@ -203,6 +203,39 @@
       "eval": "(progn (ladybird-eval-sync \"document.getElementById('links').remove(); 0\") t)"
     },
     {
+      "group": "login",
+      "comment": "the login of the site in auth-sources goes to the form for it, and the user name alone to a page that asks for that"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.body.insertAdjacentHTML('beforeend', '<div id=logins><form id=join><input name=user><input type=password autocomplete=new-password></form><form id=login><input type=password hidden value=no><input autocomplete=username><input name=code><input type=password name=password></form></div>'); 0\") t)"
+    },
+    {
+      "eval": "(progn (require (quote auth-source)) (setq ladybird-live-scratch (make-temp-file \"ladybird-live\" nil \".authinfo\" \"machine 127.0.0.1 login ada password one\\n\")) (let ((auth-sources (list ladybird-live-scratch)) (auth-source-do-cache nil)) (ladybird-live-in-page (ladybird-fill-login))) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"[...document.querySelectorAll('#logins input')].map((field) => field.value)\") [\"\" \"\" \"no\" \"ada\" \"\" \"one\"])"
+    },
+    {
+      "eval": "(progn (ladybird-eval-sync \"document.getElementById('logins').innerHTML = '<input id=other><input id=name type=email autocomplete=username>'; 0\") t)"
+    },
+    {
+      "eval": "(let ((auth-sources (list ladybird-live-scratch)) (auth-source-do-cache nil)) (ladybird-live-in-page (ladybird-fill-login)) t)"
+    },
+    {
+      "wait": "until",
+      "pred": "(equal (ladybird-eval-sync \"[...document.querySelectorAll('#logins input')].map((field) => field.value)\") [\"\" \"ada\"])"
+    },
+    {
+      "assert": {
+        "eval": "(progn (ladybird-eval-sync \"self.origin = 'https://example.org'; 0\") (not (ladybird-eval-sync ladybird--login-fields-source (list \"https://example.org\" \"id\"))))"
+      },
+      "comment": "no field of a page that claims another origin"
+    },
+    {
+      "eval": "(progn (delete-file ladybird-live-scratch) (ladybird-eval-sync \"document.getElementById('logins').remove(); 0\") t)"
+    },
+    {
       "group": "headings",
       "comment": "imenu lists the headings that show and scrolls to one"
     },
