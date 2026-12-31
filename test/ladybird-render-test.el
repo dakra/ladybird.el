@@ -5612,8 +5612,9 @@ ID defaults to the last one sent, ITEMS to the test items."
   (dolist (key (list (kbd "M-x") (kbd "ESC") (kbd "C-x") (kbd "RET") [mouse-1]
                      [wheel-down]))
     (should-not (lookup-key ladybird-hint-map key)))
-  (should (equal (default-value 'ladybird-hint-alphabet) "asdfghjkl"))
-  (dolist (good '("asdfghjkl" "ab" "0123456789" "abcdefghijklmnopqrstuvwxyz0123456789"))
+  (should (equal (default-value 'ladybird-hint-alphabet) "fjdkslaghrueivmcn"))
+  (dolist (good (list (default-value 'ladybird-hint-alphabet) "ab" "0123456789"
+                      "abcdefghijklmnopqrstuvwxyz0123456789"))
     (should (ladybird--hint-alphabet-p good)))
   (dolist (bad '("a" "" "aa" "aB" "AB" "a b" "ab-" "äb"
                  "abcdefghijklmnopqrstuvwxyz0123456789x" nil ab))
@@ -5678,6 +5679,24 @@ ID defaults to the last one sent, ITEMS to the test items."
                        `(((type . "hints_narrow") (view . 1) (id . ,id) (prefix . "1"))
                          ((type . "hints_end") (view . 1) (id . ,id)
                           (activate . 1)))))))))
+
+(ert-deftest ladybird-render-test-hint-label-lengths ()
+  ;; A label of one character chooses beside longer ones.
+  (ladybird-render-test-with-hints
+    (let ((ladybird-render-test-hint-items
+           '(((index . 0) (label . "fa") (kind . "button"))
+             ((index . 1) (label . "a") (kind . "button"))
+             ((index . 2) (label . "fs") (kind . "button")))))
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "a")
+        (should (equal (ladybird-test-sent)
+                       `(((type . "hints_end") (view . 1) (id . ,id) (activate . 1))))))
+      (let ((id (ladybird-render-test-hint-start)))
+        (ladybird-render-test-keys "fa")
+        (should (equal (ladybird-test-sent)
+                       `(((type . "hints_narrow") (view . 1) (id . ,id) (prefix . "f"))
+                         ((type . "hints_end") (view . 1) (id . ,id)
+                          (activate . 0)))))))))
 
 (ert-deftest ladybird-render-test-hint-prompt ()
   (ladybird-render-test-with-hints
@@ -9047,24 +9066,24 @@ returns once the server has seen the child go."
                 (should (= (length (ladybird--hint-items ladybird--hint)) 12))
                 (ladybird-test-wait
                  conn (lambda () (= (funcall label-pixel) #xffffffff)))
-                ;; Narrowing to s hides the label of the first item.
-                (execute-kbd-macro "s")
+                ;; Narrowing to l hides the label of the first item.
+                (execute-kbd-macro "l")
                 (ladybird-test-wait
-                 conn (lambda () (funcall logged "hints_narrow" 'prefix "s")))
+                 conn (lambda () (funcall logged "hints_narrow" 'prefix "l")))
                 (ladybird-test-wait
                  conn (lambda () (/= (funcall label-pixel) #xffffffff)))
                 (should ladybird--hint)
-                (execute-kbd-macro "a")
+                (execute-kbd-macro "s")
                 (ladybird-test-wait
                  conn (lambda () (funcall logged "_hint_activated"
                                           'index 9 'kind "button")))
                 ;; A link loads in the page.
-                (execute-kbd-macro (kbd "C-c C-o a a"))
+                (execute-kbd-macro (kbd "C-c C-o a"))
                 (ladybird-test-wait
                  conn (lambda () (equal (alist-get 'url ladybird--state)
                                         "https://mock.invalid/link/1")))
                 ;; With a prefix argument it opens in a new buffer.
-                (execute-kbd-macro (kbd "C-u C-c C-o a g"))
+                (execute-kbd-macro (kbd "C-u C-c C-o g"))
                 (ladybird-test-wait
                  conn (lambda () (funcall logged "create_view"
                                           'url "https://mock.invalid/link/5")))
@@ -9073,7 +9092,7 @@ returns once the server has seen the child go."
                 (set-window-buffer (selected-window) buffer)
                 ;; A field leaves command mode.
                 (ladybird-command-mode 1)
-                (execute-kbd-macro (kbd "C-c C-o a d"))
+                (execute-kbd-macro (kbd "C-c C-o d"))
                 (ladybird-test-wait
                  conn (lambda () (funcall logged "_hint_activated" 'index 2)))
                 (should-not ladybird-command-mode)
@@ -9087,7 +9106,7 @@ returns once the server has seen the child go."
                                                          (ladybird--hint-items
                                                           ladybird--hint))))
                 (let ((id (ladybird--hint-id ladybird--hint)))
-                  (execute-kbd-macro "a")
+                  (execute-kbd-macro "l")
                   (ladybird-test-wait conn (lambda () (null ladybird--hint)))
                   (should-not (funcall logged "hints_end" 'id id)))
                 ;; A page that does not answer in time ends it before the

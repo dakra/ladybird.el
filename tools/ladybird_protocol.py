@@ -234,6 +234,16 @@ class FrameHeader:
         return {name: getattr(self, name) for name in self.__slots__}
 
 
+def hint_labels(count, alphabet):
+    """The labels of COUNT hint items, those of the largest items first (section 6.1)."""
+    labels = list(alphabet)
+    while len(labels) < count:
+        shortest = sum(len(label) == len(labels[0]) for label in labels)
+        prefix = labels.pop(shortest - 1)
+        labels += [prefix + character for character in alphabet]
+    return labels[:count]
+
+
 def bgra_formula(x, y, seed, fw, fh):
     """The ARGB value of pixel (X, Y) in a synthetic FW x FH frame."""
     r = x * 255 // max(fw - 1, 1)
@@ -418,6 +428,11 @@ def _selftest():
             got += reader.feed(chunk)
         assert got == records, f"round trip failed at chunk size {size}"
         assert reader.buffered == 0
+
+    assert hint_labels(0, "ab") == []
+    assert hint_labels(2, "ab") == ["a", "b"]
+    assert hint_labels(6, "asdf") == ["a", "s", "d", "fa", "fs", "fd"]
+    assert hint_labels(5, "ab") == ["ba", "bb", "aa", "aba", "abb"]
 
     assert encode_control({"type": "ping", "id": 1}) == \
         b'\x17\x00\x00\x00\x01{"type":"ping","id":1}'

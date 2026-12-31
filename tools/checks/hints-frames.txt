@@ -27,7 +27,7 @@ hint-label-shown "cross left"
 hint-label-shown "nested right"
 hint-label-shown "same right"
 hint-label-shown "partial left"
-{"type":"hints_narrow","id":1,"prefix":"s"}
+{"type":"hints_narrow","id":1,"prefix":"f"}
 settle 0.5
 hint-label-shown "nested right"
 hint-label-shown "same left"

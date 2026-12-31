@@ -811,19 +811,22 @@ Ladybird turns the match the search ended on into the page's selection.
 =C-c C-o= (=o= in command mode) follows a link from the keyboard.  The page puts a label
 made of the characters of =ladybird-hint-alphabet= on every link, button and field in the
 window, and typing a label activates its element: a link or a button is clicked, a field
-gets the focus and command mode is left, so that typing goes into it.  Each character
-narrows the labels the page shows; the echo area shows what has been typed, how many
-labels are left and, for the last one, its text or URL.  A character that continues no
-label is refused with a beep, =DEL= takes the last one back, and =C-g= or =<escape>= (in
-a graphical frame; in a terminal =ESC= starts a Meta key) ends without a choice.  Any
-other key, a click or the wheel ends the hints too and then does what it does otherwise;
-moving the mouse does not.  With =C-u C-c C-o= a link opens in a new buffer, if it is an
-http or https URL, or a file URL on a page that is a file itself; another one is refused
-with a message.  Characters typed before the labels arrive count.  When the page ends the
-hints (it navigates, crashes or does not answer in time) or the server refuses them, they
-end here too, with a message.  So does a choice that the server cannot carry out, as when
-something covers the element or a dialog of the page waits; command mode left for a field
-comes back then.  It needs a server whose welcome lists the =hints= feature.
+gets the focus and command mode is left, so that typing goes into it.  The larger an
+element, the shorter its label: when there are more elements than characters, the last
+characters of =ladybird-hint-alphabet= begin longer labels.  (A server up to the release
+0.3.0 gives all labels of a page the same length.)  Each character narrows the labels the
+page shows; the echo area shows what has been typed, how many labels are left and, for
+the last one, its text or URL.  A character that continues no label is refused with a
+beep, =DEL= takes the last one back, and =C-g= or =<escape>= (in a graphical frame; in a
+terminal =ESC= starts a Meta key) ends without a choice.  Any other key, a click or the
+wheel ends the hints too and then does what it does otherwise; moving the mouse does not.
+With =C-u C-c C-o= a link opens in a new buffer, if it is an http or https URL, or a file
+URL on a page that is a file itself; another one is refused with a message.  Characters
+typed before the labels arrive count.  When the page ends the hints (it navigates,
+crashes or does not answer in time) or the server refuses them, they end here too, with a
+message.  So does a choice that the server cannot carry out, as when something covers the
+element or a dialog of the page waits; command mode left for a field comes back then.  It
+needs a server whose welcome lists the =hints= feature.
 
 =M-g l= (=l= in command mode) reads a link of the page by its text or its URL and loads
 that URL, with =C-u= in a new buffer; a link that runs a script needs a click or
@@ -1724,7 +1727,7 @@ Elsewhere the default is nil.
 | =ladybird-load-finished-functions=, =ladybird-url-changed-functions=, =ladybird-title-changed-functions=, =ladybird-console-functions=, =ladybird-view-closed-functions= | nil | see [[*Pages from Lisp][Pages from Lisp]] |
 | =ladybird-keep-view-on-kill=        | nil                | leave the page open when its buffer is killed     |
 | =ladybird-new-page-display=         | =selected-window=  | where a page a command opens appears: =selected-window=, =other-window=, =background= |
-| =ladybird-hint-alphabet=            | ="asdfghjkl"=      | characters of the labels of =C-c C-o=; 2 to 36 of a-z and 0-9 |
+| =ladybird-hint-alphabet=            | ="fjdkslaghrueivmcn"= | characters of the labels of =C-c C-o=, easiest first; leave out hard ones; 2 to 36 of a-z and 0-9 |
 | =ladybird-reconnect=                | t                  | nil, t or =always=                                |
 | =ladybird-keepalive-interval=       | 30                 | idle seconds before a ping                        |
 | =ladybird-ping-timeout=             | 10                 | seconds to wait for its answer                    |

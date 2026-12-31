@@ -1,0 +1,29 @@
+# An element is where and as large as its scroll containers and frames show it: run with --url hints-clipped.html --viewport 800x600@1.
+settle 0.5
+
+{"type":"hints","id":1,"alphabet":"asdf"}
+expect hints_list id=1 items#=7 truncated=false
+hints-valid asdf
+hint "whole button" label=a x=20 y=10 width=300 height=60
+hint "block link" x=20 y=100 width=200 height=20
+hint "inline link of more words than its narrow box has lines to show them on" x=20 y=140 height=20
+hint "scrolled button" x=20 y=180 width=180 height=20
+hint "framed button" x=20 y=220 width=200 height=20
+hint "button in a cut frame" x=20 y=320 width=200 height=20
+# What sticks out of a link that is cut off shows.
+hint "escaped link" label=s x=20 y=260 width=250 height=40
+# The labels are at what shows.
+settle 0.5
+hint-label-shown "block link"
+hint-label-shown "scrolled button"
+hint-label-shown "button in a cut frame"
+hint-label-shown "escaped link"
+{"type":"hints_end","id":1,"activate":"$hint.index"}
+expect state url~=#escaped
+
+# What a scroll container shows a strip of is clicked there.
+{"type":"hints","id":2,"alphabet":"asdf"}
+expect hints_list id=2
+hint "scrolled button"
+{"type":"hints_end","id":2,"activate":"$hint.index"}
+expect state title=scrolled:true

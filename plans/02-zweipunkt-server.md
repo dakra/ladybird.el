@@ -297,16 +297,19 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
   and an element that qualifies only by `onclick`, `tabindex` or `role` weakly. It is listed
   when it is not disabled, it and its ancestors have no `opacity: 0`, the bounding box of
   its client rectangles (those of its children for `display: contents`) is at least 3×3
-  CSS pixels, and one of up to 34 points of one of its client rectangles (the middle, the
-  corners and the middles of the edges 2 px inside, then a 5×5 grid), inside the visible
-  part of the local root and of every same-process frame on the way, is hit by the hit test
-  a mouse event would get from the local root (`node_hit_from_local_root`) on the element or
-  something in it. A `label` whose control is listed is dropped, and so is a weak candidate
-  around another listed one. A process answers per document with the items (unique node
-  id, kind, text, URL, bounding box in the device pixels of the local root), the local root
-  and the document's navigable, whether it left candidates out (past 4004 found, or 1001
-  listed), and for every frame another process hosts whether the hit test at the centre of
-  its visible part lands on its container (and the container is not transparent).
+  CSS pixels, and one of up to 34 points of what shows of one of those rectangles (the
+  middle, the corners and the middles of the edges 2 px inside, then a 5×5 grid) is hit by
+  the hit test a mouse event would get from the local root (`node_hit_from_local_root`) on
+  the element or something in it. What shows of a rectangle is cut to the clips of the
+  element's containing blocks, to every same-process frame on the way and to the visible
+  part of the local root; when no point is hit, the clips of the containing blocks are left
+  out, since what is in an element can show where the element itself is cut off. A `label`
+  whose control is listed is dropped, and so is a weak candidate around another listed one.
+  A process answers per document with the items (unique node id, kind, text, URL, bounding
+  box of what shows in the device pixels of the local root), the local root and the
+  document's navigable, whether it left candidates out (past 4004 found, or 1001 listed),
+  and for every frame another process hosts whether the hit test at the centre of its
+  visible part lands on its container (and the container is not transparent).
 - **Listing.** `merge_hint_answers` checks each answer against the frame tree the UI
   process knows: a process speaks only for documents it hosts, under a local root it hosts
   that holds them, and only the process hosting a frame's parent says whether it shows the
@@ -314,7 +317,8 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
   such frame it is in. Documents are ordered by the tree order of their navigables. Boxes
   are cut to the visible part of their local root, moved into the top-level viewport with
   `CanonicalTraversable::local_root_offset`, cut to it (an item with nothing left is
-  dropped), and the first 1000 are listed. Each process is then sent the labels of its items.
+  dropped), and the first 1000 are listed. `hint_labels_by_size` gives them their labels,
+  and each process is sent those of its items.
 - **Labels.** A process puts one host element `ladybirdhints` (not a valid custom element
   name) at the end of each document's root element, with inline `!important` styles
   (`all: initial`, absolute at 0,0, size 0, z-index 2147483647, `pointer-events: none`) and
@@ -323,9 +327,9 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
   the left of the top-left corner of the first client rectangle of its element that shows,
   so that it straddles the corner, moved into what shows of the element's document, and
   scrolls with the document. Drawing and narrowing put the host's style back. Narrowing
-  (`prefix` checked against the alphabet and the label length) hides the boxes that do not
-  start with the prefix and draws the typed part in `#d04000`; one that arrives before the
-  labels exist is sent after them. `hints_clear` removes the hosts.
+  (`prefix` checked against the alphabet and the length of the longest label) hides the
+  boxes that do not start with the prefix and draws the typed part in `#d04000`; one that
+  arrives before the labels exist is sent after them. `hints_clear` removes the hosts.
 - **Activation.** `hints_end` with an index sends `hints_activate` to the process hosting
   that element, then `hints_clear` to every process. The process checks that the element's
   label is intact: its host attached to the document's root element with the style it was
@@ -366,10 +370,10 @@ click in `Libraries/LibWeb/Page/GuardedClick.cpp`). No script runs in the page.
   site is noticed only at the centre of the frame's visible part when listing, and for the
   element itself when clicking.
 - **Check:** `tools/checks/hints.sh` (run.sh name `hints`) with the scripts `hints.txt`,
-  `hints-hidden.txt`, `hints-hostile.txt`, `hints-dialog.txt`, `hints-refused.txt`, and,
-  served over HTTP from 127.0.0.1 with frames from localhost on one server whose processes
-  are counted, `hints-frames.txt`, `hints-jack.txt`, `hints-hung.txt` and `hints-held.txt`,
-  the session scripts and the pages `hints*.html`.
+  `hints-hidden.txt`, `hints-clipped.txt`, `hints-hostile.txt`, `hints-dialog.txt`,
+  `hints-refused.txt`, and, served over HTTP from 127.0.0.1 with frames from localhost on
+  one server whose processes are counted, `hints-frames.txt`, `hints-jack.txt`,
+  `hints-hung.txt` and `hints-held.txt`, the session scripts and the pages `hints*.html`.
 
 ### 2.10 Views
 

@@ -74,9 +74,9 @@ Script lines (--script FILE, one command per line, `#` starts a comment):
                             fail unless some pixel of the rectangle has that
                             colour; no-color-in fails if one does
   hints-valid ALPHABET      check the last hints_list: indices in order,
-                            distinct labels over ALPHABET of the shortest
-                            common length, kinds, text length, urls only on
-                            links, rectangles that intersect the viewport
+                            the labels over ALPHABET that go to items of these
+                            sizes, kinds, text length, urls only on links,
+                            rectangles that intersect the viewport
   hint TEXT [K=V ...]       pick the first item of the last hints_list with
                             that text whose fields match; "$hint.KEY" then
                             stands for its fields
@@ -835,17 +835,10 @@ class Client:
         css_width, css_height = view.width / scale, view.height / scale
         if not isinstance(self.hints.get("truncated"), bool):
             raise CheckFailed("truncated is not a boolean")
-        labels = [item.get("label") for item in items]
-        length = 1
-        while len(alphabet) ** length < len(items):
-            length += 1
         for position, item in enumerate(items):
             where = f"item {position} {json.dumps(item)[:200]}"
             if item.get("index") != position:
                 raise CheckFailed(f"{where}: index is not {position}")
-            label = item.get("label")
-            if not isinstance(label, str) or len(label) != length or any(c not in alphabet for c in label):
-                raise CheckFailed(f"{where}: label is not {length} characters of {alphabet}")
             if item.get("kind") not in HINT_KINDS:
                 raise CheckFailed(f"{where}: bad kind")
             if not isinstance(item.get("text"), str) or len(item["text"]) > 200:
@@ -858,8 +851,11 @@ class Client:
                 raise CheckFailed(f"{where}: rectangle is not numbers")
             if width < 1 or height < 1 or x >= css_width or y >= css_height or x + width <= 0 or y + height <= 0:
                 raise CheckFailed(f"{where}: rectangle is outside the {css_width:g}x{css_height:g} viewport")
-        if len(set(labels)) != len(labels):
-            raise CheckFailed("labels are not distinct")
+        largest_first = sorted(items, key=lambda item: -round(item["width"] * item["height"]))
+        labels = proto.hint_labels(len(items), alphabet)
+        for item, label in zip(largest_first, labels):
+            if item.get("label") != label:
+                raise CheckFailed(f"item {item['index']} {json.dumps(item)[:200]}: label is not {label}")
 
     def run(self):
         self.connect()

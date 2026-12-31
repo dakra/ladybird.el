@@ -500,12 +500,12 @@ label, and the server activates that element. A server that implements them list
 | Client → server | Fields | Meaning |
 | --- | --- | --- |
 | `hints` | `view`, `id`, `alphabet` | Label the elements and answer `hints_list`. `id` is a non-negative integer below 2^53 chosen by the client; it names this hint session. `alphabet` is 2 to 36 distinct characters of `a`–`z` and `0`–`9`; labels are made of them. A view has one hint session; a new `hints` ends the one before it without a message |
-| `hints_narrow` | `view`, `id`, `prefix` | Show only the labels that start with `prefix` (the empty string shows all). `prefix` is a string of characters of the session's alphabet, no longer than its labels |
+| `hints_narrow` | `view`, `id`, `prefix` | Show only the labels that start with `prefix` (the empty string shows all). `prefix` is a string of characters of the session's alphabet, no longer than its longest label |
 | `hints_end` | `view`, `id`, `activate` (an item's `index`, or null) | Remove the labels. With `activate` the server then moves the focus to the element and, unless it is a text field, clicks it (rules below) |
 
 | Server → client | Fields | Meaning |
 | --- | --- | --- |
-| `hints_list` | `view`, `id`, `items`, `truncated` | `items` is an array of `{index, label, kind, text, url, x, y, width, height}` in document order. `kind` is `"link"`, `"button"`, `"input"` (what takes typed text: a mutable `textarea`, an element with `contenteditable`, a mutable `input` of a type with a text field; a read-only or disabled one is `"other"`) or `"other"`. `text` is the element's visible text or its accessible name, at most 200 characters. `url` is the absolute link target of a `"link"`, else null; it is also null for a target longer than 16 KiB. `x`, `y`, `width`, `height` are the element's rectangle relative to the viewport of the top-level document, also for an element in a frame, cut to what shows of it, in CSS pixels, which the page's zoom and the device pixel ratio scale to canvas pixels. `truncated` is true when elements were left out because there are more than 1000; they have no label |
+| `hints_list` | `view`, `id`, `items`, `truncated` | `items` is an array of `{index, label, kind, text, url, x, y, width, height}` in document order. `kind` is `"link"`, `"button"`, `"input"` (what takes typed text: a mutable `textarea`, an element with `contenteditable`, a mutable `input` of a type with a text field; a read-only or disabled one is `"other"`) or `"other"`. `text` is the element's visible text or its accessible name, at most 200 characters. `url` is the absolute link target of a `"link"`, else null; it is also null for a target longer than 16 KiB. `x`, `y`, `width`, `height` are the element's rectangle relative to the viewport of the top-level document, also for an element in a frame, cut to what the viewport, its scroll containers and the frames around it show of it, in CSS pixels, which the page's zoom and the device pixel ratio scale to canvas pixels. `truncated` is true when elements were left out because there are more than 1000; they have no label |
 | `hints_cancelled` | `view`, `id` | The hint session ended without `hints_end`: another document became active, WebContent crashed, the page closed its view (`hints_cancelled` comes before that `view_closed`), or the process of the top-level document did not answer in time. The labels are gone. It can arrive in place of `hints_list`. A `close_view` from the client ends the session with `view_closed` alone |
 
 Rules:
@@ -521,10 +521,12 @@ Rules:
 - A candidate is listed when a click of the mouse could reach it: it is not disabled,
   neither it nor an ancestor has an opacity of 0, its box, or that around the boxes of
   what is in it when it has none (§6.3), is at least 3×3 CSS pixels,
-  and at one of up to 34 points sampled over it that lies in the viewport and in the
-  visible part of every frame around it, the page's hit test lands on it or on
+  and at one of up to 34 points sampled over the part of it that the viewport, its
+  scroll containers and every frame around it show, the page's hit test lands on it or on
   something inside it. That leaves out what is clipped, covered, moved out of view or
-  made unhittable with `pointer-events`.
+  made unhittable with `pointer-events`. When no point does, the parts that its scroll
+  containers cut off are tried too, and its rectangle is then not cut to its scroll
+  containers: what is inside an element can show where the element itself does not.
 - Of two listed candidates for one thing, one is dropped: a `label` whose control is
   listed, and a candidate that is one only by `label`, `onclick`, `tabindex` or `role`
   and contains another listed candidate.
@@ -537,8 +539,14 @@ Rules:
 - The documents of a page can live in several processes. Once the process of the
   top-level document has answered, the others have half a second; the frames of a
   process that takes longer are left out.
-- Labels all have the same length, the shortest that gives every item its own label, so
-  no label is the prefix of another.
+- No label is the prefix of another, so a label is complete once it is typed. The labels
+  of N items are the first N of a list that starts as the characters of the alphabet:
+  while it has fewer than N, the last of its shortest labels is taken out, and that label
+  followed by each character of the alphabet is added at the end. With `asdf`, six items
+  get `a`, `s`, `d`, `fa`, `fs` and `fd`.
+- The larger an item's rectangle, the shorter its label: the labels go, in the order of
+  that list, to the items by `width` × `height`, rounded to a whole number and a half to
+  the even one, the largest first, and in document order where that is the same.
 - The labels are part of the page's frames: the client draws nothing. They stay where
   they are in the document while the page scrolls, and elements that scroll into view
   get no label.

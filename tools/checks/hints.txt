@@ -3,20 +3,20 @@
 settle 0.5
 frame-save before
 
-# What can be activated in the viewport is listed in document order, with labels of one length.
+# What can be activated in the viewport is listed in document order, the larger items with the shorter labels.
 {"type":"hints","id":1,"alphabet":"asdf"}
 expect hints_list id=1 items#=10 truncated=false
 hints-valid asdf
-hint "plain link" index=0 label=aa kind=link url~=/checks/pages/hints-target.html x=20 y=20
+hint "plain link" index=0 kind=link url~=/checks/pages/hints-target.html x=20 y=20
 hint "new window link" kind=link url=https://example.org/blank x=20 y=60
 hint "press me" kind=button url=null x=20 y=100
 hint "check me" index=3 kind=other x=24 y=143 width=13 height=13
 hint "type here" kind=input x=20 y=180
-hint "notes" kind=input x=20 y=220
+hint "notes" label=a kind=input x=20 y=220
 hint "One" kind=other x=20 y=290
-hint "clickable div" index=7 label=sf kind=other x=20 y=400 width=140 height=30
-hint "draft" index=8 label=da kind=input x=20 y=500
-hint "shadow button" index=9 label=ds kind=button x=20 y=540
+hint "clickable div" index=7 label=fs kind=other x=20 y=400 width=140 height=30
+hint "draft" index=8 label=s kind=input x=20 y=500
+hint "shadow button" index=9 kind=button x=20 y=540
 # A label whose control is listed adds nothing, and a covered link cannot be clicked.
 no-hint "covered link"
 no-hint "disabled button"
@@ -33,7 +33,7 @@ hint-label-shown "type here"
 hint-label-shown "shadow button"
 
 # Narrowing hides the labels that do not start with the prefix.
-{"type":"hints_narrow","id":1,"prefix":"s"}
+{"type":"hints_narrow","id":1,"prefix":"f"}
 settle 0.5
 hint-label-shown "clickable div"
 hint-label-shown "type here"
@@ -42,11 +42,11 @@ hint-label-hidden "draft"
 # The typed part of a label stands out.
 color-in 20 398 10 14 d04000 70
 no-color-in 30 398 10 14 d04000 70
-{"type":"hints_narrow","id":1,"prefix":"sf"}
+{"type":"hints_narrow","id":1,"prefix":"fs"}
 settle 0.5
 hint-label-shown "clickable div"
 hint-label-hidden "type here"
-{"type":"hints_narrow","id":1,"prefix":"f"}
+{"type":"hints_narrow","id":1,"prefix":"d"}
 settle 0.5
 hint-label-hidden "clickable div"
 {"type":"hints_narrow","id":1,"prefix":""}
@@ -78,7 +78,7 @@ expect error id=1 message~=hints_narrow
 expect hints_list id=2 items#=10
 {"type":"hints","id":3,"alphabet":"0123456789"}
 expect-no hints_cancelled 0.5
-expect hints_list id=3 items#=10 'items.0.label="0"' 'items.9.label="9"'
+expect hints_list id=3 items#=10 'items.5.label="0"' 'items.3.label="9"'
 hints-valid 0123456789
 {"type":"hints_narrow","id":2,"prefix":""}
 expect error id=2 message~=hints_narrow
@@ -135,7 +135,7 @@ expect error id=4 message~=hints_end
 {"type":"hints_narrow","id":3,"prefix":"1"}
 expect-no error 0.5
 settle 0.5
-hint-label-shown "new window link"
+hint-label-shown "draft"
 hint-label-hidden "plain link"
 
 # An activate that names no item removes the labels and activates nothing.
@@ -293,7 +293,7 @@ expect state title=many loading=false
 settle 0.5
 frame-save many
 {"type":"hints","id":11,"alphabet":"ab"}
-expect hints_list id=11 items#=1000 truncated=true 'items.0.text="0"' 'items.999.text="999"' items.999.label=bbbbbaabbb
+expect hints_list id=11 items#=1000 truncated=true 'items.0.text="0"' 'items.999.text="999"' items.0.label=ababababa items.999.label=ababbaabab
 hints-valid ab
 settle 0.5
 frame-differs many
@@ -339,11 +339,11 @@ frame-save delay
 sleep 0.3
 {"type":"hints","id":30,"alphabet":"ab"}
 {"type":"hints_narrow","id":30,"prefix":"b"}
-expect hints_list id=30 items#=3 items.2.label=ba
+expect hints_list id=30 items#=3 items.2.label=a
 settle 0.5
-hint-label-shown "three"
-hint-label-hidden "one"
-hint-label-hidden "two"
+hint-label-shown "one"
+hint-label-shown "two"
+hint-label-hidden "three"
 {"type":"hints_end","id":30,"activate":null}
 settle 0.5
 frame-same delay

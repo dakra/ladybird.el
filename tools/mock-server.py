@@ -286,21 +286,6 @@ def hint_alphabet_ok(alphabet):
             and all(c in "abcdefghijklmnopqrstuvwxyz0123456789" for c in alphabet))
 
 
-def hint_labels(count, alphabet):
-    """Return COUNT labels of one length, the shortest that tells them apart."""
-    base, length = len(alphabet), 1
-    while base ** length < count:
-        length += 1
-    labels = []
-    for n in range(count):
-        digits = []
-        for _ in range(length):
-            n, digit = divmod(n, base)
-            digits.append(alphabet[digit])
-        labels.append("".join(reversed(digits)))
-    return labels
-
-
 def hint_items(url, alphabet):
     """Return the hint items of the page at URL and whether they were cut."""
     name = url[len("mock://hints-"):] if url.startswith("mock://hints-") else ""
@@ -310,7 +295,7 @@ def hint_items(url, alphabet):
     elif name.isdigit():
         count = int(name)
     items = []
-    for index, label in enumerate(hint_labels(count, alphabet)):
+    for index, label in enumerate(lp.hint_labels(count, alphabet)):
         kind = HINT_KINDS[index % len(HINT_KINDS)]
         items.append({
             "index": index, "label": label, "kind": kind,
@@ -3234,9 +3219,6 @@ def selftest_popups(serve, hello):
 
 
 def selftest_hints(serve, hello):
-    assert hint_labels(3, "ab") == ["aa", "ab", "ba"]
-    assert hint_labels(2, "ab") == ["a", "b"]
-    assert hint_labels(1, "ab") == ["a"]
     for bad in ("a", "aa", "aB", "a-", "abcdefghijklmnopqrstuvwxyz0123456789x", 7):
         assert not hint_alphabet_ok(bad), bad
 
@@ -3282,13 +3264,13 @@ def selftest_hints(serve, hello):
     items = listed["items"]
     assert len(items) == 12 and [i["index"] for i in items] == list(range(12))
     assert {i["kind"] for i in items} == set(HINT_KINDS)
-    assert {len(i["label"]) for i in items} == {2}
-    assert items[0]["label"] == "aa" and items[11]["label"] == "sd"
+    assert [i["label"] for i in items] == ["a", "s", "d", "f", "g", "h", "j", "k",
+                                           "la", "ls", "ld", "lf"]
     assert items[0]["url"] == "https://mock.invalid/link/1" and items[1]["url"] is None
     # The labels are drawn into the frames.
     labelled = client.settle()
     assert labelled and labelled[1] != before[1]
-    client.send({"type": "hints_narrow", "view": view, "id": 2, "prefix": "s"})
+    client.send({"type": "hints_narrow", "view": view, "id": 2, "prefix": "l"})
     narrowed = client.settle()
     assert narrowed and narrowed[1] != labelled[1]
     # Another id is refused; an index that is no item's activates nothing.
@@ -3333,10 +3315,10 @@ def selftest_hints(serve, hello):
     hints(8)
     listed = client.control("hints_list")
     assert len(listed["items"]) == 1000 and listed["truncated"] is True
-    assert {len(i["label"]) for i in listed["items"]} == {4}
+    assert {len(i["label"]) for i in listed["items"]} == {3, 4}
     hints(9, "ab")
     listed = client.control("hints_list")
-    assert {len(i["label"]) for i in listed["items"]} == {10}
+    assert {len(i["label"]) for i in listed["items"]} == {9, 10}
 
     client.send({"type": "load", "view": view, "url": "mock://hints-expire"})
     assert client.control("hints_cancelled")["id"] == 9
@@ -3344,7 +3326,7 @@ def selftest_hints(serve, hello):
     client.control("state")
     hints(10)
     client.control("hints_list")
-    # A prefix must be of the alphabet and no longer than the labels.
+    # A prefix must be of the alphabet and no longer than the longest label.
     for bad in ("x", "aaa", 3, None):
         client.send({"type": "hints_narrow", "view": view, "id": 10, "prefix": bad})
         assert "bad hint prefix" in refused(10)

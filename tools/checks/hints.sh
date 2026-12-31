@@ -8,6 +8,8 @@ set -u
     || fail "hints script"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page hints-hidden.html)" --script "$CHECKS_DIR/hints-hidden.txt" \
     || fail "hints-hidden script"
+"${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page hints-clipped.html)" --viewport 800x600@1 --script "$CHECKS_DIR/hints-clipped.txt" \
+    || fail "hints-clipped script"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page hints-hostile.html)" --script "$CHECKS_DIR/hints-hostile.txt" \
     || fail "hints-hostile script"
 "${CLIENT[@]}" --server "$SERVER" --timeout 15 --url "$(page hints-dialog.html)" --script "$CHECKS_DIR/hints-dialog.txt" \

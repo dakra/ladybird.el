@@ -198,10 +198,12 @@ that outlives its clients."
   :type 'boolean
   :group 'ladybird)
 
-(defcustom ladybird-hint-alphabet "asdfghjkl"
+(defcustom ladybird-hint-alphabet "fjdkslaghrueivmcn"
   "Characters the labels of `ladybird-follow-hint' are made of.
 These are 2 to 36 different characters, each a lower case letter from
-a to z or a digit."
+a to z or a digit, those easiest to type first.  With more elements
+than characters the last ones begin the longer labels, so leave out
+those that are hard to type."
   :type 'string
   :group 'ladybird)
 

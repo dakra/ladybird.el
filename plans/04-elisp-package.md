@@ -85,7 +85,7 @@ of a canvas, and tests substitute the fake module.
 | `ladybird-field-focus-functions` | `(ladybird-follow-field-focus)` | Hook run with FOCUSED and ACTIVATION when `ladybird--field-focused` changes; the default leaves command mode while a field has the focus. |
 | `ladybird-scroll-step` | `nil` | Pixels for `n`/`p`; `nil` = `(frame-char-height)` × 3. |
 | `ladybird-console-buffer` | `"*ladybird-console*"` | |
-| `ladybird-hint-alphabet` | `"asdfghjkl"` | Characters the server makes hint labels of (protocol §6.1): 2 to 36 different characters of `a`–`z`, `0`–`9`; `ladybird-follow-hint` refuses another value with a `user-error`. |
+| `ladybird-hint-alphabet` | `"fjdkslaghrueivmcn"` | Characters the server makes hint labels of (protocol §6.1): 2 to 36 different characters of `a`–`z`, `0`–`9`; `ladybird-follow-hint` refuses another value with a `user-error`. |
 
 ### 2.2 Commands
 

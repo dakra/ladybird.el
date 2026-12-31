@@ -54,7 +54,7 @@
     },
     {
       "group": "list",
-      "comment": "the page's four elements are listed in document order and labelled"
+      "comment": "the page's four elements are listed in document order and labelled, the largest first"
     },
     {
       "keys": "C-c C-o"
@@ -65,7 +65,7 @@
     },
     {
       "assert": {
-        "eval": "(equal (ladybird-live-hint-values 'label) '(\"a\" \"s\" \"d\" \"f\"))"
+        "eval": "(equal (ladybird-live-hint-values 'label) '(\"d\" \"j\" \"f\" \"k\"))"
       }
     },
     {
@@ -125,7 +125,7 @@
       "pred": "(and ladybird--hint (not (ladybird--hint-waiting ladybird--hint)))"
     },
     {
-      "keys": "s"
+      "keys": "j"
     },
     {
       "wait": "until",
@@ -157,7 +157,7 @@
       "pred": "(and ladybird--hint (not (ladybird--hint-waiting ladybird--hint)))"
     },
     {
-      "keys": "d"
+      "keys": "f"
     },
     {
       "wait": "until",
@@ -193,7 +193,7 @@
       "comment": "a checkbox is toggled; the text field the hint left command mode for loses the focus"
     },
     {
-      "keys": "f"
+      "keys": "k"
     },
     {
       "wait": "until",
@@ -222,7 +222,7 @@
       "pred": "(and ladybird--hint (not (ladybird--hint-waiting ladybird--hint)))"
     },
     {
-      "keys": "a"
+      "keys": "d"
     },
     {
       "wait": "until",

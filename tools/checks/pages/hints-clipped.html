@@ -1,0 +1,18 @@
+<!doctype html>
+<title>clipped</title>
+<style>
+  body { margin: 0; font: 16px/16px monospace; }
+  .p { position: absolute; left: 20px; }
+  .clip { width: 200px; height: 20px; overflow: hidden; }
+  iframe { border: 0; }
+</style>
+<button class=p style="top: 10px; width: 300px; height: 60px">whole button</button>
+<div class="p clip" style="top: 100px"><a href="#block" style="display: block; height: 400px">block link</a></div>
+<div class="p clip" style="top: 140px"><a href="#inline">inline link of more words than its narrow box has lines to show them on</a></div>
+<div class="p clip" style="top: 180px; overflow: auto" id=pane><button style="display: block; width: 180px; height: 300px" onclick="document.title = 'scrolled:' + event.isTrusted">scrolled button</button></div>
+<iframe class="p clip" style="top: 220px" srcdoc="<style>body { margin: 0 }</style><button style='width: 700px; height: 300px'>framed button</button>"></iframe>
+<div class="p clip" style="top: 320px"><iframe style="width: 200px; height: 200px" srcdoc="<style>body { margin: 0 }</style><button style='width: 200px; height: 200px'>button in a cut frame</button>"></iframe></div>
+<div style="height: 0; overflow: hidden"><a href="#escaped"><span class=p style="top: 260px; width: 250px; height: 40px">escaped link</span></a></div>
+<script>
+  pane.scrollTop = 100;
+</script>
