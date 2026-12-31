@@ -56,6 +56,8 @@
 
 (defvar ladybird-test-sent nil
   "The messages written to connections, newest first.")
+(defvar ladybird-test-nil-fields nil
+  "The records sent with a nil field, which JSON has as {} and not as false.")
 
 (defvar ladybird-test-processes nil
   "The processes `ladybird-test-open' made.")
@@ -106,6 +108,7 @@
          (ladybird-test-processes nil)
          (ladybird-test-open-error nil)
          (ladybird-test-opened nil)
+         (ladybird-test-nil-fields nil)
          (ladybird--keepalive-timer nil)
          (ladybird--update-timer nil)
          (ladybird-reconnect t)
@@ -119,9 +122,12 @@
      (cl-letf (((symbol-function 'ladybird--open-process) #'ladybird-test-open)
                ((symbol-function 'ladybird--write)
                 (lambda (_conn bytes)
+                  (when (string-match-p "[a-z_]\":{}" bytes)
+                    (push bytes ladybird-test-nil-fields))
                   (push (ladybird-test-decode bytes) ladybird-test-sent))))
        (unwind-protect
-           (progn ,@body)
+           (progn ,@body
+                  (should-not ladybird-test-nil-fields))
          (dolist (conn ladybird--conns)
            (ladybird--disconnect conn))
          (when ladybird--keepalive-timer

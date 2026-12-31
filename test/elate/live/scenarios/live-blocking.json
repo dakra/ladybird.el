@@ -1,0 +1,47 @@
+{
+  "name": "live-blocking",
+  "comment": "B switches content blocking for the site of the page, with a prefix argument for all sites, and loads the page again.",
+  "params": {"server": "stdio"},
+  "variants": {"stdio": {"server": "stdio"}, "socket": {"server": "socket"}, "ssh": {"server": "ssh"}, "forward": {"server": "forward"}},
+  "defaults": {"timeout": 20},
+  "session": {"ui": "gui", "size": "100x35", "eval_file": ["../lib/ladybird-live.el"]},
+  "steps": [
+    {"group": "setup", "comment": "a filter of the user's own hides the red block"},
+    {"eval": "(progn (ladybird-live-start \"{{server}}\" \"index.html\") t)", "timeout": 120},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"index\")", "timeout": 60},
+    {"eval": "(progn (ladybird-live-in-page (ladybird-goto-url \"about:settings#blocking\")) t)"},
+    {"wait": "until", "pred": "(ladybird-live-in-page (equal (ladybird-eval-sync \"typeof ladybird\") \"object\"))"},
+    {"eval": "(ladybird-live-in-page (ladybird-eval-sync \"ladybird.sendMessage('setCustomContentBlockerFilters', '###red'); 0\"))"},
+    {"eval": "(progn (ladybird-live-load \"index.html\") t)"},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"index\")"},
+    {"wait": "until", "pred": "(equal (ladybird-live-color 50 50) \"#ff0000\")"},
+
+    {"group": "off", "comment": "it is off in a new profile"},
+    {"keys": "C-c C-e", "delivery": "events"},
+    {"keys": "B", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-messages-p \"ladybird: content blocking is off for all sites; C-u B switches it on$\")"},
+    {"assert": {"eval": "(equal (ladybird-live-color 50 50) \"#ff0000\")"}},
+
+    {"group": "on"},
+    {"keys": "C-u B", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-messages-p \"ladybird: content blocking on$\")"},
+    {"wait": "until", "pred": "(equal (ladybird-live-color 50 50) \"#ffffff\")"},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"index\")"},
+    {"keys": "B", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-messages-p \"ladybird: content blocking off for 127.0.0.1$\")"},
+    {"wait": "until", "pred": "(equal (ladybird-live-color 50 50) \"#ff0000\")"},
+    {"keys": "B", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-messages-p \"ladybird: content blocking on for 127.0.0.1$\")"},
+    {"wait": "until", "pred": "(equal (ladybird-live-color 50 50) \"#ffffff\")"},
+    {"keys": "C-u B", "delivery": "events"},
+    {"wait": "until", "pred": "(ladybird-live-messages-p \"ladybird: content blocking off$\")"},
+    {"wait": "until", "pred": "(equal (ladybird-live-color 50 50) \"#ff0000\")"},
+
+    {"group": "health", "comment": "every frame was acknowledged and none dropped"},
+    {"eval": "(progn (sleep-for 0.5) t)"},
+    {"assert": {"eval": "(ladybird-live-healthy-p)"}},
+
+    {"group": "cleanup"},
+    {"eval": "(ladybird-live-cleanup)", "timeout": 60}
+  ]
+}

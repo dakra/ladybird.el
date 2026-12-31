@@ -133,6 +133,7 @@ places, and `ladybird-live-color` reads a pixel through the module's test access
 | `live-crash` | a prompt withdrawn by a crash, the crash message, the page coming back |
 | `live-login` | a user name and a password for HTTP authentication: typed, refused, declined and from `auth-source` |
 | `live-dark` | pages that follow a dark and a light theme of Emacs, `D` and `C-u D` for force dark mode |
+| `live-blocking` | `B` and `C-u B` for content blocking, with a filter that hides a block of the page |
 | `live-find` | counting, stepping, case, the selection left by `C-g` |
 | `live-hints` | the list and its labels in the frames, cancelling, a button, a text field from command mode with user activation, a checkbox that takes the focus from it and brings command mode back, a link |
 | `live-viewport` | split, frame resize, a growing minibuffer, visibility, focus |

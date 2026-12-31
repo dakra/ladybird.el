@@ -2101,6 +2101,7 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "-" #'ladybird-zoom-out)
     (define-key map "0" #'ladybird-zoom-reset)
     (define-key map "D" #'ladybird-toggle-force-dark)
+    (define-key map "B" #'ladybird-toggle-content-blocking)
     (define-key map "w" #'ladybird-copy-url)
     (define-key map "c" #'ladybird-new-buffer)
     (define-key map "u" #'ladybird-reopen)
@@ -2301,10 +2302,10 @@ keys are commands; `page' sends them to the page."
     (define-key map (kbd "M-w") #'ladybird-copy-selection)
     (define-key map (kbd "C-w") #'ladybird-cut-selection)
     (define-key map [remap mark-whole-buffer] #'ladybird-select-all)
-    (define-key map [remap text-scale-adjust] #'ladybird-zoom-adjust)
     ;; `scroll-other-window' looks these up in the page buffer.
     (define-key map [remap scroll-up-command] #'ladybird-scroll-down-page)
     (define-key map [remap scroll-down-command] #'ladybird-scroll-up-page)
+    (define-key map [remap text-scale-adjust] #'ladybird-zoom-adjust)
     map)
   "Keymap of `ladybird-mode'.
 Its parent `ladybird--page-map' sends keys and mouse events to the page.")
@@ -3398,6 +3399,52 @@ the page alone.  The server keeps the settings, see `about:settings'."
                  ((and site (not (equal site all)))
                   (format "force dark mode %s, but %s for %s" all site host))
                  (t (format "force dark mode %s" all))))))))
+
+(defun ladybird-toggle-content-blocking (&optional all-sites)
+  "Switch whether the server blocks ads and trackers on the page's site.
+With ALL-SITES, interactively the prefix argument, switch it for all
+sites but those that it is off for.  Load the page again if it has a
+site that this changes.  The server keeps the settings and has the
+filters, see `about:settings#blocking'."
+  (interactive "P" ladybird-mode)
+  (ladybird--check-view)
+  (unless (ladybird--feature-p ladybird--conn "content_blocking")
+    (user-error "The server on %s cannot switch content blocking"
+                (ladybird--conn-name ladybird--conn)))
+  (let ((buffer (current-buffer))
+        (url (ladybird--url)))
+    (ladybird--request
+     ladybird--conn "toggle_content_blocking"
+     `((view . ,ladybird--view) (scope . ,(if all-sites "all" "site")))
+     (lambda (answer)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (ladybird--content-blocking-toggled answer all-sites url)))))))
+
+(defun ladybird--content-blocking-toggled (answer all-sites url)
+  "Tell what ANSWER to `toggle_content_blocking' says and reload the page.
+ALL-SITES is non-nil when the message was for all sites.  A page that is
+no longer at URL is not reloaded."
+  (let-alist answer
+    (message "ladybird: %s"
+             (cond
+              ((equal .type "error") .message)
+              ((and all-sites (not .all)) "content blocking off")
+              ((not .all)
+               (substitute-command-keys
+                "content blocking is off for all sites; \\[universal-argument] \
+\\[ladybird-toggle-content-blocking] switches it on"))
+              ((not (or .site all-sites))
+               (format "content blocking off for %s" .host))
+              (t
+               (concat "content blocking on"
+                       (cond ((not all-sites) (format " for %s" .host))
+                             ((and (not .site) (not (equal .host "")))
+                              (format ", but off for %s" .host)))
+                       (unless .filters
+                         "; no filters are loaded yet, see about:settings#blocking")))))
+    (when (and .filters (if all-sites .site .all) (equal url (ladybird--url)))
+      (ladybird--send-view "reload" '(bypass_cache . :false)))))
 
 (defun ladybird-copy-url ()
   "Copy the page's URL to the kill ring."

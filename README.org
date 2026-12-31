@@ -250,6 +250,7 @@ If you'd rather start in page mode, set =ladybird-initial-mode= to =page=.
 | =u=                                   | reopen the page you closed last                |
 | =w=                                   | copy the URL                                   |
 | =D=                                   | [[#dark][force dark mode]] on or off; with =C-u= for this site |
+| =B=                                   | [[#blocking][ad blocking]] on or off for this site; with =C-u= for all sites |
 | =S=                                   | take a [[#screenshots][screenshot]]            |
 | =v=                                   | view the source                                |
 | =a=, =d=                              | [[#detach][attach, detach]]                    |
@@ -509,6 +510,37 @@ Both are remembered.
 
 To make pages light or dark whatever your theme is, open =about:settings= and look under
 Appearance.
+
+** Blocking ads
+:properties:
+:custom_id: blocking
+:end:
+
+The server can block ads and trackers.  It doesn't until you switch that on and choose filter
+lists:
+
+1. Press =C-u B= in a page.
+2. Open =about:settings#blocking= and choose lists, such as EasyList.  You can add lists by URL and
+   write filters of your own there, too.  Then reload the pages that are open.
+
+If a site breaks, =B= switches blocking off for it, or on again, and reloads the page.  This is
+remembered, so it isn't possible in a [[#private][private page]].
+
+** Extensions
+:properties:
+:custom_id: extensions
+:end:
+
+Browser extensions made for Firefox can run in the server.  Name a file from
+[[https://addons.mozilla.org][addons.mozilla.org]], or the directory of an extension you're writing, before the server starts:
+
+#+begin_src emacs-lisp
+(setq ladybird-program-arguments '("--load-extension" "/home/me/extensions/some.xpi"))
+#+end_src
+
+Repeat =--load-extension= for more.  The files have to be on the server's machine.
+=about:extensions= lists what is loaded and opens the options, but its install button does nothing.
+There are no toolbar buttons, so what an extension offers only in its button is out of reach.
 
 ** Screenshots and source
 :properties:

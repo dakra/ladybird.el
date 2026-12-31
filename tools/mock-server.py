@@ -622,6 +622,8 @@ class Server:
         # Whether pages are forced dark, and what holds for the sites with a setting of their own.
         self.force_dark = False
         self.force_dark_per_host = {}
+        self.content_blocking = False
+        self.sites_without_content_blocking = set()
         self.logged_in = False
         # The cookies of the server and, under True, those of its private session.
         self.cookies = {False: {}, True: {}}
@@ -877,6 +879,7 @@ class Server:
                                               or not self.args.server_control_cookies),
                                              ("color_scheme", False),
                                              ("force_dark", False),
+                                             ("content_blocking", False),
                                              ("authentication", False),
                                              ("shm_ring", not self.args.shm),
                                              ("audio", False))
@@ -2149,6 +2152,27 @@ class Server:
         self.tell({"type": "force_dark", "view": view.id, **self.request_of(m), "all": self.force_dark,
                    **({"site": own[host]} if host in own else {}), "host": host})
 
+    def on_toggle_content_blocking(self, _client, m):
+        view = self.view_of(m)
+        if not view:
+            return
+        host = urllib.parse.urlsplit(view.url).hostname or ""
+        host = f"[{host}]" if ":" in host else host
+        excepted, scope = self.sites_without_content_blocking, m.get("scope")
+        refusal = ("toggle_content_blocking needs scope all or site" if scope not in ("all", "site")
+                   else None if scope == "all"
+                   else "the page has no site" if not host
+                   else "a private page has no content blocking setting for its site" if view.private else None)
+        if refusal:
+            self.tell({"type": "error", "view": view.id, **self.request_of(m), "message": refusal})
+            return
+        if scope == "all":
+            self.content_blocking = not self.content_blocking
+        elif self.content_blocking:
+            excepted ^= {host}
+        self.tell({"type": "content_blocking", "view": view.id, **self.request_of(m), "all": self.content_blocking,
+                   **({"site": host not in excepted} if host else {}), "host": host, "filters": True})
+
     def on_zoom(self, _client, m):
         view = self.view_of(m)
         if view:
@@ -3231,8 +3255,8 @@ def selftest_hints(serve, hello):
                                    "control_input", "control_own_views", "shut_down", "control_pickers",
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
-                                   "control_media_features", "color_scheme", "force_dark", "authentication",
-                                   "audio"]
+                                   "control_media_features", "color_scheme", "force_dark", "content_blocking",
+                                   "authentication", "audio"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -3382,8 +3406,8 @@ def selftest_hints(serve, hello):
                            "--no-source", "--no-control", "--views", "1")
     client.send(hello)
     welcome = client.expect("welcome")
-    assert welcome["features"] == ["private_views", "color_scheme", "force_dark", "authentication",
-                                   "audio"], welcome
+    assert welcome["features"] == ["private_views", "color_scheme", "force_dark", "content_blocking",
+                                   "authentication", "audio"], welcome
     assert "downloads" not in welcome
     view = welcome["views"][0]["view"]
     client.control("state")
@@ -3502,6 +3526,27 @@ def selftest_eval(serve, hello):
         (True, None), (True, False), (False, False), (False, True), (False, None)]
     client.send({"type": "toggle_force_dark", "view": view, "request": 19})
     assert "scope all or site" in client.control("error")["message"]
+
+    # Blocking that is off for all sites has nothing to switch for one.
+    def toggle_blocking(scope):
+        client.send({"type": "toggle_content_blocking", "view": view, "request": 20, "scope": scope})
+        answer = client.expect("content_blocking")
+        assert (answer["view"], answer["request"], answer["host"]) == (view, 20, "two"), answer
+        return answer["all"], answer["site"]
+
+    assert [toggle_blocking(scope) for scope in ("site", "all", "site", "all", "all", "site")] == [
+        (False, True), (True, True), (True, False), (False, False), (True, False), (True, True)]
+    client.send({"type": "toggle_content_blocking", "view": view, "request": 21})
+    assert "scope all or site" in client.control("error")["message"]
+    for url, private, reason in (("about:blank", False, "no site"), ("mock://three", True, "private page")):
+        client.send({"type": "create_view", "request": 22, "url": url, "private": private})
+        other = client.control("view_created")["view"]
+        client.control("state")
+        client.control("load_finished")
+        client.send({"type": "toggle_content_blocking", "view": other, "request": 23, "scope": "site"})
+        assert reason in client.control("error")["message"]
+        client.send({"type": "close_view", "view": other})
+        client.control("view_closed")
 
     # The errors of a view that closes come before its view_closed.
     client.send({"type": "create_view", "request": 12, "url": "mock://three"})

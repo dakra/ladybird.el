@@ -3560,6 +3560,64 @@ Buffers of files in `dir' are killed afterwards."
                                 (request . ,(alist-get 'request sent)))))
                        (list (concat "ladybird: " text))))))))
 
+(ert-deftest ladybird-render-test-toggle-content-blocking ()
+  (ladybird-render-test-with-view
+    (should-error (ladybird-toggle-content-blocking) :type 'user-error)
+    (should-not (ladybird-test-sent))
+    (push '(features . ["content_blocking"]) (ladybird--conn-server-info conn))
+    (ladybird-command-mode 1)
+    (should (eq (key-binding "B") #'ladybird-toggle-content-blocking))
+    (pcase-dolist
+        (`(,all-sites ,answer ,text ,reloads)
+         '((nil ((all . t) (site . :false) (filters . t))
+                "content blocking off for example.org" t)
+           (nil ((all . t) (site . t) (filters . t))
+                "content blocking on for example.org" t)
+           (nil ((all . :false) (site . t) (filters . t))
+                "content blocking is off for all sites; C-u B switches it on" nil)
+           (nil ((type . "error") (message . "the page has no site"))
+                "the page has no site" nil)
+           ((4) ((all . t) (site . t) (filters . t)) "content blocking on" t)
+           ((4) ((all . t) (site . :false) (filters . t))
+            "content blocking on, but off for example.org" nil)
+           ((4) ((all . t) (site . t) (filters . :false))
+            "content blocking on; no filters are loaded yet, see about:settings#blocking"
+            nil)
+           ((4) ((all . t) (host . "") (filters . t)) "content blocking on" nil)
+           ((4) ((all . :false) (site . t) (filters . t)) "content blocking off" t)))
+      (setq ladybird-test-sent nil)
+      (ladybird-toggle-content-blocking all-sites)
+      (let ((sent (car (ladybird-test-sent "toggle_content_blocking"))))
+        (should (equal (alist-get 'scope sent) (if all-sites "all" "site")))
+        (should (equal (alist-get 'view sent) 1))
+        (should (equal (ladybird-render-test-messages
+                        (ladybird-test-receive
+                         conn `(,@answer (type . "content_blocking") (view . 1)
+                                (host . "example.org")
+                                (request . ,(alist-get 'request sent)))))
+                       (list (concat "ladybird: " text))))
+        (should (equal (length (ladybird-test-sent "reload")) (if reloads 1 0)))))
+    ;; The page went elsewhere, or its buffer is gone, before the answer.
+    (ladybird--make-view-buffer conn 2 "mock://keeps-the-connection")
+    (pcase-dolist
+        (`(,change . ,messages)
+         `((,(lambda () (push '(url . "mock://two") ladybird--state))
+            "ladybird: content blocking on for one")
+           (,(lambda () (kill-buffer buffer)))))
+      (setq ladybird-test-sent nil)
+      (with-current-buffer buffer
+        (ladybird-toggle-content-blocking)
+        (funcall change))
+      (should (equal (ladybird-render-test-messages
+                      (ladybird-test-receive
+                       conn `((type . "content_blocking") (view . 1) (all . t) (site . t)
+                              (host . "one") (filters . t)
+                              (request
+                               . ,(alist-get 'request (car (ladybird-test-sent
+                                                            "toggle_content_blocking")))))))
+                     messages))
+      (should-not (ladybird-test-sent "reload")))))
+
 ;;; D1: navigation
 
 (ert-deftest ladybird-render-test-navigation ()
