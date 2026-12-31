@@ -2946,6 +2946,8 @@ machine ::1 login zoe password seven\n"
 (ert-deftest ladybird-render-test-private-command-history ()
   ;; Nor do calls with what was read for a private page stay in the command
   ;; history; what replaces them asks again.
+  ;; Loaded by the command, it would replace the stub of its function.
+  (require 'browse-url)
   (ladybird-render-test-with-view
     (let* ((commands '(ladybird-goto-url ladybird-follow-link ladybird-eval ladybird-click
                        ladybird-fill ladybird-screenshot ladybird-yank-from-kill-ring
@@ -2957,6 +2959,8 @@ machine ::1 login zoe password seven\n"
                    (cl-letf (((symbol-function 'read-string) read)
                              ((symbol-function 'ladybird--host)
                               (lambda (&rest _) ladybird-test-host))
+                             ((symbol-function 'browse-url-interactive-arg)
+                              (lambda (_prompt) (list (funcall read) nil)))
                              ((symbol-function 'ladybird--read-url) read)
                              ((symbol-function 'ladybird--read-url-on) read)
                              ((symbol-function 'ladybird--read-link) read)
