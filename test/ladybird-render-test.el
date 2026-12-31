@@ -2955,6 +2955,8 @@ machine ::1 login zoe password seven\n"
            (read (lambda (&rest _) (funcall reading) (concat "mock://" "a")))
            (call (lambda (command)
                    (cl-letf (((symbol-function 'read-string) read)
+                             ((symbol-function 'ladybird--host)
+                              (lambda (&rest _) ladybird-test-host))
                              ((symbol-function 'ladybird--read-url) read)
                              ((symbol-function 'ladybird--read-url-on) read)
                              ((symbol-function 'ladybird--read-link) read)
