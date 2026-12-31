@@ -1427,6 +1427,21 @@ the connection"
                            (alist-get 'dy wheel))
                      '(20 15 20))))))
 
+(ert-deftest ladybird-render-test-scroll-other-window ()
+  (ladybird-render-test-with-view
+    (ladybird-render-test-show 2.0)
+    (with-selected-window (split-window)
+      (switch-to-buffer (get-buffer-create "*scratch*"))
+      (dolist (command-mode '(nil t))
+        (with-current-buffer buffer
+          (ladybird-command-mode (if command-mode 1 -1)))
+        (setq ladybird-test-sent nil)
+        (scroll-other-window)
+        (scroll-other-window-down 2)
+        (should (equal (mapcar (lambda (m) (cl-signum (alist-get 'dy m)))
+                               (ladybird-test-sent))
+                       '(1 -1)))))))
+
 (ert-deftest ladybird-render-test-scroll-commands ()
   (ladybird-render-test-with-view
     (ladybird-render-test-show 2.0)
@@ -1437,6 +1452,8 @@ the connection"
       (ladybird-scroll-left)
       (ladybird-scroll-down-page)
       (ladybird-scroll-up-page)
+      (ladybird-scroll-down-page 3)
+      (ladybird-scroll-up-page '-)
       (ladybird-scroll-top)
       (ladybird-scroll-bottom))
     (let ((page (* 2 (- (window-body-height nil t) (frame-char-height)))))
@@ -1446,6 +1463,7 @@ the connection"
                              (ladybird-test-sent))
                      `((20 15 0 20) (20 15 0 -40) (20 15 20 0) (20 15 -20 0)
                        (20 15 0 ,page) (20 15 0 ,(- page))
+                       (20 15 0 ,(* 2 3 (frame-char-height))) (20 15 0 ,page)
                        (20 15 0 -2000000) (20 15 0 2000000)))))
     (dolist (command-mode '(nil t))
       (ladybird-command-mode (if command-mode 1 -1))

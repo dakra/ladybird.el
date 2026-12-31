@@ -1691,9 +1691,12 @@ touchpad."
   "Return the pixels a line scroll command moves."
   (or ladybird-scroll-step (* 3 (frame-char-height))))
 
-(defun ladybird--scroll-page ()
-  "Return the pixels a page scroll command moves."
-  (max 1 (- (window-body-height nil t) (frame-char-height))))
+(defun ladybird--scroll-page (arg)
+  "Return the pixels a page scroll command with the raw prefix ARG moves."
+  (let ((page (max 1 (- (window-body-height nil t) (frame-char-height)))))
+    (cond ((null arg) page)
+          ((eq arg '-) (- page))
+          (t (* (prefix-numeric-value arg) (frame-char-height))))))
 
 (defun ladybird-scroll-down-line (&optional n)
   "Scroll the page's content down by N steps of `ladybird-scroll-step'."
@@ -1715,15 +1718,17 @@ touchpad."
   (interactive "p")
   (ladybird--scroll (- (* (or n 1) (ladybird--scroll-step))) 0))
 
-(defun ladybird-scroll-down-page ()
-  "Scroll the page's content down by nearly a window height."
-  (interactive)
-  (ladybird--scroll 0 (ladybird--scroll-page)))
+(defun ladybird-scroll-down-page (&optional arg)
+  "Scroll the page's content down by nearly a window height.
+With a numeric prefix ARG scroll by that many text lines."
+  (interactive "P")
+  (ladybird--scroll 0 (ladybird--scroll-page arg)))
 
-(defun ladybird-scroll-up-page ()
-  "Scroll the page's content up by nearly a window height."
-  (interactive)
-  (ladybird--scroll 0 (- (ladybird--scroll-page))))
+(defun ladybird-scroll-up-page (&optional arg)
+  "Scroll the page's content up by nearly a window height.
+With a numeric prefix ARG scroll by that many text lines."
+  (interactive "P")
+  (ladybird--scroll 0 (- (ladybird--scroll-page arg))))
 
 (defun ladybird-scroll-top ()
   "Scroll to the top of the page."
@@ -2297,6 +2302,9 @@ keys are commands; `page' sends them to the page."
     (define-key map (kbd "C-w") #'ladybird-cut-selection)
     (define-key map [remap mark-whole-buffer] #'ladybird-select-all)
     (define-key map [remap text-scale-adjust] #'ladybird-zoom-adjust)
+    ;; `scroll-other-window' looks these up in the page buffer.
+    (define-key map [remap scroll-up-command] #'ladybird-scroll-down-page)
+    (define-key map [remap scroll-down-command] #'ladybird-scroll-up-page)
     map)
   "Keymap of `ladybird-mode'.
 Its parent `ladybird--page-map' sends keys and mouse events to the page.")

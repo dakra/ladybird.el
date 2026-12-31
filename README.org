@@ -334,7 +334,8 @@ These work in both modes:
 | =C-c C-e=, =C-c C-j=                   | command mode, page mode                               |
 
 =revert-buffer= reloads the page, and killing the buffer closes it.  A right click opens a menu
-for the link, image, selection or field under the pointer.
+for the link, image, selection or field under the pointer.  =C-M-v= and =C-M-S-v= in another window
+scroll the page.
 
 ** Evil and Meow
 :properties:
