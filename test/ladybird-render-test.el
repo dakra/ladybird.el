@@ -2943,6 +2943,84 @@ machine ::1 login zoe password seven\n"
         (call-interactively #'ladybird-switch-to-page))
       (should (equal adds '(nil))))))
 
+(ert-deftest ladybird-render-test-private-command-history ()
+  ;; Nor do calls with what was read for a private page stay in the command
+  ;; history; what replaces them asks again.
+  (ladybird-render-test-with-view
+    (let* ((commands '(ladybird-goto-url ladybird-follow-link ladybird-eval ladybird-click
+                       ladybird-fill ladybird-screenshot ladybird-yank-from-kill-ring
+                       ladybird-browse-url))
+           (older '((older "mock://a")))
+           (reading #'ignore)
+           (read (lambda (&rest _) (funcall reading) (concat "mock://" "a")))
+           (call (lambda (command)
+                   (cl-letf (((symbol-function 'read-string) read)
+                             ((symbol-function 'ladybird--read-url) read)
+                             ((symbol-function 'ladybird--read-url-on) read)
+                             ((symbol-function 'ladybird--read-link) read)
+                             ((symbol-function 'read-from-kill-ring) read)
+                             ((symbol-function 'ladybird--read-screenshot-kind)
+                              (lambda () '("visible"))))
+                     ;; Whether the command then works is not of interest.
+                     (save-current-buffer
+                       (ignore-errors (call-interactively command t)))
+                     (run-hooks 'post-command-hook))))
+           (kept (lambda (command)
+                   (setq command-history older)
+                   (funcall call command)
+                   (should (eq (cdr command-history) older))
+                   (car command-history)))
+           (asking (lambda (command) `(ladybird--call-again ',command ',current-prefix-arg)))
+           (command-history nil))
+      (setq ladybird--last-buffer buffer)
+      (dolist (command commands)
+        (should (equal (take 2 (funcall kept command)) (list command "mock://a"))))
+      (setq ladybird--private t)
+      (dolist (command (cons 'ladybird-private commands))
+        (should (equal (funcall kept command) (funcall asking command))))
+      ;; The prefix argument stays.
+      (let ((current-prefix-arg '(4)))
+        (should (equal (funcall kept 'ladybird-goto-url)
+                       (funcall asking 'ladybird-goto-url))))
+      (cl-letf (((symbol-function 'ladybird-goto-url)
+                 (lambda (arg) (interactive "P") (should (equal arg '(4))))))
+        (let ((call (car command-history)))
+          (apply (car call) (mapcar #'eval (cdr call)))))
+      ;; A page chosen by its name is not kept either, private or not.
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt _table &rest args) (nth 4 args))))
+        (dolist (private '(t nil))
+          (setq ladybird--private private)
+          (should (equal (funcall kept 'ladybird-switch-to-page)
+                         (funcall asking 'ladybird-switch-to-page)))))
+      ;; `repeat' asks again too, instead of taking an older call.
+      (setq ladybird--private t
+            command-history '((ladybird-goto-url "mock://older" nil))
+            ladybird-test-sent nil)
+      (funcall call 'ladybird-goto-url)
+      (cl-letf (((symbol-function 'repeat-message) #'ignore)
+                (last-repeatable-command 'ladybird-goto-url)
+                (last-command-event ?z))
+        (funcall call 'repeat))
+      (should (equal (mapcar (lambda (sent) (alist-get 'url sent)) (ladybird-test-sent "load"))
+                     '("mock://a" "mock://a")))
+      (should (equal (car (last command-history)) '(ladybird-goto-url "mock://older" nil)))
+      ;; A call from Lisp takes nothing away.
+      (setq command-history '((ladybird-eval "mock://a" ignore)))
+      (ignore-errors (ladybird-eval "mock://a" #'ignore))
+      (run-hooks 'post-command-hook)
+      (should (equal command-history '((ladybird-eval "mock://a" ignore))))
+      ;; Nor does one of `call-interactively' that is not recorded.
+      (setq command-history `((other ,buffer)))
+      (let ((ladybird--unrecorded `(((,buffer) nil ,command-history))))
+        (ladybird--unrecord))
+      (should (equal command-history `((other ,buffer))))
+      ;; What counts is the page as the reading begins.
+      (setq ladybird--last-buffer buffer)
+      (with-temp-buffer
+        (setq reading (lambda () (with-current-buffer buffer (setq ladybird--private nil))))
+        (should (equal (funcall kept 'ladybird-eval) (funcall asking 'ladybird-eval)))))))
+
 (ert-deftest ladybird-render-test-clipboard ()
   (ladybird-render-test-with-view
     (ladybird-test-receive conn '((type . "clipboard") (view . 1)
@@ -4761,6 +4839,16 @@ opened")))
                                  (buffer-string))
                                "a picture")))
               (should-not (file-exists-p shot))
+              ;; Of a private page the call is not kept.
+              (with-current-buffer buffer (setq ladybird--private t))
+              (let ((command-history nil))
+                (cl-letf (((symbol-function 'ladybird--read-screenshot-kind)
+                           (lambda () '("element" "#go"))))
+                  (call-interactively #'ladybird-org-insert-screenshot t))
+                (run-hooks 'post-command-hook)
+                (should (= (length (ladybird-test-sent "screenshot")) 2))
+                (should (equal command-history
+                               '((ladybird--call-again 'ladybird-org-insert-screenshot 'nil)))))
               (set-buffer-modified-p nil))))
       (delete-directory directory t))))
 

@@ -354,6 +354,46 @@ is none afterwards."
   `(let ((history-add-new-input (and history-add-new-input (not ,private))))
      ,@body))
 
+(defvar ladybird--unrecorded nil
+  "Arguments that are to leave the variable `command-history'.
+Each element is a list (ARGS PREFIX OLDER): the arguments, the prefix
+argument of their command, and the history without its call.")
+
+(defun ladybird--call-again (command prefix)
+  "Call COMMAND interactively with the prefix argument PREFIX."
+  (let ((current-prefix-arg prefix))
+    (call-interactively command)))
+
+(defun ladybird--unrecord ()
+  "Take the arguments in `ladybird--unrecorded' out of the command history.
+What replaces the call that has them reads them again."
+  (remove-hook 'post-command-hook #'ladybird--unrecord)
+  (pcase-dolist (`(,args ,prefix ,older)
+                 (prog1 ladybird--unrecorded (setq ladybird--unrecorded nil)))
+    (cl-loop for calls on command-history
+             until (eq calls older)
+             ;; A list is recorded quoted, and nil at the end can be left out.
+             when (cl-loop for arg in args
+                           for rest = (cdar calls) then (cdr rest)
+                           always (or (eq (car rest) arg)
+                                      (eq (car-safe (cdr-safe (car rest))) arg)))
+             return (setcar calls `(ladybird--call-again ',(caar calls) ',prefix)))))
+
+(defmacro ladybird--read-args (private &rest body)
+  "Return the list of arguments that BODY reads, for an interactive form.
+If PRIVATE, which is evaluated first, what BODY reads enters no history,
+and neither do the arguments: `call-interactively' puts them into the
+variable `command-history' before the command runs, and they leave it
+when the command is over."
+  (declare (indent 1) (debug t))
+  (let ((unrecorded (make-symbol "private")))
+    `(let* ((,unrecorded ,private)
+            (args (ladybird--with-history-unless ,unrecorded ,@body)))
+       (when ,unrecorded
+         (push (list args current-prefix-arg command-history) ladybird--unrecorded)
+         (add-hook 'post-command-hook #'ladybird--unrecord))
+       args)))
+
 (defun ladybird--send-view (type &rest fields)
   "Send a message of TYPE about the current buffer's view.
 FIELDS are the other fields, an alist.  Return non-nil if it was sent.
@@ -1847,7 +1887,9 @@ event is handled as usual."
 
 (defun ladybird-yank-from-kill-ring (text)
   "Paste TEXT, interactively a kill that is read with completion, into the page."
-  (interactive (list (read-from-kill-ring "Paste into the page: ")) ladybird-mode)
+  (interactive (ladybird--read-args ladybird--private
+                 (list (read-from-kill-ring "Paste into the page: ")))
+               ladybird-mode)
   (ladybird--paste text))
 
 (defun ladybird-xterm-paste (event)
@@ -2693,11 +2735,11 @@ the server's history, what its commands and dialogs read in the
 minibuffer enters no history of Emacs, and the pages it opens are
 private too.  URL and HOST are as for `ladybird'."
   (interactive
-   (let* ((history-add-new-input nil)
-          (host (if current-prefix-arg (ladybird--read-host nil t) (ladybird--host nil t))))
-     (list (ladybird--read-url-on host (format-prompt "Private URL" ladybird-home-url)
-                                  ladybird-home-url)
-           host)))
+   (ladybird--read-args t
+     (let ((host (if current-prefix-arg (ladybird--read-host nil t) (ladybird--host nil t))))
+       (list (ladybird--read-url-on host (format-prompt "Private URL" ladybird-home-url)
+                                    ladybird-home-url)
+             host))))
   (ladybird--open (if (or (null url) (string-empty-p url)) ladybird-home-url url)
                 (if (consp host) host (ladybird--host host))
                 t))
@@ -3016,7 +3058,8 @@ enters no history."
                                  (format "  [%s]" (ladybird--conn-name
                                                    (ladybird--page-conn page))))
                             (ladybird--opened-by page)))))))
-     (list (ladybird--read-page "Page: " candidates annotate))))
+     (ladybird--read-args t
+       (list (ladybird--read-page "Page: " candidates annotate)))))
   (when (consp buffer)
     (setq buffer (car (ladybird--restore-kept (car buffer) (cdr buffer)))))
   (unless (buffer-live-p buffer)
@@ -3253,10 +3296,10 @@ new buffer opens on the current buffer's host, private when the current
 page is.  URL is then read with the pages the server visited last as
 completions, and the page's URL as default."
   (interactive
-   (list (ladybird--with-history-unless ladybird--private
-           (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
-                               (ladybird--url) ladybird--conn))
-         current-prefix-arg)
+   (ladybird--read-args ladybird--private
+     (list (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
+                               (ladybird--url) ladybird--conn)
+           current-prefix-arg))
    ladybird-mode)
   (when (string-empty-p url)
     (user-error "No URL"))
@@ -3422,7 +3465,7 @@ by ssh."
   (interactive
    (progn
      (ladybird--check-view)
-     (ladybird--with-history-unless ladybird--private
+     (ladybird--read-args ladybird--private
        (let ((path (read-string (format "Save screenshot on %s as (empty: show it): "
                                         (ladybird--conn-name ladybird--conn))))
              (what (ladybird--read-screenshot-kind)))
@@ -3600,7 +3643,7 @@ CALLBACK can run in a process filter, with the limits that
 is shown.
 
 Interactively, show the value."
-  (interactive (ladybird--with-history-unless (ladybird--target-private-p)
+  (interactive (ladybird--read-args (ladybird--target-private-p)
                  (list (read-string "Eval in page: " nil 'ladybird-eval-history)
                        #'ladybird--show-value)))
   (with-current-buffer (ladybird--target-buffer t)
@@ -3700,7 +3743,7 @@ With CALLBACK return nil at once.  CALLBACK is called as that of
 `ladybird-eval' is, with t instead of a value.
 
 Interactively, read SELECTOR and do not wait."
-  (interactive (ladybird--with-history-unless (ladybird--target-private-p)
+  (interactive (ladybird--read-args (ladybird--target-private-p)
                  (list (read-string "Click: " nil 'ladybird-selector-history)
                        #'ladybird--report-error)))
   (ladybird--act "click" selector nil callback timeout))
@@ -3719,7 +3762,7 @@ error at once.  It is done when what the page began with the text has
 ended, as `ladybird-click' is.  CALLBACK and TIMEOUT are those of that.
 
 Interactively, read SELECTOR and TEXT and do not wait."
-  (interactive (ladybird--with-history-unless (ladybird--target-private-p)
+  (interactive (ladybird--read-args (ladybird--target-private-p)
                  (list (read-string "Fill: " nil 'ladybird-selector-history)
                        (read-string "Text: ")
                        #'ladybird--report-error)))
@@ -4006,10 +4049,11 @@ With a prefix argument NEW-BUFFER the link opens in a new page buffer."
   (interactive
    (let ((page (current-buffer)))
      (ladybird--check-view)
-     (list (prog1 (ladybird--read-link)
-             (unless (eq (current-buffer) page)
-               (user-error "The page has closed")))
-           current-prefix-arg))
+     (ladybird--read-args ladybird--private
+       (list (prog1 (ladybird--read-link)
+               (unless (eq (current-buffer) page)
+                 (user-error "The page has closed")))
+             current-prefix-arg)))
    ladybird-mode)
   (if-let* ((file (and (not new-buffer) (ladybird--file-link url))))
       (ladybird--open-file-link file)
@@ -4464,7 +4508,10 @@ The page buffer used last loads URL, unless there is none or
 NEW-SESSION is non-nil: then URL opens in a new page buffer on
 `ladybird-default-host'."
   (interactive (progn (require 'browse-url)
-                      (browse-url-interactive-arg "URL: ")))
+                      (ladybird--read-args
+                          (and (buffer-live-p ladybird--last-buffer)
+                               (buffer-local-value 'ladybird--private ladybird--last-buffer))
+                        (browse-url-interactive-arg "URL: "))))
   (let ((buffer (and (not new-session)
                      (buffer-live-p ladybird--last-buffer)
                      (with-current-buffer ladybird--last-buffer

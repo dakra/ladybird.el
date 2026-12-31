@@ -277,6 +277,33 @@
       "comment": "the private session has cookies of its own"
     },
     {
+      "eval": "(progn (select-window (display-buffer-same-window (nth 2 (ladybird-live-pages)) nil)) t)"
+    },
+    {
+      "keys": "C-c C-l",
+      "delivery": "events"
+    },
+    {
+      "wait": "prompt"
+    },
+    {
+      "eval": "(with-selected-window (active-minibuffer-window) (insert (ladybird-live-url \"second.html\")))"
+    },
+    {
+      "keys": "RET",
+      "delivery": "events"
+    },
+    {
+      "wait": "until",
+      "pred": "(ladybird-live-page-in-p (nth 2 (ladybird-live-pages)) \"second\")"
+    },
+    {
+      "assert": {
+        "eval": "(and (equal (car command-history) (quote (ladybird--call-again (quote ladybird-goto-url) (quote nil)))) (not (member (ladybird-live-url \"second.html\") ladybird-url-history)))"
+      },
+      "comment": "the URL read for a private page is in no history"
+    },
+    {
       "eval": "(progn (kill-buffer (nth 2 (ladybird-live-pages))) (set-window-buffer (selected-window) (car (ladybird-live-pages))) t)"
     },
     {

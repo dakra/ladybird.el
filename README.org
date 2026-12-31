@@ -591,9 +591,9 @@ closes and their downloads are over, which then leave =M-x ladybird-downloads=; 
 private page begins a new session.  A private page adds nothing to the server's history,
 and what its commands and dialogs read in the minibuffer, such as its URL, a search or
 the answer to a =prompt()=, enters no history of Emacs; that includes the host and URL
-that =M-x ladybird-private= reads.  The pages it opens are private too, and so are those
-that the commands above open from it, but for =M-x ladybird=.  Its mode line shows
-=:Private=.
+that =M-x ladybird-private= reads.  =C-x ESC ESC= runs a command of such a page again by
+asking anew.  The pages it opens are private too, and so are those that the commands above
+open from it, but for =M-x ladybird=.  Its mode line shows =:Private=.
 
 A server holds as many pages as its welcome's =max_views=: =zweipunkt= 16, or N
 with =--server-max-views=N= (=ladybird-program-arguments= for a server the package starts).
