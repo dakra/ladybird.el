@@ -414,8 +414,8 @@ and can remove every page of a site.  To clear the history, open =about:settings
 :end:
 
 =C-s= highlights the matches while you type and shows how many there are.  =C-s= and =C-r= go to
-the next and the previous one.  =RET= ends the search and keeps the highlights, =C-g= removes
-them.
+the next and the previous one.  =RET= ends the search with the match selected, and =M-s n= and
+=M-s p= go on from there.  =C-g= cancels the search.
 
 ** Forms and logins
 :properties:

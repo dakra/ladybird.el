@@ -1,6 +1,6 @@
 {
   "name": "live-find",
-  "comment": "Find in page: matches are counted while the string is typed, C-s and C-r step, the case of the string matters when it has a capital, RET keeps the matches and C-g ends the search.",
+  "comment": "Find in page: matches are counted while the string is typed, C-s and C-r step, the case of the string matters when it has a capital, RET ends the search, M-s n and M-s p take it up again and C-g cancels it.",
   "params": {"server": "stdio"},
   "variants": {"stdio": {"server": "stdio"}, "socket": {"server": "socket"}, "ssh": {"server": "ssh"}, "forward": {"server": "forward"}},
   "defaults": {"timeout": 20},
@@ -26,9 +26,11 @@
     {"keys": "C-r", "delivery": "events"},
     {"wait": "until", "pred": "(ladybird-live-in-page (equal ladybird--find-result (quote (2 . 3))))"},
     {"keys": "RET", "delivery": "events"},
-    {"eval": "(progn (sleep-for 0.3) t)"},
+    {"wait": "until", "pred": "(equal (ladybird-live-field \"sel\") \"Needle\")", "comment": "RET ends the search and leaves the match selected"},
+    {"assert": {"eval": "(ladybird-live-in-page (null ladybird--find-string))"}},
     {"keys": "M-s n"},
     {"wait": "until", "pred": "(ladybird-live-in-page (equal ladybird--find-result (quote (3 . 3))))", "comment": "M-s n steps after the prompt is closed"},
+    {"wait": "until", "pred": "(equal (ladybird-live-field \"sel\") \"needle\")", "comment": "and ends the search again"},
     {"keys": "M-s p"},
     {"wait": "until", "pred": "(ladybird-live-in-page (equal ladybird--find-result (quote (2 . 3))))"},
 

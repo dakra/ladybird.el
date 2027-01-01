@@ -115,7 +115,7 @@
     {"wait": "text", "pattern": "\\[log\\] console enabled", "buffer": "*ladybird-console*"},
     {"assert": {"eval": "(ladybird-elate-logged \"set_console\" 'enabled t)"}},
 
-    {"group": "find", "comment": "C-s searches as the string is typed, steps with C-s and C-r, RET keeps the matches and C-g ends the search"},
+    {"group": "find", "comment": "C-s searches as the string is typed, steps with C-s and C-r, RET ends the search, M-s n takes it up again and C-g cancels it"},
     {"eval": "(ladybird-elate-load \"mock://ooo\")"},
     {"wait": "until", "pred": "(equal (ladybird-elate-state 'url) \"mock://ooo\")"},
     {"eval": "(select-window (get-buffer-window (ladybird-elate-buffer)))"},
@@ -131,16 +131,16 @@
     {"wait": "until", "pred": "(ladybird-elate-in-page (equal ladybird--find-result '(4 . 4)))"},
     {"assert": {"eval": "(and (= 1 (ladybird-elate-count \"find_step\" 'direction \"next\")) (= 2 (ladybird-elate-count \"find_step\" 'direction \"previous\")))"}},
     {"keys": "RET", "delivery": "events"},
-    {"wait": "idle"},
-    {"assert": {"eval": "(= 1 (ladybird-elate-count \"find\"))"}, "comment": "RET sends nothing more"},
+    {"wait": "until", "pred": "(= 1 (ladybird-elate-count \"find\" 'query \"\"))", "comment": "RET ends the search"},
     {"keys": "M-s n"},
     {"wait": "until", "pred": "(ladybird-elate-in-page (equal ladybird--find-result '(1 . 4)))"},
+    {"wait": "until", "pred": "(= 2 (ladybird-elate-count \"find\" 'query \"\"))", "comment": "the step ends it again"},
     {"keys": "C-s", "delivery": "events"},
     {"wait": "prompt"},
     {"type": "zz"},
     {"wait": "until", "pred": "(ladybird-elate-in-page (equal ladybird--find-result '(0 . 0)))"},
     {"keys": "C-g", "delivery": "events"},
-    {"wait": "until", "pred": "(ladybird-elate-logged \"find\" 'query \"\")"},
+    {"wait": "until", "pred": "(= 3 (ladybird-elate-count \"find\" 'query \"\"))"},
 
     {"group": "cleanup"},
     {"eval": "(ladybird-elate-cleanup)"}

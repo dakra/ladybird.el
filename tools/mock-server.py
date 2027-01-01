@@ -2227,18 +2227,22 @@ class Server:
         view = self.view_of(m)
         if view:
             query, url = str(m.get("query") or ""), view.url
+            view.find_query = query
+            if not query:
+                # The end of a search has no answer, and a step takes the search up again.
+                return
             if not m.get("case_sensitive"):
                 query, url = query.lower(), url.lower()
-            view.find_query = str(m.get("query") or "")
-            view.find_total = url.count(query) if query else 0
+            view.find_total = url.count(query)
             view.find_index = 1 if view.find_total else 0
             self.find_result(view)
 
     def on_find_step(self, _client, m):
         view = self.view_of(m)
-        if view and view.find_total:
-            step = -1 if m.get("direction") == "previous" else 1
-            view.find_index = (view.find_index - 1 + step) % view.find_total + 1
+        if view:
+            if view.find_total:
+                step = -1 if m.get("direction") == "previous" else 1
+                view.find_index = (view.find_index - 1 + step) % view.find_total + 1
             self.find_result(view)
 
     def on_edit(self, _client, m):
@@ -2765,6 +2769,10 @@ def selftest():
     client.send({"type": "find", "view": view, "query": "O", "case_sensitive": False})
     result = client.expect("find_result")
     assert (result["index"], result["total"]) == (1, 2), result
+    client.send({"type": "find", "view": view, "query": "", "case_sensitive": False})
+    client.send({"type": "find_step", "view": view, "direction": "next"})
+    result = client.expect("find_result")
+    assert (result["query"], result["index"], result["total"]) == ("", 2, 2), result
     client.send({"type": "request_selection", "view": view, "request": 3})
     assert client.expect("selection")["request"] == 3
     client.send({"type": "close_view", "view": view})

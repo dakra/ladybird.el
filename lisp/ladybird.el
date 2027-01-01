@@ -294,7 +294,10 @@ size of its windows.")
   "Non-nil while `ladybird-toggle-console' has the page's console output on.")
 (defvar-local ladybird--repl nil "The REPL buffer of the page buffer.")
 (defvar-local ladybird--repl-page nil "The page buffer of the REPL buffer.")
-(defvar-local ladybird--find-string nil "The string last searched for in the page.")
+(defvar-local ladybird--find-string nil
+  "The string searched for in the page, or nil without a search.")
+(defvar-local ladybird--find-ended nil
+  "The string of the search that `ladybird-find-next' takes up again, or nil.")
 (defvar-local ladybird--find-result nil
   "The (INDEX . TOTAL) of the last search result, or nil.
 INDEX counts from 1 and is 0 without a match; TOTAL can be nil.")
@@ -5095,6 +5098,7 @@ program's or NEW-SESSION is non-nil: then URL opens in a new page buffer on
   "Search the current buffer's page for QUERY; an empty QUERY ends the search.
 The search ignores case unless QUERY has an upper case letter."
   (setq ladybird--find-string (and (not (string-empty-p query)) query)
+        ladybird--find-ended nil
         ladybird--find-result nil)
   (ladybird--send-view "find" `(query . ,query)
                      `(case_sensitive
@@ -5102,12 +5106,22 @@ The search ignores case unless QUERY has an upper case letter."
                            (let ((case-fold-search nil))
                              (string-match-p "[[:upper:]]" query))))))
 
+(defun ladybird--find-end ()
+  "End the search in the page so that a step can take it up again."
+  (setq ladybird--find-ended (or ladybird--find-string ladybird--find-ended)
+        ladybird--find-string nil)
+  (ladybird--send-view "find" '(query . "")
+                     `(case_sensitive . ,(ladybird--bool nil))))
+
 (defun ladybird--find-step (direction)
-  "Move to the next match in DIRECTION, \"next\" or \"previous\"."
+  "Move to the next match in DIRECTION, \"next\" or \"previous\".
+A search that `ladybird--find-end' ended is taken up for this step only."
   (ladybird--check-input)
-  (unless ladybird--find-string
+  (unless (or ladybird--find-string ladybird--find-ended)
     (user-error "No search in this page"))
-  (ladybird--send-view "find_step" `(direction . ,direction)))
+  (ladybird--send-view "find_step" `(direction . ,direction))
+  (unless ladybird--find-string
+    (ladybird--find-end)))
 
 (defun ladybird-find-next ()
   "Move to the next match of the last search in the page."
@@ -5156,7 +5170,8 @@ With nothing typed yet the last string of `ladybird-find-history' is
 taken up again."
   (when (and (string-empty-p (minibuffer-contents)) (car ladybird-find-history))
     (insert (car ladybird-find-history)))
-  (let ((sent (buffer-local-value 'ladybird--find-string ladybird--find-buffer)))
+  (let ((sent (with-current-buffer ladybird--find-buffer
+                (or ladybird--find-string ladybird--find-ended))))
     (ladybird--find-update)
     (when (equal sent (minibuffer-contents-no-properties))
       (with-current-buffer ladybird--find-buffer
@@ -5186,7 +5201,9 @@ The page shows the matches while the string is typed.
 \\<ladybird--find-minibuffer-map>\\[ladybird-find-minibuffer-next] and \
 \\[ladybird-find-minibuffer-previous] move to the next and the previous match, \
 \\[exit-minibuffer] ends
-with the matches left highlighted and \\[abort-minibuffers] ends the search."
+the search with the match left selected, and \\[abort-minibuffers] cancels it.
+After \\[exit-minibuffer], \\<ladybird-mode-map>\\[ladybird-find-next] and \
+\\[ladybird-find-previous] go on from that match."
   (interactive nil ladybird-mode)
   (ladybird--check-use)
   (let ((buffer (current-buffer))
@@ -5205,7 +5222,9 @@ with the matches left highlighted and \\[abort-minibuffers] ends the search."
           (when (buffer-live-p buffer)
             (with-current-buffer buffer
               (unless (equal query (or ladybird--find-string ""))
-                (ladybird--send-find query)))))
+                (ladybird--send-find query))
+              (when ladybird--find-string
+                (ladybird--find-end)))))
       (when (timerp ladybird--find-timer)
         (cancel-timer ladybird--find-timer))
       (when (overlayp ladybird--find-overlay)
@@ -5230,17 +5249,23 @@ The index of the current match counts from 1 and is 0 without a match;
 the total is nil when the server does not know it.  A result for
 another string than the one searched for is dropped."
   (ladybird--with-view conn msg
-    (when (equal (alist-get 'query msg) ladybird--find-string)
-      (let* ((index (or (alist-get 'index msg) 0))
-             (total (alist-get 'total msg))
-             (text (cond ((= index 0) "no match")
-                         (total (format "%d/%d" index total))
-                         (t (format "%d/?" index)))))
-        (setq ladybird--find-result (cons index total))
-        (if (and (eq ladybird--find-buffer buffer) (active-minibuffer-window))
-            (ladybird--find-show (format " [%s]" text))
-          (when (ladybird--echo-free-p)
-            (message "Find %s: %s" ladybird--find-string text)))))))
+    (let ((query (alist-get 'query msg))
+          (index (or (alist-get 'index msg) 0))
+          (total (alist-get 'total msg))
+          (string (or ladybird--find-string ladybird--find-ended)))
+      (when (and string
+                 (or (equal query string)
+                     ;; A result after the end of a search has an empty query.
+                     ;; So has the one for a new document, without a total.
+                     (and (not ladybird--find-string) (equal query "") total)))
+        (let ((text (cond ((= index 0) "no match")
+                          (total (format "%d/%d" index total))
+                          (t (format "%d/?" index)))))
+          (setq ladybird--find-result (cons index total))
+          (if (and (eq ladybird--find-buffer buffer) (active-minibuffer-window))
+              (ladybird--find-show (format " [%s]" text))
+            (when (ladybird--echo-free-p)
+              (message "Find %s: %s" string text))))))))
 
 
 ;;; Hints

@@ -6265,10 +6265,68 @@ already; new pages open there, the 2 pages open over stdio stay until they are c
                    '("Find new: 1/1" "Find new: 3/?")))
     (should (equal ladybird--find-result '(3)))))
 
+(ert-deftest ladybird-render-test-find-step-after-end ()
+  (ladybird-render-test-with-view
+    (ladybird--send-find "needle")
+    (ladybird--find-end)
+    (setq ladybird-test-sent nil)
+    (let ((end '((type . "find") (view . 1) (query . "") (case_sensitive))))
+      ;; The search is ended again without waiting for the results.
+      (ladybird-find-next)
+      (ladybird-find-previous)
+      (should (equal (ladybird-test-sent)
+                     `(((type . "find_step") (view . 1) (direction . "next"))
+                       ,end
+                       ((type . "find_step") (view . 1) (direction . "previous"))
+                       ,end)))
+      (setq ladybird-test-sent nil)
+      (should (equal (ladybird-render-test-messages
+                       (dolist (index '(3 2))
+                         (ladybird-test-receive
+                          conn `((type . "find_result") (view . 1) (query . "")
+                                 (index . ,index) (total . 3)))))
+                     '("Find needle: 3/3" "Find needle: 2/3")))
+      (should-not (ladybird-test-sent))
+      (should (equal ladybird--find-result '(2 . 3)))
+      ;; The result for a new document is not one of a step.
+      (should-not (ladybird-render-test-messages
+                    (ladybird-test-receive
+                     conn '((type . "find_result") (view . 1) (query . "")
+                            (index . 1) (total)))))
+      ;; A step that was still under way is none of a new search.
+      (ladybird-find-previous)
+      (ladybird--send-find "other")
+      (ladybird-test-receive
+       conn '((type . "find_result") (view . 1) (query . "")
+              (index . 1) (total . 3)))
+      (should-not ladybird--find-result)
+      (should (equal ladybird--find-string "other")))))
+
+(ert-deftest ladybird-render-test-find-again-in-minibuffer ()
+  (ladybird-render-test-with-view
+    (ladybird--send-find "needle")
+    (ladybird--find-end)
+    (setq ladybird-test-sent nil)
+    (let ((ladybird-find-history '("needle"))
+          (ladybird--find-buffer buffer))
+      (save-window-excursion
+        (with-temp-buffer
+          (set-window-buffer nil (current-buffer))
+          (cl-letf (((symbol-function 'active-minibuffer-window) #'selected-window))
+            ;; The string of the search that RET ended goes on to the next match.
+            (ladybird-find-minibuffer-next)
+            (should (equal (buffer-string) "needle"))
+            (ladybird-find-minibuffer-previous)))))
+    (should (equal (mapcar (lambda (m) (or (alist-get 'query m) (alist-get 'direction m)))
+                           (append (ladybird-test-sent "find")
+                                   (ladybird-test-sent "find_step")))
+                   '("needle" "next" "previous")))))
+
 (ert-deftest ladybird-render-test-find-command ()
   (ladybird-render-test-with-view
     (let ((prompt nil))
-      ;; RET searches for what was typed, if the timer has not already.
+      ;; RET searches for what was typed, if the timer has not already, and
+      ;; ends the search.
       (cl-letf (((symbol-function 'read-from-minibuffer)
                  (lambda (text _initial keymap &rest _)
                    (setq prompt (list text keymap ladybird--find-buffer))
@@ -6277,17 +6335,25 @@ already; new pages open there, the 2 pages open over stdio stay until they are c
       (should (equal prompt (list "Find in page: " ladybird--find-minibuffer-map
                                   buffer)))
       (should (equal (mapcar (lambda (m) (alist-get 'query m)) (ladybird-test-sent))
-                     '("needle")))
-      (should (equal ladybird--find-string "needle"))
+                     '("needle" "")))
+      (should-not ladybird--find-string)
       (should-not ladybird--find-buffer)
+      ;; The result can come before or after the server hears of the end.
+      (dolist (query '("needle" ""))
+        (should (equal (ladybird-render-test-messages
+                         (ladybird-test-receive
+                          conn `((type . "find_result") (view . 1) (query . ,query)
+                                 (index . 1) (total . 3))))
+                       '("Find needle: 1/3"))))
       (cl-letf (((symbol-function 'read-from-minibuffer)
                  (lambda (&rest _)
                    (with-current-buffer buffer (ladybird--send-find "needle"))
                    "needle")))
         (setq ladybird-test-sent nil)
         (ladybird-find-backward))
-      (should (= (length (ladybird-test-sent)) 1))
-      ;; A quit ends the search.
+      (should (equal (mapcar (lambda (m) (alist-get 'query m)) (ladybird-test-sent))
+                     '("needle" "")))
+      ;; A quit ends the search for good.
       (setq ladybird-test-sent nil)
       (cl-letf (((symbol-function 'read-from-minibuffer)
                  (lambda (&rest _) (signal 'quit nil))))
@@ -6295,6 +6361,7 @@ already; new pages open there, the 2 pages open over stdio stay until they are c
       (should (equal (mapcar (lambda (m) (alist-get 'query m)) (ladybird-test-sent))
                      '("")))
       (should-not ladybird--find-string)
+      (should-error (ladybird-find-next) :type 'user-error)
       (should (eq (lookup-key ladybird--find-minibuffer-map (kbd "C-s"))
                   #'ladybird-find-minibuffer-next))
       (should (eq (lookup-key ladybird--find-minibuffer-map (kbd "C-r"))
