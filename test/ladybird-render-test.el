@@ -2438,7 +2438,7 @@ texts after the first."
          '(("2026-12-25" [S-right])
            ;; The last thing done counts.
            ("2026-12-25" [?3 ?1 S-right])
-           ("2026-12-31" [S-right ?3 ?1])
+           ("2026-12-31" [S-right ?3 ?1 ?. ?1 ?2 ?. ?2 ?6])
            ("2026-12-25" [S-right ?3 ?1 f5])
            ("2026-12-25" [?f ?o ?o f5])
            ;; The calendar works on when the text is refused.
