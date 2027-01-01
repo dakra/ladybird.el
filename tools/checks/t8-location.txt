@@ -1,0 +1,11 @@
+# T8: run with --url dialogs.html --viewport 800x600@1, where the system has a source of locations.
+{"type":"set_focus","focused":true}
+settle 0.3
+
+# permission
+{"type":"mouse","kind":"move","x":100,"y":340,"buttons":[],"modifiers":0}
+{"type":"mouse","kind":"down","x":100,"y":340,"button":"left","buttons":["left"],"modifiers":0,"clicks":1}
+{"type":"mouse","kind":"up","x":100,"y":340,"button":"left","buttons":[],"modifiers":0,"clicks":1}
+expect permission name=geolocation is_file=true
+{"type":"permission_closed","id":"$id","outcome":"deny"}
+expect state title=geo:error:1

@@ -54,14 +54,6 @@ expect file_picker multiple=true accept.0=image/* accept.1=.txt
 {"type":"file_picker_closed","id":"$id","paths":["$dir/pages/text.html","$dir/pages/tall.html"]}
 expect state title=files:2
 
-# permission
-{"type":"mouse","kind":"move","x":100,"y":340,"buttons":[],"modifiers":0}
-{"type":"mouse","kind":"down","x":100,"y":340,"button":"left","buttons":["left"],"modifiers":0,"clicks":1}
-{"type":"mouse","kind":"up","x":100,"y":340,"button":"left","buttons":[],"modifiers":0,"clicks":1}
-expect permission name=geolocation is_file=true
-{"type":"permission_closed","id":"$id","outcome":"deny"}
-expect state title=geo:error:1
-
 # popup
 {"type":"mouse","kind":"move","x":100,"y":400,"buttons":[],"modifiers":0}
 {"type":"mouse","kind":"down","x":100,"y":400,"button":"left","buttons":["left"],"modifiers":0,"clicks":1}

@@ -188,6 +188,8 @@ exec {shutil.which('curl')} "$@"
 
     # One that is told to end leaves nothing.
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        # A shell cannot trap a signal that is ignored when it starts, as SIGINT is for a job in the background.
+        signal.signal(number, signal.SIG_DFL)
         run = subprocess.Popen(command("0.11.0"), env=environment(MEANWHILE="exec sleep 20"), stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 10

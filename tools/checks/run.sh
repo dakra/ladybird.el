@@ -49,7 +49,11 @@ for check in "$@"; do
         t5) script_check t5-frames animate.html --strict ;;
         t6) script_check t6-input input.html --strict ;;
         t7) shell_check t7-encodings ;;
-        t8) script_check t8-dialogs dialogs.html ;;
+        t8)
+            script_check t8-dialogs dialogs.html
+            # On Linux the server has no source of locations, and asks for no permission.
+            [ "$(uname)" = Darwin ] && script_check t8-location dialogs.html
+            ;;
         t9) shell_check t9-hardening ;;
         bands)
             script_check bands tall.html --strict --viewport 4200x4100@1 --encodings raw
