@@ -1,6 +1,7 @@
 # Hints in frames of other sites and of the same origin: run with --url http://127.0.0.1:PORT/hints-frames.html
 # --viewport 800x600@1, with the same port serving the pages on localhost.
 {"type":"set_focus","focused":true}
+expect-frame
 settle 1.5
 frame-save before
 {"type":"hints","id":1,"alphabet":"asdf"}

@@ -56,8 +56,10 @@ QUIET_CHECKS = "eval bands"
 CHECKS = [
     "control",
     "t4 reattach t5 t6 t7 t8 t9 mock install",
-    "hints elements downloads source dark blocking sound history authentication views popups background activation",
+    "hints elements downloads source dark blocking history authentication views popups background activation",
 ]
+# This one needs a system that plays sound.
+SOUND_CHECK = "sound"
 # These scenarios use the clipboard of the machine.
 QUIET_SCENARIOS = ["live-events.json", "live-keyboard.json", "live-mouse.json"]
 # For containers on the Linux machine, whose other work goes first.
@@ -235,7 +237,7 @@ class Release:
         def check(names):
             self.run(f"checks {names.split()[0]}", ["tools/checks/run.sh", *names.split()], cwd=ROOT, attempts=2,
                      env={"LADYBIRD": str(program)})
-        together(*(lambda names=names: check(names) for names in CHECKS))
+        together(*(lambda names=names: check(names) for names in [*CHECKS, SOUND_CHECK]))
         check(QUIET_CHECKS)
 
     def scenarios(self, where, variants, **env):
@@ -337,8 +339,8 @@ class Release:
     def check_archive_on_linux(self):
         name = f"zweipunkt-{self.version}-linux-x86_64"
         files = self.work / "files"
-        listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "tools", "install-zweipunkt.sh"],
-                                capture_output=True, check=True).stdout
+        listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "tools", "install-zweipunkt.sh",
+                                 "lisp/ladybird-install.el"], capture_output=True, check=True).stdout
         files.write_bytes(listed)
         self.remote_output(f"rm -rf {REMOTE_TEST}; mkdir -p {REMOTE_TEST}/package")
         self.send("checks for linux", ["tar", "--no-xattrs", "--no-mac-metadata", "-C", str(ROOT), "--null", "-T",
@@ -347,15 +349,20 @@ class Release:
         # A system that has nothing but what the checks need shows whether the archive has all libraries.
         groups = "\n".join(f"tools/checks/run.sh {names} > /tmp/{number} 2>&1 || echo {number} >> /tmp/failed &"
                            for number, names in enumerate(CHECKS))
-        script = f"""cd /test/package; export LADYBIRD=/test/{name}/bin/zweipunkt HOME=/home/tester
-            $LADYBIRD --version; {groups}
+        start = f"cd /test/package; export LADYBIRD=/test/{name}/bin/zweipunkt"
+        script = f"""{start}; $LADYBIRD --version; {groups}
             wait; tools/checks/run.sh {QUIET_CHECKS} > /tmp/quiet 2>&1 || echo quiet >> /tmp/failed
             cat /tmp/[0-9] /tmp/quiet; [ ! -e /tmp/failed ]"""
+        # PulseAudio has a silent device where there is no other. It comes last, as it brings libraries with it.
+        sound = (f"{start} XDG_RUNTIME_DIR=/tmp/runtime; mkdir -m 700 $XDG_RUNTIME_DIR && "
+                 f"pulseaudio --start --exit-idle-time=-1 && tools/checks/run.sh {SOUND_CHECK}")
         self.run("checks linux", self.remote(
             f"docker rm -f zweipunkt-test >/dev/null 2>&1; docker run --rm --name zweipunkt-test {LIMITS} --init "
             f"--shm-size 2g -v ~/{REMOTE_TEST}:/test:ro ubuntu:24.04 bash -c " + shlex.quote(
                 "apt-get update -qq && apt-get install -y -qq ca-certificates curl procps python3 xz-utils zstd "
-                f">/dev/null && useradd -m tester && su tester -s /bin/bash -c {shlex.quote(script)}")), attempts=2)
+                f">/dev/null && useradd -m tester && su tester -s /bin/bash -c {shlex.quote(script)} && "
+                f"apt-get install -y -qq pulseaudio >/dev/null && su tester -s /bin/bash -c {shlex.quote(sound)}")),
+            attempts=2)
 
     def publish(self):
         self.needs("test-package")

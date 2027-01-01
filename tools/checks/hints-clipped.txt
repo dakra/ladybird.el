@@ -1,4 +1,5 @@
 # An element is where and as large as its scroll containers and frames show it: run with --url hints-clipped.html --viewport 800x600@1.
+expect-frame
 settle 0.5
 
 {"type":"hints","id":1,"alphabet":"asdf"}

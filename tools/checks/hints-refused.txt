@@ -2,6 +2,7 @@
 
 # A page that moves the labels' host puts the labels on other elements, so nothing is activated.
 {"type":"set_focus","focused":true}
+expect-frame
 settle 0.5
 {"type":"hints","id":1,"alphabet":"asdf"}
 expect hints_list id=1 items#=2

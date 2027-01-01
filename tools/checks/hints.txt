@@ -1,5 +1,6 @@
 # Hints (protocol section 6.1): run with --url hints.html --viewport 800x600@1.
 {"type":"set_focus","focused":true}
+expect-frame
 settle 0.5
 frame-save before
 
@@ -39,9 +40,9 @@ hint-label-shown "clickable div"
 hint-label-shown "type here"
 hint-label-hidden "plain link"
 hint-label-hidden "draft"
-# The typed part of a label stands out.
-color-in 20 398 10 14 d04000 70
-no-color-in 30 398 10 14 d04000 70
+# The typed part of a label stands out. The fonts of systems differ in where its letters begin and end.
+color-in 16 398 8 8 d04000 70
+no-color-in 24 398 5 8 d04000 70
 {"type":"hints_narrow","id":1,"prefix":"fs"}
 settle 0.5
 hint-label-shown "clickable div"
