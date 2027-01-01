@@ -59,7 +59,7 @@ LADYBIRD_LIVE_SSH_HOST=devbox LADYBIRD_LIVE_REMOTE_PROGRAM=/opt/zweipunkt/bin/zw
 ```
 
 It prints one line per scenario and variant, `PASS` or `FAIL` with the steps that
-failed, and exits non-zero when one failed.  Every scenario runs in a graphical elate
+failed, and exits non-zero when one failed or none ran.  Every scenario runs in a graphical elate
 session, because the page has the size of its window in pixels and the mouse acts on
 positions of the canvas.  The sessions need no screenshot, but on macOS a graphical Emacs
 does not start while the screen is locked, so the screen has to stay unlocked.  The

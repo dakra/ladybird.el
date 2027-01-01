@@ -13,7 +13,8 @@
 #
 # Every scenario runs in a graphical elate session.  One line per
 # scenario and variant says PASS or FAIL; the output of each run is kept
-# under LADYBIRD_LIVE_LOGS.  ELATE names the elate command.
+# under LADYBIRD_LIVE_LOGS.  ELATE names the elate command.  The exit
+# status is 0 when something ran and nothing failed.
 
 here=$(cd "$(dirname "$0")" && pwd)
 live=$here/live
@@ -128,5 +129,6 @@ for scenario; do
         sweep
     done
 done
+[ $((passed + failed)) -gt 0 ] || status=1
 echo "$passed passed, $failed failed in $(($(date +%s) - started)) s; logs in $logs"
 exit $status
