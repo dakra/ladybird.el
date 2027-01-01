@@ -33,6 +33,7 @@
 ;;
 ;; `ladybird-eval' and `ladybird-eval-sync' run JavaScript in a page, and
 ;; hooks such as `ladybird-load-finished-functions' say what a page does.
+;; `ladybird-pages' lists the pages, for a sidebar for example.
 
 ;;; Code:
 
@@ -60,11 +61,17 @@
 
 (declare-function browse-url-interactive-arg "browse-url" (prompt))
 (declare-function ladybird-date-read "ladybird-date" (type value min max))
+(declare-function tab-line-event-start "tab-line" (event))
+(declare-function tab-line-track-tap "tab-line" (event &optional function))
 (declare-function auth-source-search "auth-source" (&rest spec))
 (declare-function auth-info-password "auth-source" (auth-info))
 (declare-function bookmark-prop-get "bookmark" (bookmark-name-or-record prop))
 
 (defvar tooltip-mode)
+(defvar tab-line-close-tab-function)
+(defvar tab-line-new-button-functions)
+(defvar tab-line-tab-name-truncated-max)
+(defvar tab-line-tabs-function)
 
 
 ;;; Options
@@ -268,6 +275,7 @@ otherwise.")
 (defvar-local ladybird--pending-move nil "The mouse movement event held back.")
 (defvar-local ladybird--bg-cookie nil "Face remapping of the page's background.")
 (defvar-local ladybird--blocked-popup nil "URL of the last popup the page tried.")
+(defvar-local ladybird--page-id nil "The `:id' of the page in `ladybird-pages'.")
 (defvar-local ladybird--opener nil "Id of the view whose page opened this one.")
 (defvar-local ladybird--owner nil
   "Name of the program that opened the page, or nil.
@@ -298,6 +306,7 @@ INDEX counts from 1 and is 0 without a match; TOTAL can be nil.")
   "Number of those frames that repainted the whole view.")
 
 (defvar ladybird--canvas-serial 0 "Counter that makes canvas ids unique.")
+(defvar ladybird--page-serial 0 "Counter that makes the ids of pages unique.")
 (defvar ladybird--update-timer nil "Timer that syncs views with their windows.")
 (defvar ladybird--saved-tracking nil
   "The mouse tracking settings to restore.
@@ -472,6 +481,10 @@ page could make the text that follows read backwards with them."
      "[\0-\37\177\x80-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
      "" text t t)))
 
+(defun ladybird--clean-title (title)
+  "Return TITLE, that of a page or nil, fit to show on a line."
+  (string-trim (replace-regexp-in-string " +" " " (ladybird--clean title))))
+
 (defun ladybird--buffer-name ()
   "Return the current buffer's name as `ladybird-buffer-name-format' says."
   (let ((title (ladybird--clean (alist-get 'title ladybird--state)))
@@ -540,7 +553,8 @@ private page."
         (puthash view buffer (ladybird--conn-views conn))
         (ladybird-module-register-view (ladybird--conn-decoder conn) view))
       (ladybird--insert-canvas)
-      (ladybird--rename))
+      (ladybird--rename)
+      (ladybird--pages-changed))
     buffer))
 
 (defun ladybird--make-canvas (width height dpr)
@@ -929,11 +943,16 @@ It is nil if CONN has none but those of programs."
                         kept)
               ""))))
 
+(defun ladybird--keep-view (conn view state)
+  "Add VIEW, a page with STATE that is new and gets no buffer, to CONN's `kept'."
+  (push `(,view (page-id . ,(cl-incf ladybird--page-serial)) ,@state)
+        (ladybird--conn-kept conn)))
+
 (defun ladybird--keep-state (entry state)
   "Give ENTRY of a connection's `kept' the STATE of its view.
-The entry keeps the opener, the owner and the privacy of the view when
-STATE has none."
-  (dolist (field '(opener owner private))
+The entry keeps the id, the opener, the owner, the privacy and the icon
+of the page when STATE has none."
+  (dolist (field '(page-id opener owner private icon))
     (when-let* (((not (assq field state)))
                 (known (assq field (cdr entry))))
       (push known state)))
@@ -964,8 +983,10 @@ observed.  Return the new buffers."
                        conn (car entry) (alist-get 'url (cdr entry)) nil
                        (alist-get 'private (cdr entry)))))
           (with-current-buffer buffer
-            (setq ladybird--opener (alist-get 'opener (cdr entry))
+            (setq ladybird--page-id (alist-get 'page-id (cdr entry))
+                  ladybird--opener (alist-get 'opener (cdr entry))
                   ladybird--owner (alist-get 'owner (cdr entry))
+                  ladybird--favicon (alist-get 'icon (cdr entry))
                   ladybird--program-page (and ladybird--owner 'observe))
             (when (cdr entry)
               (ladybird--apply-state (cdr entry))))
@@ -1052,7 +1073,7 @@ If BUFFER was killed meanwhile, CONN closes unless something else uses it."
     (unless (eq covered (ladybird--covered-p))
       (ladybird--show-canvas)))
   (ladybird--rename)
-  (force-mode-line-update))
+  (ladybird--pages-changed))
 
 (defun ladybird--send-color-scheme (conn)
   "Tell the server on CONN whether the selected frame is light or dark."
@@ -1132,10 +1153,10 @@ see `ladybird--linger', unless `ladybird-attach' waits for it."
         (cond
          ((buffer-live-p (gethash id (ladybird--conn-views conn))))
          (entry (ladybird--keep-state entry view))
-         (hide (push (cons id view) (ladybird--conn-kept conn)))
+         (hide (ladybird--keep-view conn id view))
          ((alist-get 'owner view)
           (setq programs t)
-          (push (cons id view) (ladybird--conn-kept conn)))
+          (ladybird--keep-view conn id view))
          (t
           (cl-incf new)
           (with-current-buffer (ladybird--make-view-buffer
@@ -1206,9 +1227,7 @@ A hint session on CONN ends when CONN is no longer ready."
   (when (and ladybird--hint (eq (ladybird--hint-conn ladybird--hint) conn)
              (not (ladybird--ready-p conn)))
     (ladybird--hint-stop))
-  (dolist (buffer (ladybird--buffers conn))
-    (with-current-buffer buffer
-      (force-mode-line-update)))
+  (ladybird--pages-changed)
   (ladybird--downloads-changed))
 
 (setq ladybird--frame-function #'ladybird--on-frame
@@ -1272,14 +1291,17 @@ a page opens.  Another gets none until `ladybird-attach' or
 `ladybird-switch-to-page' picks it."
   (if (ladybird--view-buffer conn `((view . ,(alist-get 'opener msg))))
       (ladybird--page-opened conn msg)
-    (push (cons (alist-get 'view msg) msg) (ladybird--conn-kept conn))))
+    (ladybird--keep-view conn (alist-get 'view msg) msg)
+    (ladybird--pages-changed t)))
 
 (ladybird--defhandler "state" (conn msg)
   "Record the state of a view on CONN.
 For a view without a buffer here it is kept for the buffer it gets
 later, with the opener of the view."
   (if-let* ((kept (assq (alist-get 'view msg) (ladybird--conn-kept conn))))
-      (ladybird--keep-state kept msg)
+      (progn
+        (ladybird--keep-state kept msg)
+        (ladybird--pages-changed t))
     (ladybird--with-view conn msg
       (let ((url (alist-get 'url ladybird--state))
             (title (alist-get 'title ladybird--state)))
@@ -1323,6 +1345,7 @@ without a buffer here is forgotten."
         (assq-delete-all (alist-get 'view msg) (ladybird--conn-kept conn))
         (ladybird--conn-closing conn)
         (delete (alist-get 'view msg) (ladybird--conn-closing conn)))
+  (ladybird--pages-changed)
   (ladybird--with-view conn msg
     (pcase (alist-get 'reason msg)
       ("client")
@@ -1392,8 +1415,10 @@ it is back."
     (when (and conn view)
       (cond
        ((or ladybird-keep-view-on-kill ladybird--program-page)
-        (push (cons view `((opener . ,ladybird--opener) (owner . ,ladybird--owner)
-                           (private . ,ladybird--private) ,@ladybird--state))
+        (push (cons view `((page-id . ,ladybird--page-id)
+                           (opener . ,ladybird--opener) (owner . ,ladybird--owner)
+                           (private . ,ladybird--private) (icon . ,ladybird--favicon)
+                           ,@ladybird--state))
               (ladybird--conn-kept conn))
         (when (ladybird--ready-p conn)
           (when ladybird--program-size
@@ -1407,6 +1432,7 @@ it is back."
       (ladybird--forget-view t))
     (when (eq ladybird--last-buffer (current-buffer))
       (setq ladybird--last-buffer nil))
+    (ladybird--pages-changed)
     (ladybird--schedule-update)
     (when (and conn
                (memq conn ladybird--conns)
@@ -1472,9 +1498,7 @@ The URL comes first and always shows at least its scheme and host.  The
 name of the program that opened the page stands before the tags when
 there is room for it, and the page's title in the room that is left."
   (let* ((url (ladybird--clean (or (ladybird--url) "")))
-         (title (alist-get 'title ladybird--state))
-         (title (and title (string-trim (replace-regexp-in-string
-                                         " +" " " (ladybird--clean title)))))
+         (title (ladybird--clean-title (alist-get 'title ladybird--state)))
          (icon (if ladybird--favicon
                    (concat " " (propertize " " 'display ladybird--favicon) " ")
                  " "))
@@ -1495,7 +1519,7 @@ there is room for it, and the page's title in the room that is left."
                                    "The program that opened this page and may act on it")))
          (room (- room (string-width (or program ""))))
          (title-room (- room least 3))
-         (title (and title (not (string-empty-p title)) (> title-room 3)
+         (title (and (not (string-empty-p title)) (> title-room 3)
                      (truncate-string-to-width title title-room nil nil t)))
          (url-room (max least (- room (if title (+ 3 (string-width title)) 0)))))
     (string-replace
@@ -2387,6 +2411,14 @@ run a script in.  A buffer killed in Emacs runs only `kill-buffer-hook'.  See
   :type 'hook
   :group 'ladybird)
 
+(defcustom ladybird-pages-changed-hook nil
+  "Hook run after a page opened, closed or changed.
+`ladybird-pages' has the pages.  Unlike those of the other hooks the
+functions run from a timer, in no particular buffer, and once for all
+changes of a tenth of a second."
+  :type 'hook
+  :group 'ladybird)
+
 
 ;;; Major mode
 
@@ -2401,6 +2433,7 @@ keys are commands; `page' sends them to the page."
 (defvar ladybird-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map ladybird--page-map)
+    (define-key map [remap tab-line-new-tab] #'ladybird-tab-line-new-tab)
     (define-key map (kbd "C-c C-l") #'ladybird-goto-url)
     (define-key map (kbd "C-c C-o") #'ladybird-follow-hint)
     (define-key map (kbd "M-g l") #'ladybird-follow-link)
@@ -2505,6 +2538,10 @@ prefix argument only this buffer."
               (cons '(url . ladybird--url-at-point) thing-at-point-provider-alist))
   (when ladybird-header-line
     (setq-local header-line-format '(:eval (ladybird--header-line))))
+  (setq ladybird--page-id (cl-incf ladybird--page-serial))
+  (setq-local tab-line-tabs-function #'ladybird--tab-line-tabs
+              tab-line-close-tab-function #'kill-buffer
+              tab-line-new-button-functions (list #'ladybird--tab-line-tabs))
   (add-hook 'window-size-change-functions #'ladybird--window-size-changed nil t)
   ;; Global: a window that stops showing a page runs the hooks of the
   ;; buffer it shows now.
@@ -3145,7 +3182,7 @@ with Emacs."
 (defun ladybird--page-candidate (title url)
   "Return the completion string of a page with TITLE and URL.
 The title is cut, the URL kept whole."
-  (let ((title (string-trim (replace-regexp-in-string " +" " " (ladybird--clean title))))
+  (let ((title (ladybird--clean-title title))
         (url (ladybird--clean url)))
     (if (or (string-empty-p title) (equal title url))
         url
@@ -3202,6 +3239,13 @@ PAGE is a value of `ladybird--page-candidates'."
                         (cdr (assq (cdr page) (ladybird--conn-kept (car page))))))))
     (format "  [%s]" sound)))
 
+(defun ladybird--page-icon (page)
+  "Return the icon of PAGE as an image, or nil.
+PAGE is a value of `ladybird--page-candidates'."
+  (if (bufferp page)
+      (buffer-local-value 'ladybird--favicon page)
+    (alist-get 'icon (cdr (assq (cdr page) (ladybird--conn-kept (car page)))))))
+
 (defun ladybird--opener-name (page)
   "Return the name of the open page that opened PAGE, or nil.
 PAGE is a value of `ladybird--page-candidates'."
@@ -3232,13 +3276,29 @@ PAGE is a value of `ladybird--page-candidates'."
     (when (or program opener)
       (concat "  opened by " program (and program opener " from ") opener))))
 
-(defun ladybird--read-page (prompt candidates &optional annotate)
+(defun ladybird--read-page (prompt candidates &optional annotate icon)
   "Read one of CANDIDATES with PROMPT and return the page it names.
 CANDIDATES is an alist of completion strings and pages, offered in its
 order; the first is the default.  ANNOTATE, if non-nil, is the
-annotation function.  Any part of a string completes, in the completion
-category `ladybird-page'.  The choice enters no history."
-  (let* ((completion-category-defaults
+annotation function.  ICON, if non-nil, is a function that returns the
+icon of a page to show before its string, or nil.  Any part of a string
+completes, in the completion category `ladybird-page'.  The choice
+enters no history."
+  (let* ((affixate
+          (lambda (names)
+            (mapcar (lambda (name)
+                      (list name
+                            (concat
+                             (propertize
+                              " " 'display
+                              (or (funcall icon (cdr (assoc name candidates)))
+                                  ;; As wide as an icon.
+                                  `(space :width (,(frame-char-height)))))
+                             " ")
+                            (propertize (or (and annotate (funcall annotate name)) "")
+                                        'face 'completions-annotations)))
+                    names)))
+         (completion-category-defaults
           (cons '(ladybird-page (styles substring basic))
                 completion-category-defaults))
          (history-add-new-input nil)
@@ -3250,20 +3310,166 @@ category `ladybird-page'.  The choice enters no history."
                                    (display-sort-function . identity)
                                    (cycle-sort-function . identity)
                                    ,@(and annotate
-                                          `((annotation-function . ,annotate))))
+                                          `((annotation-function . ,annotate)))
+                                   ,@(and icon
+                                          `((affixation-function . ,affixate))))
                       (complete-with-action action candidates string predicate)))
                   nil t nil nil (caar candidates))))
     (cdr (assoc choice candidates))))
 
+(defvar ladybird--pages-timer nil
+  "Timer that runs `ladybird-pages-changed-hook', or nil.")
+
+(defun ladybird--pages-changed (&optional hidden)
+  "Show a change of the pages in Emacs and run `ladybird-pages-changed-hook' soon.
+The tab line of any window can show the page that changed, unless it is
+HIDDEN, a page without a buffer."
+  (unless hidden
+    (force-mode-line-update t))
+  (when (and ladybird-pages-changed-hook (not ladybird--pages-timer))
+    (setq ladybird--pages-timer
+          (run-at-time 0.1 nil #'ladybird--run-pages-changed))))
+
+(defun ladybird--run-pages-changed ()
+  "Run `ladybird-pages-changed-hook'."
+  (setq ladybird--pages-timer nil)
+  (run-hooks 'ladybird-pages-changed-hook))
+
+(defun ladybird--page-plist (conn host state &optional buffer)
+  "Return the element of `ladybird-pages' for the page with STATE in BUFFER.
+CONN is the connection to its server and HOST the label of that.  STATE
+is an alist like those in CONN's `kept'."
+  (let ((title (ladybird--clean-title (alist-get 'title state)))
+        (opener (alist-get 'opener state))
+        (owner (alist-get 'owner state)))
+    (list :id (alist-get 'page-id state)
+          :buffer buffer
+          :title (and (not (string-empty-p title)) title)
+          :url (ladybird--clean (alist-get 'url state))
+          :icon (alist-get 'icon state)
+          :sound (ladybird--sound state)
+          :loading (and (alist-get 'loading state) t)
+          :private (and (alist-get 'private state) t)
+          :host host
+          :owner (and owner (ladybird--clean owner))
+          :opener (and conn opener
+                       (if-let* ((buffer (ladybird--view-buffer
+                                          conn `((view . ,opener)))))
+                           (buffer-local-value 'ladybird--page-id buffer)
+                         (alist-get 'page-id
+                                    (cdr (assq opener (ladybird--conn-kept conn)))))))))
+
+(defun ladybird-pages ()
+  "Return the open pages, also those of connected servers without a buffer here.
+They are in the order they were opened.  Each is a plist:
+
+`:id'       a number that no other page ever gets; it names the page for
+            `ladybird-switch-to-page' and `ladybird-close-page'
+`:buffer'   the buffer of the page, or nil
+`:title'    the title, or nil
+`:url'      the URL
+`:icon'     the icon as an image, or nil
+`:sound'    \"playing\", \"muted\" or nil
+`:loading'  non-nil while it loads
+`:private'  non-nil for a private page
+`:host'     the label of its server, nil for the local one
+`:owner'    the name of the program that opened it, \"\" for one that gave
+            no name, or nil
+`:opener'   the `:id' of the page that opened it, nil if there is none or
+            it is closed"
+  (let (pages)
+    (dolist (buffer (ladybird--buffers))
+      (with-current-buffer buffer
+        (push (ladybird--page-plist
+               ladybird--conn (car ladybird--host)
+               `((page-id . ,ladybird--page-id) (url . ,(ladybird--url))
+                 (opener . ,ladybird--opener) (owner . ,ladybird--owner)
+                 (private . ,ladybird--private) (icon . ,ladybird--favicon)
+                 ,@ladybird--state)
+               buffer)
+              pages)))
+    (dolist (conn ladybird--conns)
+      (when (ladybird--ready-p conn)
+        (dolist (entry (ladybird--conn-kept conn))
+          (push (ladybird--page-plist conn (ladybird--conn-host conn) (cdr entry))
+                pages))))
+    (sort pages :key (lambda (page) (plist-get page :id)))))
+
+(defun ladybird--page-with-id (id)
+  "Return the open page with ID, the `:id' of one of `ladybird-pages', or nil.
+The page is a value of `ladybird--page-candidates'."
+  (or (seq-find (lambda (buffer)
+                  (eql id (buffer-local-value 'ladybird--page-id buffer)))
+                (ladybird--buffers))
+      (seq-some (lambda (conn)
+                  (when-let* ((entry (seq-find
+                                      (lambda (entry)
+                                        (eql id (alist-get 'page-id (cdr entry))))
+                                      (ladybird--conn-kept conn))))
+                    (cons conn (car entry))))
+                ladybird--conns)))
+
+(defun ladybird-close-page (id)
+  "Close the page with ID, the `:id' of one of `ladybird-pages'.
+Its buffer is killed.  Nothing happens if the page is closed already."
+  (pcase (ladybird--page-with-id id)
+    (`(,conn . ,view) (ladybird--close-view conn view))
+    ((and buffer (pred identity))
+     (with-current-buffer buffer
+       (ladybird-close)))))
+
+(defun ladybird--tab-line-tabs ()
+  "Return the tabs of `tab-line-mode' in a page buffer, one for each of them."
+  (let (tabs)
+    (dolist (page (ladybird-pages))
+      (when-let* ((buffer (plist-get page :buffer)))
+        (let ((icon (plist-get page :icon))
+              (sound (plist-get page :sound)))
+          (push `(tab (name . ,(concat
+                                (and icon (concat (propertize " " 'display icon) " "))
+                                (truncate-string-to-width
+                                 (or (plist-get page :title) (plist-get page :url))
+                                 tab-line-tab-name-truncated-max nil nil t)
+                                (and sound (format " [%s]" sound))))
+                      (buffer . ,buffer)
+                      (selected . ,(eq buffer (window-buffer)))
+                      ;; The tab line is drawn again when a tab is not
+                      ;; `equal', which the icon in the name does not count for.
+                      (icon . ,icon))
+                tabs))))
+    (nreverse tabs)))
+
+(defun ladybird-tab-line-new-tab (event)
+  "Read a URL and open it in a new page where the tab line EVENT clicked is.
+The new page is on the server of the page there, and as private."
+  (declare (completion ignore))
+  (interactive "e")
+  (when (tab-line-track-tap event)
+    (select-window (posn-window (tab-line-event-start event)))
+    ;; The release of the button would select the window again, and the
+    ;; prompt would lose the keys to the page.
+    (when (memq 'down (event-modifiers event))
+      (while (mouse-movement-p (read-event))))
+    (let* ((host ladybird--host)
+           (private ladybird--private)
+           (url (ladybird--with-history-unless private
+                  (ladybird--read-url-on
+                   host
+                   (format-prompt (if private "Private URL" "URL") ladybird-home-url)
+                   ladybird-home-url))))
+      (ladybird--open url host private))))
+
 (defun ladybird-switch-to-page (buffer)
   "Show the page BUFFER, read with completion over titles and URLs.
+From Lisp BUFFER can be the `:id' of any of `ladybird-pages'.
 The pages of every server are offered, also those of a connected server
 without a buffer here: of buffers killed with `ladybird-keep-view-on-kill'
 or detached alone with `ladybird-detach', those `ladybird-attach' gave
 none and those another program opened.  Such a page gets a buffer.  A
 page that a program or a page opened is annotated with that, one that
 plays sound or is muted with that, and with several servers each page
-with its host.  Any part of a title or URL completes, in the completion
+with its host.  Icons stand before the titles once a page has one.  Any
+part of a title or URL completes, in the completion
 category `ladybird-page'.  The page chosen enters no history."
   (interactive
    (let* ((candidates (or (ladybird--page-candidates)
@@ -3285,8 +3491,15 @@ category `ladybird-page'.  The page chosen enters no history."
                             (ladybird--page-sound page)
                             (ladybird--opened-by page)))))))
      (ladybird--read-args t
-       (list (ladybird--read-page "Page: " candidates annotate)))))
-  (when (consp buffer)
+       (list (ladybird--read-page
+              "Page: " candidates annotate
+              (and (seq-some (lambda (candidate)
+                               (ladybird--page-icon (cdr candidate)))
+                             candidates)
+                   #'ladybird--page-icon))))))
+  (when (integerp buffer)
+    (setq buffer (ladybird--page-with-id buffer)))
+  (when (and (consp buffer) (memq (car buffer) ladybird--conns))
     (setq buffer (car (ladybird--restore-kept (car buffer) (cdr buffer)))))
   (unless (buffer-live-p buffer)
     (user-error "No such page"))
@@ -5479,13 +5692,16 @@ In a page that is observed the mouse is the program's."
 
 (ladybird--defhandler "favicon" (conn msg)
   "Take the icon of a page on CONN."
-  (ladybird--with-view conn msg
-    (setq ladybird--favicon
-          (ignore-errors
-            (create-image (base64-decode-string (alist-get 'png msg)) 'png t
-                          :height (frame-char-height) :ascent 'center
-                          :scale 1)))
-    (force-mode-line-update)))
+  (let ((icon (ignore-errors
+                (create-image (base64-decode-string (alist-get 'png msg)) 'png t
+                              :height (frame-char-height) :ascent 'center
+                              :scale 1)))
+        (kept (assq (alist-get 'view msg) (ladybird--conn-kept conn))))
+    (if kept
+        (setf (alist-get 'icon (cdr kept)) icon)
+      (ladybird--with-view conn msg
+        (setq ladybird--favicon icon)))
+    (ladybird--pages-changed kept)))
 
 (ladybird--defhandler "console" (conn msg)
   "Append console output of a page on CONN to the console buffer.

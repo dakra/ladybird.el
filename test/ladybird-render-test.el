@@ -3293,6 +3293,57 @@ Buffers of files in `dir' are killed afterwards."
     (ladybird-test-receive conn '((type . "favicon") (view . 1) (png . "%%%")))
     (should-not ladybird--favicon)))
 
+(ert-deftest ladybird-render-test-page-icons ()
+  ;; A page keeps its icon without a buffer, and `C-c C-s' shows it.
+  (ladybird-render-test-with-view
+    (let* ((image (lambda (data &rest _) (and (equal data "icon") '(image :type png))))
+           (icon (lambda (view data)
+                   (cl-letf (((symbol-function 'create-image) image))
+                     (ladybird-test-receive
+                      conn `((type . "favicon") (view . ,view)
+                             (png . ,(base64-encode-string data)))))))
+           (icons (lambda () (mapcar #'car (ladybird-render-test-pages :icon))))
+           (blank `(space :width (,(frame-char-height))))
+           (affixes (lambda ()
+                      (let (result)
+                        (cl-letf (((symbol-function 'completing-read)
+                                   (lambda (_prompt table &rest _)
+                                     (let ((affixate (alist-get
+                                                      'affixation-function
+                                                      (cdr (funcall table "" nil 'metadata)))))
+                                       (setq result
+                                             (and affixate
+                                                  (funcall affixate
+                                                           (all-completions "" table)))))
+                                     "mock://one")))
+                          (save-window-excursion
+                            (call-interactively #'ladybird-switch-to-page)))
+                        (mapcar (lambda (affix)
+                                  (list (nth 0 affix)
+                                        (get-text-property 0 'display (nth 1 affix))
+                                        (nth 2 affix)
+                                        (get-text-property 0 'face (nth 2 affix))))
+                                result)))))
+      (ladybird-test-receive conn '((type . "view_added") (view . 2) (url . "mock://two")
+                                  (owner . "claude")))
+      (should-not (funcall affixes))
+      (funcall icon 2 "icon")
+      (should (equal (funcall icons) '(nil (image :type png))))
+      (should (equal (funcall affixes)
+                     `(("mock://one" ,blank "" nil)
+                       ("mock://two" (image :type png) "  opened by claude"
+                        completions-annotations))))
+      ;; It stays when the page changes, gets a buffer and loses it.
+      (ladybird-test-receive conn '((type . "state") (view . 2) (url . "mock://two")))
+      (should (equal (funcall icons) '(nil (image :type png))))
+      (let ((two (car (ladybird--restore-kept conn 2))))
+        (should (equal (buffer-local-value 'ladybird--favicon two) '(image :type png)))
+        (should (equal (funcall icons) '(nil (image :type png))))
+        (kill-buffer two))
+      (should (equal (funcall icons) '(nil (image :type png))))
+      (funcall icon 2 "none")
+      (should (equal (funcall icons) '(nil nil))))))
+
 (ert-deftest ladybird-render-test-console ()
   (ladybird-render-test-with-view
     (let ((ladybird-console-buffer " *ladybird-test-console*"))
@@ -4680,6 +4731,258 @@ machine localhost login joe password four\n"
                      '(("https://mock.invalid/a?b=c" "A [title]"))))
       (with-temp-buffer
         (should-not (ladybird-org-store-link))))))
+
+(defun ladybird-render-test-pages (&rest fields)
+  "Return the values that each of `ladybird-pages' has for the keywords FIELDS."
+  (mapcar (lambda (page) (mapcar (lambda (field) (plist-get page field)) fields))
+          (ladybird-pages)))
+
+(ert-deftest ladybird-render-test-pages ()
+  (ladybird-render-test-with-view
+    (should (equal (ladybird-render-test-pages :buffer :host :title :url :sound
+                                               :loading :private :owner :opener)
+                   `((,buffer "test" nil "mock://one" nil nil nil nil nil))))
+    (ladybird-test-receive
+     conn (ladybird-render-test-state '(title . " A\n title ") '(loading . t) '(audible . t))
+     ;; A program opened one, which opened another.
+     '((type . "view_added") (view . 3) (url . "mock://agent") (title . "Agent")
+       (owner . "claude") (private . t))
+     '((type . "view_added") (view . 4) (opener . 3) (url . "mock://child")
+       (owner . "")))
+    (should (equal (ladybird-render-test-pages :title :url :sound :loading :private)
+                   '(("A title" "mock://one" "playing" t nil)
+                     ("Agent" "mock://agent" nil nil t)
+                     (nil "mock://child" nil nil nil))))
+    (should (equal (ladybird-render-test-pages :buffer :owner)
+                   `((,buffer nil) (nil "claude") (nil ""))))
+    (let* ((ids (mapcar #'car (ladybird-render-test-pages :id)))
+           (agent (nth 1 ids)))
+      (should (equal (ladybird-render-test-pages :opener) `((nil) (nil) (,agent))))
+      ;; The pages are in the order they were opened, whichever buffer was
+      ;; used last, and a page keeps its id when its buffer comes and goes.
+      (let ((new (ladybird--make-view-buffer nil nil "mock://new" ladybird-test-host)))
+        (save-window-excursion
+          (switch-to-buffer new)
+          (ladybird-switch-to-page agent)
+          (let ((shown (current-buffer)))
+            (should (equal (ladybird-render-test-pages :buffer)
+                           `((,buffer) (,shown) (nil) (,new))))
+            (should (equal (take 3 (mapcar #'car (ladybird-render-test-pages :id))) ids))
+            (should (equal (ladybird-render-test-pages :opener)
+                           `((nil) (nil) (,agent) (nil))))
+            (kill-buffer shown)))
+        (should (equal (ladybird-render-test-pages :buffer) `((,buffer) (nil) (nil) (,new))))
+        (should (equal (take 3 (mapcar #'car (ladybird-render-test-pages :id))) ids))
+        (kill-buffer new))
+      ;; Those without a buffer are out of reach while the server is.
+      (ladybird--drop conn)
+      (should (equal (ladybird-render-test-pages :url) '(("mock://one")))))))
+
+(ert-deftest ladybird-render-test-pages-in-mode-hook ()
+  ;; A new page is one of the pages when `ladybird-mode-hook' runs.
+  (ladybird-render-test-with-view
+    (let* ((ids nil)
+           (ladybird-mode-hook
+            (list (lambda () (setq ids (ladybird-render-test-pages :id)))))
+           (two (ladybird--make-view-buffer conn 2 "mock://two")))
+      (should (= (length ids) 2))
+      (should (equal ids (ladybird-render-test-pages :id)))
+      (kill-buffer two))))
+
+(ert-deftest ladybird-render-test-pages-of-two-servers ()
+  ;; Servers count their views from 1, each for itself.
+  (ladybird-render-test-with-view
+    (let* ((other (ladybird-test-connect '("other" (:kind unix :path "/x"))))
+           (far (ladybird--make-view-buffer other 1 "mock://far")))
+      (dolist (first (list buffer far))
+        (save-window-excursion
+          (switch-to-buffer first)
+          (should (equal (ladybird-render-test-pages :buffer) `((,buffer) (,far))))))
+      (pcase-let ((`((,one) (,two)) (ladybird-render-test-pages :id)))
+        (should-not (equal one two))
+        (ladybird-close-page two)
+        (should (buffer-live-p buffer))
+        (should-not (buffer-live-p far))))))
+
+(ert-deftest ladybird-render-test-pages-server-restart ()
+  ;; The pages of another server process are others, whatever their views.
+  (ladybird-render-test-with-view
+    (let* ((log (alist-get 'log (ladybird-test-welcome)))
+           (welcome (lambda (log &rest views)
+                      (ladybird--drop conn)
+                      (ladybird-test-run-timer (ladybird--conn-timer conn))
+                      (ladybird-test-receive
+                       conn `((log . ,log)
+                              ,@(assq-delete-all 'log (ladybird-test-welcome views)))))))
+      (funcall welcome log '((view . 1) (url . "mock://one"))
+               '((view . 2) (url . "mock://agent") (owner . "claude")))
+      (let ((ids (mapcar #'car (ladybird-render-test-pages :id))))
+        ;; The same process lists the same pages.
+        (funcall welcome log '((view . 1) (url . "mock://one"))
+                 '((view . 2) (url . "mock://agent") (owner . "claude")))
+        (should (equal (mapcar #'car (ladybird-render-test-pages :id)) ids))
+        (funcall welcome (concat log ".other") '((view . 2) (url . "mock://else") (owner . "codex")))
+        (should (equal (ladybird-render-test-pages :url) '(("mock://one") ("mock://else"))))
+        (should (equal (car (ladybird-render-test-pages :id)) (list (car ids))))
+        (should-not (equal (nth 1 (ladybird-render-test-pages :id)) (cdr ids)))
+        (setq ladybird-test-sent nil)
+        (ladybird-close-page (nth 1 ids))
+        (should-not (ladybird-test-sent "close_view"))
+        (should-error (ladybird-switch-to-page (nth 1 ids)) :type 'user-error)))))
+
+(ert-deftest ladybird-render-test-pages-detached ()
+  ;; The pages of a connection that is closed cannot be shown.
+  (ladybird-render-test-with-view
+    (ladybird-test-receive conn '((type . "view_added") (view . 2) (url . "mock://two")))
+    (let ((two (caar (last (ladybird-render-test-pages :id)))))
+      (ladybird-detach)
+      (should-not (ladybird-pages))
+      (should-error (ladybird-switch-to-page two) :type 'user-error)
+      ;; One that the prompt read before the connection was closed.
+      (should-error (ladybird-switch-to-page (cons conn 2)) :type 'user-error)
+      (ladybird-close-page two)
+      (should-not (ladybird-pages)))))
+
+(ert-deftest ladybird-render-test-close-page ()
+  (ladybird-render-test-with-view
+    (let ((added (lambda (view)
+                   (ladybird-test-receive conn `((type . "view_added") (view . ,view)
+                                               (url . "mock://agent") (owner . "claude")))
+                   (plist-get (car (last (ladybird-pages))) :id)))
+          (closed (lambda (page)
+                    (setq ladybird-test-sent nil)
+                    (ladybird-close-page page)
+                    (mapcar (lambda (message) (alist-get 'view message))
+                            (ladybird-test-sent "close_view")))))
+      (let ((page (funcall added 2)))
+        (should (equal (funcall closed page) '(2)))
+        (ladybird-test-receive conn '((type . "view_closed") (view . 2) (reason . "client")))
+        (should-not (funcall closed page)))
+      ;; The page of a program is closed too when it has a buffer.
+      (let ((page (funcall added 3)))
+        (ladybird--restore-kept conn 3)
+        (should (equal (funcall closed page) '(3)))
+        (should (equal (ladybird-render-test-pages :buffer) `((,buffer)))))
+      (let ((ladybird-keep-view-on-kill t)
+            (page (caar (ladybird-render-test-pages :id))))
+        (should (equal (funcall closed page) '(1)))
+        (should-not (buffer-live-p buffer))
+        (should-not (funcall closed page))))))
+
+(ert-deftest ladybird-render-test-pages-changed ()
+  (ladybird-render-test-with-view
+    (let* ((runs 0)
+           (ladybird--pages-timer nil)
+           (ladybird-pages-changed-hook (list (lambda () (cl-incf runs))))
+           (runs-of (lambda (&rest messages)
+                      (setq runs 0)
+                      (if (functionp (car messages))
+                          (funcall (car messages))
+                        (apply #'ladybird-test-receive conn messages))
+                      (should (= runs 0))
+                      (when ladybird--pages-timer
+                        (ladybird-test-run-timer ladybird--pages-timer))
+                      (should-not ladybird--pages-timer)
+                      runs)))
+      (should (= (funcall runs-of (ladybird-render-test-state)
+                          (ladybird-render-test-state '(title . "Two")))
+                 1))
+      (should (= (funcall runs-of '((type . "favicon") (view . 1) (png . ""))) 1))
+      (should (= (funcall runs-of '((type . "cursor") (view . 1) (cursor . "text"))) 0))
+      ;; A page without a buffer.
+      (should (= (funcall runs-of '((type . "view_added") (view . 2) (url . "mock://two"))) 1))
+      (should (= (funcall runs-of '((type . "state") (view . 2) (title . "Two"))) 1))
+      (should (= (funcall runs-of '((type . "view_closed") (view . 2) (reason . "client"))) 1))
+      (let ((new nil))
+        (should (= (funcall runs-of (lambda ()
+                                      (setq new (ladybird--make-view-buffer
+                                                 conn nil "mock://new"))))
+                   1))
+        (should (= (funcall runs-of (lambda () (kill-buffer new))) 1)))
+      (let ((ladybird-pages-changed-hook nil))
+        (ladybird-test-receive conn (ladybird-render-test-state))
+        (should-not ladybird--pages-timer))
+      (should (= (funcall runs-of (lambda () (ladybird--drop conn))) 1)))))
+
+(ert-deftest ladybird-render-test-tab-line ()
+  (require 'tab-line)
+  (ladybird-render-test-with-view
+    (should-not tab-line-format)
+    (let* ((two (ladybird--make-view-buffer conn 2 "mock://two"))
+           (names (lambda ()
+                    (mapcar (lambda (tab) (substring-no-properties (alist-get 'name tab)))
+                            (funcall tab-line-tabs-function))))
+           (key (lambda ()
+                  (funcall tab-line-cache-key-function (funcall tab-line-tabs-function))))
+           (title (lambda (view title &rest fields)
+                    (ladybird-test-receive conn `((type . "state") (view . ,view)
+                                                (url . "mock://page") (title . ,title)
+                                                ,@fields)))))
+      (save-window-excursion
+        (switch-to-buffer buffer)
+        (tab-line-mode 1)
+        (should (equal (funcall names) '("mock://one" "mock://two")))
+        ;; A tab stays where it is when its page goes to another URL, and
+        ;; the line is drawn again for a page in the background.
+        (funcall title 1 "Zebra")
+        (let ((before (funcall key)))
+          (funcall title 2 "A title of more than twenty columns" '(audible . t))
+          (should-not (equal (funcall key) before)))
+        (should (equal (funcall names) '("Zebra" "A title of more tha… [playing]")))
+        (let ((before (funcall key)))
+          (with-current-buffer two
+            (setq ladybird--favicon '(image :type png :data "icon")))
+          (should-not (equal (funcall key) before))
+          (should (equal (get-text-property
+                          0 'display (alist-get 'name (nth 1 (funcall tab-line-tabs-function))))
+                         '(image :type png :data "icon"))))
+        (should (equal (mapcar (lambda (tab) (alist-get 'selected tab))
+                               (funcall tab-line-tabs-function))
+                       '(t nil)))
+        ;; A page without a buffer has no tab.
+        (ladybird-test-receive conn '((type . "view_added") (view . 3) (url . "mock://three")))
+        (should (= (length (funcall names)) 2))
+        (should (memq tab-line-new-button
+                      (tab-line-format-template (funcall tab-line-tabs-function))))
+        ;; The new button opens a page in its window, on the server of the
+        ;; one there and as private, and takes the release of the mouse button.
+        (should (eq (command-remapping 'tab-line-new-tab) #'ladybird-tab-line-new-tab))
+        (let* ((window (selected-window))
+               (opened nil)
+               (click (lambda ()
+                        (let ((unread-command-events
+                               '((mouse-movement nil) (mouse-1 nil) ?a)))
+                          (with-selected-window (split-window)
+                            (with-temp-buffer
+                              (ladybird-tab-line-new-tab
+                               `(down-mouse-1 (,window tab-line (0 . 0) 0)))))
+                          (should (equal unread-command-events '(?a))))
+                        (delete-other-windows window)
+                        (pop opened))))
+          (cl-letf (((symbol-function 'ladybird--read-url-on)
+                     (lambda (host prompt _default)
+                       (list host prompt history-add-new-input)))
+                    ((symbol-function 'ladybird--open)
+                     (lambda (&rest args)
+                       (push (cons (selected-window) args) opened))))
+            (let ((ladybird-default-host "elsewhere")
+                  (ladybird-home-url "mock://home"))
+              (should (equal (funcall click)
+                             `(,window (,ladybird--host "URL (default mock://home): " t)
+                                       ,ladybird--host nil)))
+              (setq ladybird--private t)
+              (should (equal (funcall click)
+                             `(,window
+                               (,ladybird--host "Private URL (default mock://home): " nil)
+                               ,ladybird--host t))))))
+        (tab-line-switch-to-next-tab)
+        (should (eq (window-buffer) two))
+        (set-buffer two)
+        (setq ladybird-test-sent nil)
+        (tab-line-close-tab)
+        (should-not (buffer-live-p two))
+        (should (equal (ladybird-test-sent "close_view")
+                       '(((type . "close_view") (view . 2)))))))))
 
 (ert-deftest ladybird-render-test-view-added ()
   ;; The page of a control connection has no buffer until one is asked for.
@@ -6928,8 +7231,9 @@ ID defaults to the last one sent, ITEMS to the test items."
        conn (ladybird-test-welcome '(((view . 1) (url . "mock://one"))
                                    ((view . 2) (url . "mock://2") (title . "Two")))))
       (should-not (gethash 2 (ladybird--conn-views conn)))
-      (should (equal (ladybird--conn-kept conn)
-                     '((2 (private) (owner) (opener) (view . 2) (url . "mock://2")
+      (should (equal (mapcar (lambda (entry) (remq (assq 'page-id (cdr entry)) entry))
+                             (ladybird--conn-kept conn))
+                     '((2 (icon) (private) (owner) (opener) (view . 2) (url . "mock://2")
                           (title . "Two")))))
       (should (equal (ladybird-test-sent)
                      '(((type . "set_visibility") (view . 2) (visible))

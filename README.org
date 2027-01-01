@@ -635,12 +635,14 @@ away instead:
 :custom_id: tabs
 :end:
 
-For a tab for each page, use =tab-line-mode=:
+=M-x tab-line-mode= in a page shows a tab for each page, in the order you opened them.  =x= on a tab
+kills its buffer, which closes the page, and =+= opens a new one.  For tabs in every page:
 
 #+begin_src emacs-lisp
 (add-hook 'ladybird-mode-hook #'tab-line-mode)
-(setq tab-line-tabs-function #'tab-line-tabs-mode-buffers)
 #+end_src
+
+=global-tab-line-mode= adds tabs only to the pages that are open, so you need the hook with it, too.
 
 Or give every page a tab of the =tab-bar=, with popups still in the background:
 
@@ -1007,6 +1009,52 @@ They run in the page buffer:
 Hooks and callbacks run in a process filter, where Emacs can't wait for the page.  Use
 =ladybird-eval= there; =ladybird-eval-sync= signals an error.
 
+** Listing pages
+:properties:
+:custom_id: list-pages
+:end:
+
+With these you can show the pages in a sidebar or a list of your own:
+
+| Function or hook               | What it does                                                       |
+|--------------------------------+--------------------------------------------------------------------|
+| =(ladybird-pages)=             | return the open pages, also those without a buffer                 |
+| =(ladybird-switch-to-page ID)= | show a page in the selected window, in a new buffer if it has none |
+| =(ladybird-close-page ID)=     | close a page                                                       |
+| =ladybird-pages-changed-hook=  | runs after pages opened, closed or changed                         |
+
+The pages are in the order they were opened.  Each is a plist:
+
+| Key                    | Value                                                         |
+|------------------------+---------------------------------------------------------------|
+| =:id=                  | a number that no other page gets                              |
+| =:buffer=              | its buffer, or nil                                            |
+| =:title=, =:url=       | strings; the title is nil if the page has none                |
+| =:icon=                | an image, or nil                                              |
+| =:sound=               | ="playing"=, ="muted"= or nil                                 |
+| =:loading=, =:private= | t or nil                                                      |
+| =:host=                | the name of its server, nil for the local one                 |
+| =:owner=               | the name of the [[#agents-emacs][program]] that opened it (can be empty), or nil |
+| =:opener=              | the =:id= of the page that opened it, or nil                  |
+
+This keeps a list of links to the pages in a buffer:
+
+#+begin_src emacs-lisp
+(defun my-list-pages ()
+  (with-current-buffer (get-buffer-create "*pages*")
+    (erase-buffer)
+    (dolist (page (ladybird-pages))
+      (insert-text-button (or (plist-get page :title) (plist-get page :url))
+                          'page (plist-get page :id)
+                          'action (lambda (button)
+                                    (ladybird-switch-to-page (button-get button 'page))))
+      (insert "\n"))))
+
+(add-hook 'ladybird-pages-changed-hook #'my-list-pages)
+#+end_src
+
+The hook runs from a timer, whatever buffer is current.
+
 ** From other programs
 :properties:
 :custom_id: emacsclient
@@ -1223,7 +1271,7 @@ animations go on.
 [[#hooks][Hooks]] has the ones for Lisp: =ladybird-load-finished-functions=, =ladybird-url-changed-functions=,
 =ladybird-title-changed-functions=, =ladybird-console-functions=, =ladybird-view-closed-functions= and
 =ladybird-field-focus-functions=.  =ladybird-download-finished-functions= is described in
-[[#downloads][Downloads]].
+[[#downloads][Downloads]] and =ladybird-pages-changed-hook= in [[#list-pages][Listing pages]].
 
 * What doesn't work yet
 :properties:
