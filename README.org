@@ -811,7 +811,7 @@ Let ssh start the server.  It ends with the connection:
 #+begin_src emacs-lisp
 (setq ladybird-hosts
       '(("devbox" :ssh "devbox"
-         :program "/home/me/.local/share/zweipunkt/0.4.0/bin/zweipunkt")))
+         :program "/home/me/.local/share/zweipunkt/0.5.0/bin/zweipunkt")))
 #+end_src
 
 =C-u M-x ladybird= asks which host to use.  Set =ladybird-default-host= to ="devbox"= to always open
@@ -826,7 +826,7 @@ if you have set it, else the =zweipunkt= in =PATH= there.
 Run the server there in the background, on a socket:
 
 #+begin_src sh
-ssh devbox /home/me/.local/share/zweipunkt/0.4.0/bin/zweipunkt \
+ssh devbox /home/me/.local/share/zweipunkt/0.5.0/bin/zweipunkt \
     --server-socket=/run/user/1000/zweipunkt.sock --server-background
 #+end_src
 

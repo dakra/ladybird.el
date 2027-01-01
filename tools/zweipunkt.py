@@ -421,7 +421,7 @@ OPTIONS = {"-h", "--help", "--socket", "--name", "--all-views", "--private", "--
            "--install-server", "--global"}
 # The release that --install-server installs, that of `ladybird--wanted-server-version' in lisp/ladybird-install.el.
 # It is the version of the Python package too.
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.5.0"
 
 
 def check_fields(message, welcome):
