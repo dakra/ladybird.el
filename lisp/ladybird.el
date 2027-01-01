@@ -102,8 +102,11 @@ server as `ladybird-install' does, also with t; with nil they do not."
                  (const :tag "Never" nil))
   :group 'ladybird)
 
-(defcustom ladybird-device-pixel-ratio
-  (if (and (featurep 'ns) (not (fboundp 'gpu-canvas-set-source))) 1.0 nil)
+(defvar ladybird--unscaled-canvas
+  (and (featurep 'ns) (not (fboundp 'gpu-canvas-set-source)))
+  "Non-nil if this Emacs draws a canvas unscaled, unless it is patched.")
+
+(defcustom ladybird-device-pixel-ratio (if ladybird--unscaled-canvas 1.0 nil)
   "Device pixels the server renders per Emacs pixel.
 With nil this is the frame's scale factor (`frame-scale-factor'): the
 page is rendered at the display's resolution and the canvas is shown
@@ -221,8 +224,12 @@ those that are hard to type."
   "Size of the buffer's canvas, (WIDTH . HEIGHT) in device pixels.")
 (defvar-local ladybird--dpr 1.0
   "Device pixels per Emacs pixel of the buffer's canvas.")
+(defvar-local ladybird--page-dpr 1.0
+  "The device pixel ratio that the page is rendered at.
+`ladybird--dpr' is larger while the canvas is scaled down to fit.")
 (defvar-local ladybird--requested-size nil
-  "The (WIDTH HEIGHT DPR) last requested from the server.")
+  "The (WIDTH HEIGHT DPR) last taken from the windows of the buffer.
+The server was asked for it, unless `ladybird--program-page' is non-nil.")
 (defvar-local ladybird--visible 'unknown
   "Visibility last sent to the server, or `unknown'.")
 (defvar-local ladybird--focused 'unknown
@@ -265,6 +272,14 @@ otherwise.")
 (defvar-local ladybird--owner nil
   "Name of the program that opened the page, or nil.
 It is empty for a program that gave none.")
+(defvar-local ladybird--program-page nil
+  "How the buffer shows a page that belongs to a program.
+`observe' sends the page no input and no focus, `use' does.  With both the
+page keeps its size and is scaled down to fit the windows, and it stays
+open when the buffer is killed.  nil is for any other page, which has the
+size of its windows.")
+(defvar-local ladybird--program-size nil
+  "The (WIDTH HEIGHT DPR) the program's page had before it got that of its windows.")
 (defvar-local ladybird--private nil
   "Non-nil for a page in its server's private session.")
 (defvar-local ladybird--console nil
@@ -399,12 +414,27 @@ when the command is over."
 (defun ladybird--send-view (type &rest fields)
   "Send a message of TYPE about the current buffer's view.
 FIELDS are the other fields, an alist.  Return non-nil if it was sent.
-A page that is not shown, see `ladybird--show-canvas', gets no input."
+A page that is not shown, see `ladybird--show-canvas', or that is observed
+gets no input."
   (and ladybird--view
-       (not (and (ladybird--covered-p)
+       (not (and (or (ladybird--covered-p) (ladybird--observing-p))
                  (member type '("key" "text" "paste" "edit" "mouse"))))
        (ladybird--send ladybird--conn `((type . ,type) (view . ,ladybird--view)
                                     ,@fields))))
+
+(defun ladybird--observing-p ()
+  "Return non-nil while the current page is a program's that is only observed."
+  (eq ladybird--program-page 'observe))
+
+(defun ladybird--observing-note ()
+  "Return the message that the current page is only observed."
+  (substitute-command-keys
+   "You only observe this page; \\[ladybird-toggle-observe] lets you use it"))
+
+(defun ladybird--check-input ()
+  "Signal a `user-error' while the current page is only observed."
+  (when (ladybird--observing-p)
+    (user-error "%s" (ladybird--observing-note))))
 
 (defun ladybird--url ()
   "Return the URL of the current buffer's page."
@@ -528,20 +558,47 @@ It is shown scaled down by DPR, the device pixels per Emacs pixel."
   "Show the current view in a new canvas of WIDTH x HEIGHT device pixels.
 DPR is the device pixel ratio the frames are rendered at.  The module
 paints the view's last frame into the new canvas."
-  (let ((canvas (ladybird--make-canvas width height dpr))
-        (decoder (ladybird--conn-decoder ladybird--conn)))
+  (let* ((ratio (ladybird--canvas-ratio width height dpr))
+         (canvas (ladybird--make-canvas width height ratio))
+         (decoder (ladybird--conn-decoder ladybird--conn)))
     (ladybird-module-attach-canvas decoder ladybird--view canvas)
     (setq ladybird--canvas canvas
           ladybird--canvas-size (cons width height)
-          ladybird--dpr (float dpr))
+          ladybird--dpr ratio
+          ladybird--page-dpr (float dpr))
     (ladybird--show-canvas)
     (ladybird-module-repaint decoder ladybird--view)))
+
+(defun ladybird--canvas-ratio (width height dpr)
+  "Return the device pixels per Emacs pixel of a canvas of WIDTH x HEIGHT.
+That is DPR, which the page is rendered at, or more where a program's page
+is larger than the windows of the current buffer and Emacs can scale it
+down.  A nil `ladybird-device-pixel-ratio' says that it can."
+  (pcase-let ((`(,window-width ,window-height ,window-dpr)
+               (and ladybird--program-page
+                    (not (and ladybird--unscaled-canvas
+                              ladybird-device-pixel-ratio))
+                    ladybird--requested-size)))
+    (if window-width
+        (max (float dpr)
+             (/ (* width window-dpr) window-width)
+             (/ (* height window-dpr) window-height))
+      (float dpr))))
+
+(defun ladybird--fit-canvas ()
+  "Scale the canvas of a program's page to the windows of the current buffer."
+  (pcase-let ((`(,width . ,height) ladybird--canvas-size))
+    (when (and width
+               (/= ladybird--dpr
+                   (ladybird--canvas-ratio width height ladybird--page-dpr)))
+      (ladybird--replace-canvas width height ladybird--page-dpr))))
 
 (defun ladybird--on-frame (conn event)
   "Handle the frame EVENT the module returned on CONN.
 A frame the module kept without painting it has another size than the
 canvas, or there is no canvas yet, or Emacs rejected the canvas: the
-view gets a canvas of the frame's size."
+view gets a canvas of the frame's size.  It also gets a new one for a
+frame that is rendered at another device pixel ratio."
   (pcase-let ((`(frame ,view ,_seq ,width ,height ,dpr ,_ ,_ ,_ ,_ ,full ,status)
                event))
     (let ((buffer (and view (gethash view (ladybird--conn-views conn)))))
@@ -552,7 +609,8 @@ view gets a canvas of the frame's size."
                      (when full
                        (cl-incf ladybird--full-frame-count)))
             (cl-incf ladybird--dropped-frames))
-          (when (memq status '(stored size-mismatch canvas-error))
+          (when (or (memq status '(stored size-mismatch canvas-error))
+                    (and (eq status 'painted) (/= dpr ladybird--page-dpr)))
             (ladybird--replace-canvas width height dpr)))))))
 
 (defun ladybird--dpr (window)
@@ -612,7 +670,8 @@ than the mini-window has grown, at the same width, is such a loan."
 (defun ladybird--sync-viewport (buffer)
   "Tell the server the size and visibility of BUFFER's view if they changed.
 The page keeps its size while a grown mini-window borrows lines from
-its windows."
+its windows.  The page of a program keeps it always, and its canvas is
+scaled."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (when (and ladybird--view (ladybird--ready-p ladybird--conn))
@@ -622,20 +681,29 @@ its windows."
                      (not (equal size ladybird--requested-size))
                      (not (ladybird--mini-window-took-p size)))
             (setq ladybird--requested-size size)
-            (ladybird--send-view "set_viewport"
-                               `(width . ,(nth 0 size))
-                               `(height . ,(nth 1 size))
-                               `(dpr . ,(nth 2 size))))
+            (if ladybird--program-page
+                (ladybird--fit-canvas)
+              (ladybird--send-size size)))
           (unless (eq visible ladybird--visible)
             (setq ladybird--visible visible)
-            (ladybird--send-view "set_visibility"
-                               `(visible . ,(ladybird--bool visible)))))))))
+            (apply #'ladybird--send-view "set_visibility"
+                   `(visible . ,(ladybird--bool visible))
+                   (and (ladybird--observing-p) '((observe . t))))))))))
+
+(defun ladybird--send-size (size)
+  "Ask the server for SIZE, a list (WIDTH HEIGHT DPR), for the current page."
+  (ladybird--send-view "set_viewport"
+                       `(width . ,(nth 0 size))
+                       `(height . ,(nth 1 size))
+                       `(dpr . ,(nth 2 size))))
 
 (defun ladybird--sync-focus (buffer)
-  "Tell the server whether BUFFER's view has the focus if that changed."
+  "Tell the server whether BUFFER's view has the focus if that changed.
+A page that is observed keeps the focus it has."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (when (and ladybird--view (ladybird--ready-p ladybird--conn))
+      (when (and ladybird--view (ladybird--ready-p ladybird--conn)
+                 (not (ladybird--observing-p)))
         (let ((focused (and (eq (window-buffer (selected-window)) buffer)
                             (frame-focus-state)
                             t)))
@@ -832,9 +900,12 @@ those asked for and not yet made."
      (length (ladybird--conn-creating conn))))
 
 (defun ladybird--page-buffer (conn)
-  "Return a buffer of CONN that shows a page: the one used last, or any."
+  "Return a buffer of CONN that shows a page: the one used last, or any.
+It is nil if CONN has none but those of programs."
   (let ((buffers (seq-filter (lambda (buffer)
-                               (buffer-local-value 'ladybird--view buffer))
+                               (and (buffer-local-value 'ladybird--view buffer)
+                                    (not (buffer-local-value 'ladybird--program-page
+                                                             buffer))))
                              (ladybird--buffers conn))))
     (if (memq ladybird--last-buffer buffers)
         ladybird--last-buffer
@@ -883,7 +954,8 @@ These are the views of CONN's `kept': those of buffers killed with
 `ladybird-keep-view-on-kill' or detached alone, those `ladybird-attach'
 gave no buffer, those of control connections and those that their pages
 opened.  With VIEW only that view.  A buffer gets the view's last state;
-its frame comes when a window shows it.  Return the new buffers."
+its frame comes when a window shows it.  A page that a program opened is
+observed.  Return the new buffers."
   (let (buffers)
     (dolist (entry (reverse (ladybird--conn-kept conn)))
       (when (or (null view) (eql view (car entry)))
@@ -893,12 +965,17 @@ its frame comes when a window shows it.  Return the new buffers."
                        (alist-get 'private (cdr entry)))))
           (with-current-buffer buffer
             (setq ladybird--opener (alist-get 'opener (cdr entry))
-                  ladybird--owner (alist-get 'owner (cdr entry)))
+                  ladybird--owner (alist-get 'owner (cdr entry))
+                  ladybird--program-page (and ladybird--owner 'observe))
             (when (cdr entry)
               (ladybird--apply-state (cdr entry))))
           (push buffer buffers))))
     (when buffers
-      (ladybird--schedule-update))
+      (ladybird--schedule-update)
+      (when view
+        (with-current-buffer (car buffers)
+          (when (ladybird--observing-p)
+            (message "%s" (ladybird--observing-note))))))
     (nreverse buffers)))
 
 (defun ladybird--create-failed (conn buffer reason)
@@ -943,6 +1020,8 @@ view is reported gone to `ladybird-field-focus-functions'."
   (setq ladybird--view nil
         ladybird--opener nil
         ladybird--owner nil
+        ladybird--program-page nil
+        ladybird--program-size nil
         ladybird--creating nil
         ladybird--requested-size nil
         ladybird--visible 'unknown
@@ -1001,11 +1080,11 @@ before, or gets a new one.  When every function waiting for CONN is
 `ladybird--attach-offer', a view new to CONN gets no buffer either, and
 one that a program opened never does.  A view without a buffer is hidden
 and loses the focus.  A buffer whose view is gone asks for a new view
-with its URL.  The views of another server process than the one CONN had
-before are all new, whatever their ids.  Views whose buffers were killed
-while the connection was down are closed, and a connection left without
-a page buffer by that lingers, see `ladybird--linger', unless
-`ladybird-attach' waits for it."
+with its URL, but that of a program's page is killed.  The views of
+another server process than the one CONN had before are all new, whatever
+their ids.  Views whose buffers were killed while the connection was down
+are closed, and a connection left without a page buffer by that lingers,
+see `ladybird--linger', unless `ladybird-attach' waits for it."
   (let* ((changed (ladybird--conn-server-changed conn))
          (unfinished (ladybird--conn-closing conn))
          (closing (and (not changed) unfinished))
@@ -1020,7 +1099,8 @@ a page buffer by that lingers, see `ladybird--linger', unless
                                    (eq function #'ladybird--attach-offer))
                                  (ladybird--conn-on-ready conn))))
          (new 0)
-         (programs nil))
+         (programs nil)
+         (gone nil))
     (setf (ladybird--conn-creating conn) nil
           (ladybird--conn-closing conn) nil
           (ladybird--conn-kept conn) kept)
@@ -1041,9 +1121,11 @@ a page buffer by that lingers, see `ladybird--linger', unless
                 ladybird--buttons nil
                 ladybird--inside nil)
           (unless (and ladybird--view (not changed) (memq ladybird--view listed))
-            (ladybird--forget-view)
-            (when (buffer-live-p buffer)
-              (ladybird--create-view))))))
+            (let ((program-page ladybird--program-page))
+              (ladybird--forget-view)
+              (cond
+               (program-page (push buffer gone))
+               ((buffer-live-p buffer) (ladybird--create-view))))))))
     (dolist (view views)
       (let* ((id (alist-get 'view view))
              (entry (assq id (ladybird--conn-kept conn))))
@@ -1075,6 +1157,10 @@ a page buffer by that lingers, see `ladybird--linger', unless
     (ladybird--welcome-downloads conn msg)
     (ladybird--downloads-changed)
     (ladybird--check-server-version conn msg)
+    (dolist (buffer gone)
+      (when (buffer-live-p buffer)
+        (message "ladybird: %s is closed" (buffer-name buffer))
+        (ladybird--kill-closed buffer "closed")))
     ;; From a timer, so that what waits for the connection shows its
     ;; page first and every view is told its visibility once.
     (ladybird--schedule-update)
@@ -1144,14 +1230,20 @@ MSG is the `view_created' or `view_added' that announces it.  The buffer
 goes through `display-buffer' with the category `ladybird-popup' and
 appears in no window unless a rule of `display-buffer-alist' shows it; no
 window is selected.  The server learns at once whether it is shown, so a
-page in the background does not render."
+page in the background does not render.  The page of a program is shown as
+the one that opened it is, else it is observed."
   (let* ((opener (ladybird--view-buffer conn `((view . ,(alist-get 'opener msg)))))
          (buffer (ladybird--make-view-buffer conn (alist-get 'view msg)
                                              (alist-get 'url msg) nil
                                              (alist-get 'private msg))))
     (with-current-buffer buffer
       (setq ladybird--opener (alist-get 'opener msg)
-            ladybird--owner (alist-get 'owner msg))
+            ladybird--owner (alist-get 'owner msg)
+            ladybird--program-page
+            (and ladybird--owner
+                 (if opener
+                     (buffer-local-value 'ladybird--program-page opener)
+                   'observe)))
       (ladybird--apply-state msg))
     (let (shown)
       (unwind-protect
@@ -1208,13 +1300,25 @@ later, with the opener of the view."
     (ladybird--run-functions 'ladybird-load-finished-functions
                              (alist-get 'url msg))))
 
-(ladybird--defhandler "view_closed" (conn msg)
-  "Kill the buffer of a view the server closed on CONN.
+(defun ladybird--kill-closed (buffer reason)
+  "Kill BUFFER, whose page is closed for REASON, and which has no view now.
 Each window that showed it is quit with `quit-restore-window': a window
 made for the page is deleted, any other shows the buffer it showed
-before.  The selected window stays selected if it is still live.  A
-page closed before it had a URL goes without a message.  A view without
-a buffer here is forgotten."
+before.  The selected window stays selected if it is still live."
+  (with-current-buffer buffer
+    (ladybird--run-functions 'ladybird-view-closed-functions reason))
+  (when (buffer-live-p buffer)
+    ;; The page closes when it likes: the selection stays where the
+    ;; user has it, unless that window goes.
+    (save-selected-window
+      (dolist (window (get-buffer-window-list buffer nil t))
+        (quit-restore-window window)))
+    (kill-buffer buffer)))
+
+(ladybird--defhandler "view_closed" (conn msg)
+  "Kill the buffer of a view the server closed on CONN.
+A page closed before it had a URL goes without a message.  A view
+without a buffer here is forgotten."
   (setf (ladybird--conn-kept conn)
         (assq-delete-all (alist-get 'view msg) (ladybird--conn-kept conn))
         (ladybird--conn-closing conn)
@@ -1228,15 +1332,7 @@ a buffer here is forgotten."
                   (message "ladybird: %s was closed by its page" (buffer-name))))
       (reason (message "ladybird: %s closed (%s)" (buffer-name) reason)))
     (ladybird--forget-view t)
-    (ladybird--run-functions 'ladybird-view-closed-functions
-                             (alist-get 'reason msg))
-    (when (buffer-live-p buffer)
-      ;; The page closes when it likes: the selection stays where the
-      ;; user has it, unless that window goes.
-      (save-selected-window
-        (dolist (window (get-buffer-window-list buffer nil t))
-          (quit-restore-window window)))
-      (kill-buffer buffer)))
+    (ladybird--kill-closed buffer (alist-get 'reason msg)))
   (when (and (ladybird--conn-lingering conn)
              (not (ladybird--conn-closing conn))
              (not (ladybird--conn-creating conn)))
@@ -1286,20 +1382,25 @@ A private page is not kept."
 (defun ladybird--kill-view ()
   "Close the view of the current buffer and, with its last buffer, the connection.
 With `ladybird-keep-view-on-kill' the view stays open on the server,
-hidden and without focus.  A view that cannot be closed now because the
-connection is being dialled again is closed when it is back."
+hidden and without focus.  The page of a program stays open too, in the
+size that the program gave it and with its focus.  A view that cannot be
+closed now because the connection is being dialled again is closed when
+it is back."
   (let ((conn ladybird--conn)
         (view ladybird--view))
     (ladybird--drop-pending-move)
     (when (and conn view)
       (cond
-       (ladybird-keep-view-on-kill
+       ((or ladybird-keep-view-on-kill ladybird--program-page)
         (push (cons view `((opener . ,ladybird--opener) (owner . ,ladybird--owner)
                            (private . ,ladybird--private) ,@ladybird--state))
               (ladybird--conn-kept conn))
         (when (ladybird--ready-p conn)
+          (when ladybird--program-size
+            (ladybird--send-size ladybird--program-size))
           (ladybird--send-view "set_visibility" '(visible . :false))
-          (ladybird--send-view "set_focus" '(focused . :false))))
+          (unless ladybird--owner
+            (ladybird--send-view "set_focus" '(focused . :false)))))
        ((memq (ladybird--conn-state conn) '(ready redialing dialing hello))
         (ladybird--remember-closed)
         (ladybird--close-view conn view)))
@@ -1416,6 +1517,9 @@ The first says where keys go and switches that when clicked."
                             "Keys go to the page; mouse-1: command mode")
                'local-map (make-mode-line-mouse-map
                            'mouse-1 #'ladybird-mode-line-toggle))
+   (and (ladybird--observing-p)
+        (propertize ":Observing" 'help-echo
+                    "The page gets no input: a program works on it"))
    (and ladybird--private ":Private")
    (and (alist-get 'loading ladybird--state) ":Loading")))
 
@@ -1523,10 +1627,11 @@ window gives the last position on the canvas."
 (defun ladybird--send-mouse (kind xy &rest fields)
   "Send a mouse message of KIND at XY, device pixels (X . Y).
 FIELDS are further fields, an alist.  XY is nil for a `leave'."
-  (setq ladybird--inside (not (equal kind "leave")))
-  (apply #'ladybird--send-view "mouse" `(kind . ,kind)
-         (append (and xy `((x . ,(car xy)) (y . ,(cdr xy))))
-                 fields)))
+  (setq ladybird--inside
+        (and (apply #'ladybird--send-view "mouse" `(kind . ,kind)
+                    (append (and xy `((x . ,(car xy)) (y . ,(cdr xy))))
+                            fields))
+             (not (equal kind "leave")))))
 
 (defun ladybird--leave ()
   "Tell the page that the mouse left it and holds no button."
@@ -1560,6 +1665,7 @@ instead; the page gets neither the press nor its release."
               (buffer (ladybird--event-buffer posn)))
     (select-window (posn-window posn))
     (with-current-buffer buffer
+      (ladybird--check-input)
       (when-let* ((button (ladybird-keys-button event))
                   (xy (ladybird--mouse-posn-xy posn)))
         (if-let* ((link (and (equal button "left")
@@ -1667,6 +1773,7 @@ the last one is always sent."
 Positive DY scrolls the content down, positive DX to the right.
 MODIFIERS is the modifier bitmask; PRECISE marks pixel deltas of a
 touchpad."
+  (ladybird--check-input)
   (let ((inside ladybird--inside))
     (ladybird--send-mouse "wheel" xy
                         `(dx . ,(round (* dx ladybird--dpr)))
@@ -1699,8 +1806,13 @@ touchpad."
   (or ladybird-scroll-step (* 3 (frame-char-height))))
 
 (defun ladybird--scroll-page (arg)
-  "Return the pixels a page scroll command with the raw prefix ARG moves."
-  (let ((page (max 1 (- (window-body-height nil t) (frame-char-height)))))
+  "Return the pixels a page scroll command with the raw prefix ARG moves.
+The page of a program can be lower than its window."
+  (let* ((height (window-body-height nil t))
+         (height (if (and ladybird--program-page ladybird--canvas-size)
+                     (min height (round (cdr ladybird--canvas-size) ladybird--dpr))
+                   height))
+         (page (max 1 (- height (frame-char-height)))))
     (cond ((null arg) page)
           ((eq arg '-) (- page))
           (t (* (prefix-numeric-value arg) (frame-char-height))))))
@@ -1816,6 +1928,7 @@ A terminal sends a Meta key that way."
 With an input method the characters it produces are sent."
   (declare (completion ignore))
   (interactive "p")
+  (ladybird--check-input)
   (setq ladybird--last-buffer (current-buffer))
   (let* ((meta (ladybird--meta-prefixed-p))
          (specs (delq nil (mapcar (lambda (event) (ladybird-keys-event event meta))
@@ -1840,6 +1953,7 @@ The key is translated for the server's platform by
 `ladybird-keys-editing'; a key that has no translation is sent as it is."
   (declare (completion ignore))
   (interactive "p")
+  (ladybird--check-input)
   (setq ladybird--last-buffer (current-buffer))
   (let* ((event last-command-event)
          (event (if (and (ladybird--meta-prefixed-p) (integerp event))
@@ -1878,7 +1992,7 @@ The key goes to the page whatever Emacs binds it to, so that \\`C-x',
 \\`C-c', \\`C-g' or \\`C-s' reach it, untranslated.  A mouse or wheel
 event is handled as usual."
   (interactive "p" ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (let* ((event (ladybird--read-raw-key "Key for the page: "))
          (spec (and (not (consp event)) (ladybird-keys-event event))))
     (cond
@@ -1892,6 +2006,7 @@ event is handled as usual."
 
 (defun ladybird--paste (text)
   "Paste the string TEXT into the page."
+  (ladybird--check-input)
   (ladybird--send-view "paste" `(text . ,(substring-no-properties text))))
 
 (defun ladybird-yank ()
@@ -1932,18 +2047,20 @@ event is handled as usual."
 (defun ladybird-cut-selection ()
   "Move the selected text of the page's focused field to the kill ring."
   (interactive nil ladybird-mode)
+  (ladybird--check-input)
   (ladybird--send-view "edit" '(op . "cut")))
 
 (defun ladybird-select-all ()
   "Select everything in the page, or in its focused field."
   (interactive nil ladybird-mode)
+  (ladybird--check-input)
   (ladybird--send-view "edit" '(op . "select_all")))
 
 (defun ladybird-focus-next (&optional n)
   "Move the page's focus to the next link or field, N times.
 This is the page's \\`TAB'."
   (interactive "p" ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (dotimes (_ (max 1 (or n 1)))
     (ladybird--send-key '("Tab" 9 0))))
 
@@ -1951,7 +2068,7 @@ This is the page's \\`TAB'."
   "Move the page's focus to the previous link or field, N times.
 This is the page's \\`S-TAB'."
   (interactive "p" ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (dotimes (_ (max 1 (or n 1)))
     (ladybird--send-key `("Tab" 9 ,ladybird-keys-shift))))
 
@@ -2110,6 +2227,7 @@ function keys with any modifiers and `ladybird-translated-keys', less
     (define-key map "D" #'ladybird-toggle-force-dark)
     (define-key map "B" #'ladybird-toggle-content-blocking)
     (define-key map "m" #'ladybird-toggle-mute)
+    (define-key map "t" #'ladybird-toggle-observe)
     (define-key map "w" #'ladybird-copy-url)
     (define-key map "c" #'ladybird-new-buffer)
     (define-key map "u" #'ladybird-reopen)
@@ -2205,14 +2323,17 @@ Run `ladybird-field-focus-functions' when that changes."
 
 (ladybird--defhandler "ime" (conn msg)
   "Follow the focus into and out of the text fields of a page on CONN.
-See `ladybird-field-focus-functions'."
+See `ladybird-field-focus-functions'.  In a page that is observed it is
+the program that moves the focus."
   (ladybird--with-view conn msg
-    (ladybird--set-field-focus (alist-get 'enabled msg)
-                               (and (alist-get 'activation msg) t))))
+    (unless (ladybird--observing-p)
+      (ladybird--set-field-focus (alist-get 'enabled msg)
+                                 (and (alist-get 'activation msg) t)))))
 
 (defun ladybird-page-mode ()
   "Send keys to the page again: turn `ladybird-command-mode' off."
   (interactive nil ladybird-mode)
+  (ladybird--check-input)
   (when ladybird-command-mode
     (ladybird-command-mode -1)))
 
@@ -2292,6 +2413,7 @@ keys are commands; `page' sends them to the page."
     (define-key map (kbd "C-c C-a") #'ladybird-attach)
     (define-key map (kbd "C-c C-w") #'ladybird-copy-url)
     (define-key map (kbd "C-c C-t") #'ladybird-toggle-console)
+    (define-key map (kbd "C-c C-v") #'ladybird-toggle-observe)
     (define-key map (kbd "C-c C-n") #'ladybird-focus-next)
     (define-key map (kbd "C-c C-p") #'ladybird-focus-previous)
     (define-key map (kbd "C-c C-q") #'ladybird-send-next-key)
@@ -2339,6 +2461,7 @@ mouse and the wheel act on the page.  Other keys, such as \\`C-x',
   \\[ladybird-attach]  give a page of the server without a buffer one
   \\[ladybird-copy-url]  copy the page's URL
   \\[ladybird-toggle-console]  console output on or off
+  \\[ladybird-toggle-observe]  use a program's page, or only observe it again
   \\[ladybird-focus-next], \\[ladybird-focus-previous]  focus the next, the previous link or field
   \\[ladybird-send-next-key], \\`C-q'  send the next key to the page as it is
   \\[ladybird-yank], \\[ladybird-yank-from-kill-ring]  paste the latest kill, a chosen one
@@ -2352,7 +2475,8 @@ mouse and the wheel act on the page.  Other keys, such as \\`C-x',
   \\[ladybird-command-mode]  `ladybird-command-mode': single keys are commands
   \\[ladybird-page-mode]  send keys to the page again
 
-Killing the buffer closes the page.  \\[ladybird-detach] kills the page buffers
+Killing the buffer closes the page, unless a program opened it, see
+`ladybird-toggle-observe'.  \\[ladybird-detach] kills the page buffers
 of a server on a socket and leaves their pages open there; with a
 prefix argument only this buffer."
   :interactive nil
@@ -3172,7 +3296,8 @@ category `ladybird-page'.  The page chosen enters no history."
 (defun ladybird-close ()
   "Close the page and kill its buffer."
   (interactive nil ladybird-mode)
-  (let ((ladybird-keep-view-on-kill nil))
+  (let ((ladybird-keep-view-on-kill nil)
+        (ladybird--program-page nil))
     (kill-buffer (current-buffer))))
 
 (defun ladybird-detach (&optional only-this ask)
@@ -3390,6 +3515,59 @@ attach, closes again unless it had page buffers before."
   (unless (and ladybird--view (ladybird--ready-p ladybird--conn))
     (user-error "This page is not connected")))
 
+(defun ladybird--check-use ()
+  "Signal an error unless the current buffer has a connected view to act on."
+  (ladybird--check-view)
+  (ladybird--check-input))
+
+(defun ladybird-toggle-observe (&optional adopt)
+  "Use the page that a program opened, or only observe it again.
+Such a page is observed at first: it gets no input from Emacs, and the
+program works on it undisturbed.  When you use it, the program still can
+act on it too.  Either way the page keeps the size that the program gave
+it, scaled down to fit the window, and stays open when its buffer is
+killed.
+
+With ADOPT, interactively the prefix argument, use the page like those you
+opened yourself: it gets the size of its window, and killing its buffer
+closes it.  Observing it again gives it back its size."
+  (interactive "P" ladybird-mode)
+  (ladybird--check-view)
+  (unless ladybird--owner
+    (user-error "No program opened this page"))
+  (let ((new (cond (adopt nil)
+                   ((ladybird--observing-p) 'use)
+                   (t 'observe))))
+    (when (eq new 'observe)
+      (ladybird--drop-pending-move)
+      (ladybird--leave)
+      (when ladybird--find-string
+        (ladybird--send-find ""))
+      (ladybird--set-field-focus nil nil)
+      (setq ladybird--hover-url nil
+            ladybird--tooltip nil))
+    (cond
+     ((and ladybird--program-page (not new))
+      (setq ladybird--requested-size nil
+            ladybird--program-size
+            (and ladybird--canvas-size
+                 (list (car ladybird--canvas-size) (cdr ladybird--canvas-size)
+                       ladybird--page-dpr))))
+     ((and new ladybird--program-size)
+      (ladybird--send-size ladybird--program-size)
+      (setq ladybird--program-size nil)))
+    (setq ladybird--program-page new
+          ladybird--visible 'unknown
+          ladybird--focused 'unknown)
+    (ladybird--sync-viewport (current-buffer))
+    (ladybird--sync-focus (current-buffer))
+    (force-mode-line-update)
+    (message "ladybird: %s"
+             (pcase new
+               ('observe "the page gets no input from you")
+               ('use "you can use the page")
+               (_ "the page is yours and has the size of its window")))))
+
 (defun ladybird-goto-url (url &optional new-buffer)
   "Load URL in the current page buffer, or with NEW-BUFFER in a new one.
 Text that is no URL is searched for or taken as a host name, as the
@@ -3398,7 +3576,9 @@ new buffer opens on the current buffer's host, private when the current
 page is.  URL is then read with the pages the server visited last as
 completions, and the page's URL as default."
   (interactive
-   (ladybird--read-args ladybird--private
+   (ladybird--read-args (prog1 ladybird--private
+                          (unless current-prefix-arg
+                            (ladybird--check-input)))
      (list (ladybird--read-url (if current-prefix-arg "URL in a new buffer: " "URL: ")
                                (ladybird--url) ladybird--conn)
            current-prefix-arg))
@@ -3407,14 +3587,14 @@ completions, and the page's URL as default."
     (user-error "No URL"))
   (if new-buffer
       (ladybird--open url ladybird--host ladybird--private)
-    (ladybird--check-view)
+    (ladybird--check-use)
     (ladybird--send-view "load" `(url . ,url))))
 
 (defun ladybird-reload (&optional bypass-cache)
   "Load the page again; with BYPASS-CACHE without using the cache.
 Interactively BYPASS-CACHE is the prefix argument."
   (interactive "P" ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (ladybird--send-view "reload" `(bypass_cache . ,(ladybird--bool bypass-cache))))
 
 (defun ladybird-reload-bypass-cache ()
@@ -3425,13 +3605,13 @@ Interactively BYPASS-CACHE is the prefix argument."
 (defun ladybird-stop ()
   "Stop loading the page."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (ladybird--send-view "stop"))
 
 (defun ladybird-back ()
   "Go back in the page's history."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (unless (alist-get 'can_go_back ladybird--state)
     (user-error "No page to go back to"))
   (ladybird--send-view "history" '(delta . -1)))
@@ -3439,7 +3619,7 @@ Interactively BYPASS-CACHE is the prefix argument."
 (defun ladybird-forward ()
   "Go forward in the page's history."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (unless (alist-get 'can_go_forward ladybird--state)
     (user-error "No page to go forward to"))
   (ladybird--send-view "history" '(delta . 1)))
@@ -3447,19 +3627,19 @@ Interactively BYPASS-CACHE is the prefix argument."
 (defun ladybird-zoom-in ()
   "Make the page larger."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (ladybird--send-view "zoom" '(op . "in")))
 
 (defun ladybird-zoom-out ()
   "Make the page smaller."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (ladybird--send-view "zoom" '(op . "out")))
 
 (defun ladybird-zoom-reset ()
   "Show the page at its normal size."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (ladybird--send-view "zoom" '(op . "reset")))
 
 (defun ladybird-toggle-force-dark (&optional this-site)
@@ -3497,7 +3677,7 @@ sites but those that it is off for.  Load the page again if it has a
 site that this changes.  The server keeps the settings and has the
 filters, see `about:settings#blocking'."
   (interactive "P" ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (unless (ladybird--feature-p ladybird--conn "content_blocking")
     (user-error "The server on %s cannot switch content blocking"
                 (ladybird--conn-name ladybird--conn)))
@@ -3710,6 +3890,7 @@ used last."
 The page is that of the current page or REPL buffer, else of the one
 used last."
   (with-current-buffer (ladybird--target-buffer t)
+    (ladybird--check-input)
     (ladybird--send-view "load_html" `(html . ,html))))
 
 (defun ladybird-page-source (&optional callback timeout)
@@ -3868,6 +4049,8 @@ CALLBACK and TIMEOUT are those of `ladybird-click'."
       (unless (ladybird--feature-p ladybird--conn "elements")
         (user-error "The server on %s does not offer elements"
                     (ladybird--conn-name ladybird--conn)))
+      (unless (equal type "wait_for")
+        (ladybird--check-input))
       (ladybird--request-value
        type
        `((selector . ,selector) ,@fields
@@ -3976,6 +4159,7 @@ the text in the field and \\[string-edit-abort] leaves
 the field as it is.  A text that the field does not take goes to the
 kill ring."
   (interactive nil ladybird-mode)
+  (ladybird--check-input)
   (let* ((page (current-buffer))
          (id (format "%x" (random most-positive-fixnum)))
          (text (ladybird-eval-sync ladybird--edit-field-source (list id))))
@@ -4069,7 +4253,7 @@ The user name and the password go to the first form for them that shows,
 outside the frames of the page.  On a page that asks for the user name
 alone only that is filled in.  The form is not sent."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (let* ((page (current-buffer))
          (origin (or (ladybird--page-origin) (user-error "This page is of no site")))
          (login (ladybird--read-login origin))
@@ -4154,6 +4338,7 @@ that is there already gets a number."
 (defun ladybird--scroll-to-heading (_name _position index text)
   "Scroll the page to the heading with INDEX and TEXT.
 See `ladybird--scroll-to-heading-source'."
+  (ladybird--check-input)
   (ladybird-eval ladybird--scroll-to-heading-source nil (list index text)))
 
 
@@ -4210,6 +4395,8 @@ With a prefix argument NEW-BUFFER the link opens in a new page buffer."
   (interactive
    (let ((page (current-buffer)))
      (ladybird--check-view)
+     (unless current-prefix-arg
+       (ladybird--check-input))
      (ladybird--read-args ladybird--private
        (list (prog1 (ladybird--read-link)
                (unless (eq (current-buffer) page)
@@ -4665,8 +4852,8 @@ beginning with what the server kept of it from before."
 ;;;###autoload
 (defun ladybird-browse-url (url &optional new-session)
   "Show URL in a page buffer; a function for `browse-url-browser-function'.
-The page buffer used last loads URL, unless there is none or
-NEW-SESSION is non-nil: then URL opens in a new page buffer on
+The page buffer used last loads URL, unless there is none, its page is a
+program's or NEW-SESSION is non-nil: then URL opens in a new page buffer on
 `ladybird-default-host'."
   (interactive (progn (require 'browse-url)
                       (ladybird--read-args
@@ -4676,7 +4863,8 @@ NEW-SESSION is non-nil: then URL opens in a new page buffer on
   (let ((buffer (and (not new-session)
                      (buffer-live-p ladybird--last-buffer)
                      (with-current-buffer ladybird--last-buffer
-                       (and ladybird--view (ladybird--ready-p ladybird--conn)))
+                       (and ladybird--view (ladybird--ready-p ladybird--conn)
+                            (not ladybird--program-page)))
                      ladybird--last-buffer)))
     (if (not buffer)
         (ladybird--open url (ladybird--host nil))
@@ -4703,6 +4891,7 @@ The search ignores case unless QUERY has an upper case letter."
 
 (defun ladybird--find-step (direction)
   "Move to the next match in DIRECTION, \"next\" or \"previous\"."
+  (ladybird--check-input)
   (unless ladybird--find-string
     (user-error "No search in this page"))
   (ladybird--send-view "find_step" `(direction . ,direction)))
@@ -4786,7 +4975,7 @@ The page shows the matches while the string is typed.
 \\[exit-minibuffer] ends
 with the matches left highlighted and \\[abort-minibuffers] ends the search."
   (interactive nil ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (let ((buffer (current-buffer))
         (found nil))
     (setq ladybird--find-buffer buffer)
@@ -5122,7 +5311,7 @@ and does what it does otherwise.
 With a prefix argument NEW-BUFFER a link opens in a new page buffer,
 if it is an http or https URL, or a file URL of a page that is a file."
   (interactive "P" ladybird-mode)
-  (ladybird--check-view)
+  (ladybird--check-use)
   (when (ladybird--covered-p)
     (user-error "The next page asks for a password"))
   (unless (ladybird--hint-alphabet-p ladybird-hint-alphabet)
@@ -5266,18 +5455,19 @@ movements included, so every movement over the page shows it again."
     (message nil)))
 
 (ladybird--defhandler "link_hover" (conn msg)
-  "Show the URL of the link under the mouse in a page on CONN."
+  "Show the URL of the link under the mouse in a page on CONN.
+In a page that is observed the mouse is the program's."
   (ladybird--with-view conn msg
-    (let ((url (alist-get 'url msg)))
+    (let ((url (and (not (ladybird--observing-p)) (alist-get 'url msg))))
       (unless url
         (ladybird--clear-hover ladybird--hover-url))
       (setq ladybird--hover-url url)
       (ladybird--show-hover))))
 
 (ladybird--defhandler "tooltip" (conn msg)
-  "Show the tooltip of a page on CONN."
+  "Show the tooltip of a page on CONN, unless the page is observed."
   (ladybird--with-view conn msg
-    (let ((text (alist-get 'text msg)))
+    (let ((text (and (not (ladybird--observing-p)) (alist-get 'text msg))))
       (cond
        ((not (ladybird--tooltip-frame-p))
         (unless text
@@ -5774,8 +5964,9 @@ The functions run in the page's buffer."
                                                   '(bypass_cache . :false))))))))
 
 (ladybird--defhandler "context_menu" (conn msg)
-  "Pop up the context menu of a page on CONN."
-  (when-let* ((buffer (ladybird--view-buffer conn msg)))
+  "Pop up the context menu of a page on CONN, unless the page is observed."
+  (when-let* ((buffer (ladybird--view-buffer conn msg))
+              ((not (with-current-buffer buffer (ladybird--observing-p)))))
     (ladybird--later
      (lambda ()
        (let* ((items (ladybird--context-menu-items msg))

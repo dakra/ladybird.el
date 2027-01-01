@@ -277,7 +277,11 @@ done("wait_for", selector="#one")
 assert client_reads(lambda message: message["type"] == "file_picker", 1) is None
 assert not [message for message in got if message["type"] in ("file_picker", "select")], got
 
-# When the client comes to show the view, it is asked what is open then, once.
+# Nor is it while it only observes the view.
+client.sendall(proto.encode_control({"type": "set_visibility", "view": view, "visible": True, "observe": True}))
+assert client_reads(lambda message: message["type"] == "file_picker", 1) is None
+
+# When the client comes to show the view for its user, it is asked what is open then, once.
 client.sendall(proto.encode_control({"type": "set_visibility", "view": view, "visible": True}))
 assert client_reads(lambda message: message["type"] == "file_picker") == picker
 client.sendall(proto.encode_control({"type": "set_visibility", "view": view, "visible": False}))

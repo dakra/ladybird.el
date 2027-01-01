@@ -1,0 +1,67 @@
+{
+  "name": "live-observe",
+  "comment": "The page of an agent is only observed: it keeps the size that the agent gives it and the focus, and gets no input, until C-c C-v takes it over; the agent goes on with it after its buffer was killed.",
+  "params": {"server": "socket"},
+  "variants": {
+    "socket": {"server": "socket"},
+    "forward": {"server": "forward"}
+  },
+  "defaults": {"timeout": 20},
+  "session": {"ui": "gui", "size": "100x35", "eval_file": ["../lib/ladybird-live.el"]},
+  "steps": [
+    {"group": "setup"},
+    {"eval": "(progn (ladybird-live-start \"{{server}}\" \"index.html\") t)", "timeout": 120},
+    {"wait": "until", "pred": "(ladybird-live-page-p \"index\")", "timeout": 60},
+    {"eval": "(setq ladybird-live-saved (alist-get 'view (ladybird-live-agent `((type . \"create_view\") (url . ,(ladybird-live-url \"viewport.html\")) (width . 1600) (height . 1200)) '((type . \"wait_for_load\")))))"},
+
+    {"group": "observe", "comment": "attached, the page is as the agent has it, and fits the window"},
+    {"keys": "C-c C-a", "delivery": "events"},
+    {"wait": "prompt"},
+    {"keys": "RET", "delivery": "events"},
+    {"wait": "until", "pred": "(and (eql (buffer-local-value 'ladybird--view (window-buffer)) ladybird-live-saved) (buffer-local-value 'ladybird--canvas (window-buffer)) t)"},
+    {"eval": "(progn (setq ladybird--last-buffer (window-buffer)) t)"},
+    {"wait": "until", "pred": "(equal (ladybird-live-in-page ladybird--canvas-size) '(1600 . 1200))"},
+    {"assert": {"eval": "(string-search \":Observing\" (format-mode-line mode-line-format nil nil (ladybird-live-buffer)))"}},
+    {"assert": {"eval": "(ladybird-live-in-page (let ((size (image-size ladybird--canvas t))) (or (not (image-transforms-p)) (and (<= (car size) (window-body-width nil t)) (<= (cdr size) (window-body-height nil t))))))"}},
+    {"eval": "(progn (sleep-for 0.5) t)"},
+    {"assert": {"eval": "(equal (mapcar #'ladybird-live-number '(\"w\" \"h\" \"resizes\" \"blurs\" \"focus\")) '(1600 1200 0 0 1))"}},
+
+    {"group": "follow", "comment": "the agent sizes the page, and a split does not"},
+    {"assert": {"eval": "(equal (alist-get 'width (ladybird-live-agent `((type . \"set_viewport\") (view . ,ladybird-live-saved) (width . 900) (height . 700)))) 900)"}},
+    {"wait": "until", "pred": "(and (equal (ladybird-live-in-page ladybird--canvas-size) '(900 . 700)) (eql (ladybird-live-number \"w\") 900))"},
+    {"keys": "C-x 2"},
+    {"eval": "(progn (sleep-for 0.5) t)"},
+    {"assert": {"eval": "(equal (mapcar #'ladybird-live-number '(\"w\" \"h\" \"resizes\")) '(900 700 1))"}},
+    {"keys": "C-x 1"},
+
+    {"group": "use", "comment": "C-c C-v lets the user at the page, which keeps its size, and back"},
+    {"eval": "(progn (ladybird-live-agent `((type . \"eval\") (view . ,ladybird-live-saved) (source . \"window.pressed = ''; addEventListener('keydown', e => pressed += e.key); 0\"))) t)"},
+    {"assert": {"eval": "(ladybird-live-in-page (condition-case nil (let ((last-command-event ?x)) (call-interactively (key-binding \"x\")) nil) (user-error t)))"}},
+    {"assert": {"eval": "(equal (alist-get 'value (ladybird-live-agent `((type . \"eval\") (view . ,ladybird-live-saved) (source . \"pressed\")))) \"\")"}},
+    {"keys": "C-c C-v"},
+    {"keys": "y"},
+    {"wait": "until", "pred": "(equal (alist-get 'value (ladybird-live-agent `((type . \"eval\") (view . ,ladybird-live-saved) (source . \"pressed\")))) \"y\")"},
+    {"assert": {"eval": "(equal (mapcar #'ladybird-live-number '(\"w\" \"h\")) '(900 700))"}},
+    {"eval": "(progn (ladybird-live-agent `((type . \"eval\") (view . ,ladybird-live-saved) (source . \"window.at = []; addEventListener('mousedown', e => at.push(e.clientX, e.clientY)); 0\"))) t)"},
+    {"eval": "(ladybird-live-in-page (let* ((window (get-buffer-window)) (size (image-size ladybird--canvas t)) (posn (list window (point-min) (cons (/ (car size) 2) (/ (cdr size) 2)) 0 nil (point-min) (cons 0 0) ladybird--canvas (cons (/ (car size) 2) (/ (cdr size) 2)) size))) (ladybird-mouse-down (list 'down-mouse-1 posn)) (ladybird-mouse-up (list 'mouse-1 posn)) t))"},
+    {"wait": "until", "pred": "(pcase (alist-get 'value (ladybird-live-agent `((type . \"eval\") (view . ,ladybird-live-saved) (source . \"at\")))) ((seq x y) (and x y (< (abs (- x 450)) 3) (< (abs (- y 350)) 3))))", "comment": "the middle of the scaled canvas is the middle of the page"},
+    {"keys": "C-c C-v"},
+    {"keys": "C-u C-c C-v"},
+    {"wait": "until", "pred": "(and (eql (ladybird-live-number \"w\") (window-body-width nil t)) (eql (ladybird-live-number \"h\") (window-body-height nil t)))"},
+    {"keys": "C-c C-v"},
+    {"wait": "until", "pred": "(equal (mapcar #'ladybird-live-number '(\"w\" \"h\")) '(900 700))"},
+
+    {"group": "kill", "comment": "the agent keeps its page when the buffer goes"},
+    {"eval": "(progn (kill-buffer (ladybird-live-buffer)) t)"},
+    {"assert": {"eval": "(= (ladybird-live-sent-count \"close_view\") 0)"}},
+    {"assert": {"eval": "(equal (alist-get 'value (ladybird-live-agent `((type . \"eval\") (view . ,ladybird-live-saved) (source . \"innerWidth\")))) 900)"}},
+    {"assert": {"eval": "(equal (alist-get 'type (ladybird-live-agent `((type . \"close_view\") (view . ,ladybird-live-saved)))) \"done\")"}},
+
+    {"group": "health", "comment": "every frame was acknowledged and none dropped"},
+    {"eval": "(progn (sleep-for 0.5) t)"},
+    {"assert": {"eval": "(ladybird-live-healthy-p)"}},
+
+    {"group": "cleanup"},
+    {"eval": "(progn (ladybird-live-cleanup) t)", "timeout": 60}
+  ]
+}

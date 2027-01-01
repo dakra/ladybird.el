@@ -113,7 +113,7 @@ Server answers:
  "encoding":"zstd","shm":true,
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio","history_removal","mute"],"max_views":16,
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio","history_removal","mute","observe"],"max_views":16,
  "downloads":[],
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,
            "can_go_back":true,"can_go_forward":false,"zoom":1.0,
@@ -126,7 +126,7 @@ the server's log file on its machine. `features` names the optional parts of the
 protocol the server implements (`"hints"`, §6.1; `"eval"`, §6.2; `"elements"`, §6.3; `"downloads"`, §6.4;
 `"history"`, §6.5; `"source"`, §6.6;
 `"control"`, §6.7; `"click_load"`, §6.3; `"load_result"` and `"answer_state"`, §6.7;
-`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"content_blocking"`, §6; `"authentication"`, §7; `"shm_ring"`, §4.5; `"audio"`, §2; `"history_removal"`, §6.5; `"mute"`, §6); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
+`"console_messages"` and `"console_load_errors"`, §6.8; `"snapshot"`, §6.9; `"control_popups"`, §3.1 and §6.7; `"control_input"`, §6.3 and §6.7; `"control_own_views"`, `"shut_down"`, `"control_pickers"` and `"control_downloads"`, §6.7; `"elements_in_frames"`, §6.3 and §6.9; `"network_requests"`, §6.10; `"fill_keys"`, §6.3; `"covered_by"`, §6.3 and §6.9; `"private_views"`, §3; `"control_pointer"`, §6.3; `"network_documents"`, §6.10; `"control_media_features"`, §6.7; `"control_cookies"`, §6.11; `"color_scheme"`, §3; `"force_dark"`, §6; `"content_blocking"`, §6; `"authentication"`, §7; `"shm_ring"`, §4.5; `"audio"`, §2; `"history_removal"`, §6.5; `"mute"`, §6; `"observe"`, §6.7); a server without any may leave it out. `download_directory` in `hello` and `downloads` in
 `welcome` belong to §6.4. `max_views` is the number of views the server can have at a time (§3). `popups` in
 `hello` says the client takes views that pages open (§3.1), and `authentication` that it asks its user for a user name and a password (§7); each is false when left out. If `views` is empty the client sends `create_view`. On a protocol mismatch the server sends `{"type":"reject","reason":"…"}`
 and closes.
@@ -207,8 +207,8 @@ input and output until the client disconnects.
 | `create_view` | `url` (optional), `width`, `height`, `dpr`, `request` (optional integer), `private` (optional boolean, false when left out) | Server creates a view and answers with `view_created` followed by `state` and a frame, or with an `error` when it cannot (the server has `max_views` views already). Both answers echo `request`. A `width`, `height` or `dpr` that the message does not have is 800, 600 or 1 |
 | `close_view` | `view` | Closes it; server answers `view_closed`. A `close_view` for a view that is closed already gets no answer, one for an id that never existed an `error` |
 | `set_viewport` | `view`, `width`, `height`, `dpr` | Device pixels. Server resizes the view; the next frame has the new size and the `full` flag. The server clamps each dimension to 16000 and the area to 64 000 000 pixels (reducing the height); a `dpr` outside 0.25–8 is answered with `error` and changes nothing |
-| `set_visibility` | `view`, `visible` | Maps to `set_system_visibility_state`, except for a view with an owner (§6.7); a hidden view sends no frames |
-| `set_focus` | `view`, `focused` | Maps to `set_has_system_focus` |
+| `set_visibility` | `view`, `visible`, and with `"observe"` (§2) `observe` (optional boolean, false when left out) | Maps to `set_system_visibility_state`, except for a view with an owner (§6.7); a hidden view sends no frames. With `observe` the client only observes a view with an owner (§6.7); for another view it has no effect |
+| `set_focus` | `view`, `focused` | Maps to `set_has_system_focus`, except for a view with an owner (§6.7) |
 | `set_color_scheme`, with `"color_scheme"` (§2) | `color_scheme` (`"light"` or `"dark"`) | The appearance of the client, for all views (above). Not answered, but with an `error` when the value is another |
 
 | Server → client | Fields | Meaning |
@@ -1083,7 +1083,7 @@ later `control_hello` on the connection is answered with `welcome` and changes n
 {"type":"welcome","protocol":1,"server":"zweipunkt 0.1.0 (Ladybird 3056c211b1f, 2026-12-19)",
  "log":"/run/user/1000/zweipunkt-12345.log",
  "host":{"hostname":"devbox","platform":"linux"},
- "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio","history_removal","mute"],"max_views":16}
+ "features":["hints","eval","elements","downloads","history","source","control","click_load","load_result","answer_state","console_messages","console_load_errors","snapshot","control_popups","control_input","control_own_views","shut_down","control_pickers","control_downloads","elements_in_frames","network_requests","fill_keys","covered_by","private_views","control_pointer","network_documents","control_media_features","color_scheme","force_dark","content_blocking","authentication","shm_ring","audio","history_removal","mute","observe"],"max_views":16}
 {"type":"request_views","request":1}
 {"type":"views","request":1,
  "views":[{"view":1,"url":"https://…","title":"…","loading":false,"can_go_back":true,
@@ -1137,6 +1137,17 @@ Rules:
   for a process: such a page can capture while a page of its process may, which is
   one of a window that it opened, or of the one that opened it, in a view that a
   client shows.
+- With `"observe"` (§2) the page of a view with an owner is not told that it lost the focus
+  either: a `set_focus` with `focused` false changes nothing for such a view.
+- With `"observe"` a client can show a view with an owner and leave its page to the program:
+  it **observes** the view when it sends `"observe":true` in the `set_visibility` that shows
+  it. It gets the frames and the sound of the page, and `visible` in `views` is true. For the
+  following the view counts as one that no client shows: a `set_viewport` of a control
+  connection is done, what the page asks beside a dialog is not sent to the client, a window
+  that the page opens is a hidden view (§3.1), and the page gets no passkey, no camera and no
+  microphone. The next `set_visibility` says anew whether the client observes the view; with
+  one that says no, the client is sent what is open then. The server does not refuse the
+  input of a client that observes: the client sends none.
 - A `control_hello` with `"views":"own"` keeps its connection to the views whose owner
   is its `client`, the empty string for one without. `request_views` lists those. A
   message for another view is the

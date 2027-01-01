@@ -569,6 +569,20 @@ in its window and the others in no window."
   "Load PAGE, a file name under pages/, in the page buffer."
   (ladybird-live-in-page (ladybird-goto-url (ladybird-live-url page))))
 
+(defun ladybird-live-agent (&rest messages)
+  "Send MESSAGES, alists, to the server of a socket variant as an agent does.
+Return the answer to the last one."
+  (with-temp-buffer
+    (let ((status (apply #'call-process ladybird-live-python nil '(t nil) nil "-I"
+                         (expand-file-name "tools/zweipunkt.py" ladybird-live-repo)
+                         "--socket" ladybird-live-socket
+                         (mapcar #'json-serialize messages))))
+      (unless (eql status 0)
+        (error "The agent ended with %s: %s" status (buffer-string)))
+      (goto-char (point-max))
+      (forward-line -1)
+      (json-parse-buffer :object-type 'alist :null-object nil :false-object nil))))
+
 (defun ladybird-live-header ()
   "Return the page buffer's header line as plain text."
   (ladybird-live-in-page (substring-no-properties (ladybird--header-line))))

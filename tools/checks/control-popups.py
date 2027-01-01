@@ -114,11 +114,12 @@ class Client:
             self.messages = [json.loads(payload) for record, payload in self.reader.feed(self.sock.recv(1 << 20))
                              if record == proto.KIND_CONTROL]
 
-    def show(self, shown):
-        """Show or hide the view of the check, and return once the server has done so."""
-        self.send({"type": "set_visibility", "view": view, "visible": shown})
-        while views()[view]["visible"] is not shown:
-            time.sleep(0.02)
+    def show(self, shown, observe=False):
+        """Show or hide the view of the check, or only OBSERVE it, and return once the server has done so."""
+        self.send({"type": "set_visibility", "view": view, "visible": shown, "observe": observe})
+        self.send({"type": "ping", "id": 1})
+        self.next("pong")
+        assert views()[view]["visible"] is shown
 
     def close(self):
         self.sock.close()
@@ -215,6 +216,14 @@ for popups in (True, False):
     assert added["owner"] == "control-popups.py", added
     assert views()[hidden[0]]["visible"] is False
     assert client.next("state")["view"] == hidden[0]
+    close(hidden[0])
+
+    # So is the window of a view that the client only observes.
+    client.show(True, observe=True)
+    hidden = done("click", selector="#blank")["opened"]
+    added = client.next("view_added", "view_created", "popup_blocked")
+    assert (added["type"], added["view"], added["opener"]) == ("view_added", hidden[0], view), added
+    assert views()[hidden[0]]["visible"] is False
     close(hidden[0])
 
     # The window of a view that the client is shown is the client's: a view that it is shown, or none.

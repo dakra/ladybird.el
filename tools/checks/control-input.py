@@ -280,6 +280,18 @@ assert value("[innerWidth, innerHeight]") == [400, 700]
 # Keys and the pointer reach it all the same.
 done("press", key="c", selector="#q")
 assert value("document.getElementById('q').value").endswith("c")
+
+# One that the client only observes keeps the size that the control connection gives it, and the focus.
+assert "observe" in control.welcome["features"], control.welcome
+assert value("document.hasFocus()") is True
+client.sendall(proto.encode_control({"type": "set_focus", "view": view, "focused": False}))
+client.sendall(proto.encode_control({"type": "set_visibility", "view": view, "visible": True, "observe": True}))
+deadline = time.monotonic() + 10
+while (sized := control.ask({"type": "set_viewport", "view": view, "width": 300, "height": 200}))["type"] != "done":
+    assert time.monotonic() < deadline, sized
+    time.sleep(0.02)
+assert value("[innerWidth, innerHeight, document.hasFocus()]") == [300, 200, True]
+assert {v["view"]: v for v in control.ask({"type": "request_views"})["views"]}[view]["visible"] is True
 client.close()
 
 assert control.ask({"type": "close_view", "view": view})["type"] == "done"

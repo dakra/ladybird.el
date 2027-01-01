@@ -2040,7 +2040,7 @@ A key press is (KEY MODIFIERS), an edit message its operation."
                 (should-not (string-match-p
                              "down-mouse\\|wheel-\\|kp-[0-9]\\|kp-add\\|mouse-movement\\|<f5>"
                              text))
-                (should (< (length (string-lines text)) (if command-mode 140 80)))
+                (should (< (length (string-lines text)) (if command-mode 150 80)))
                 (should (equal (string-match-p "q\t+ladybird-quit" text)
                                (and command-mode
                                     (string-match-p "q\t+ladybird-quit" text))))))))))
@@ -4878,6 +4878,294 @@ that programs opened")))
               '("ladybird: connected to test; C-u M-x ladybird-attach offers 1 page that programs \
 opened")))
       (should-not (ladybird--buffers conn)))))
+
+;;; Pages of programs that are observed
+
+(defmacro ladybird-render-test-with-program-page (&rest body)
+  "Run BODY in the buffer of view 2, which \"my-agent\" opened, as attached.
+A window of 800 x 400 device pixels shows it."
+  (declare (indent 0) (debug t))
+  `(ladybird-render-test-with-view
+     (let ((ladybird-render-test-size '(800 400 1.0))
+           (ladybird--unscaled-canvas nil))
+       (cl-letf (((symbol-function 'ladybird--desired-size)
+                  (lambda (&rest _) ladybird-render-test-size))
+                 ((symbol-function 'frame-focus-state) (lambda (&rest _) t)))
+         (setf (ladybird--conn-kept conn)
+               (list (cons 2 '((view . 2) (url . "mock://two") (owner . "my-agent")))))
+         (save-window-excursion
+           (let ((page (car (ladybird--restore-kept conn 2))))
+             (set-window-buffer (selected-window) page)
+             (with-current-buffer page
+               (ladybird-render-test-update)
+               ,@body)))))))
+
+(ert-deftest ladybird-render-test-observe ()
+  (ladybird-render-test-with-program-page
+    ;; The server hears that the page is shown, and nothing of its size
+    ;; and the focus.
+    (should (equal (seq-filter (lambda (m) (eql (alist-get 'view m) 2))
+                               (ladybird-test-sent))
+                   '(((type . "set_visibility") (view . 2) (visible . t) (observe . t)))))
+    (should (string-search ":Observing" (ladybird--mode-line-process)))
+    (ladybird-test-receive conn (ladybird-test-frame 1 2 40 30 nil 0 t 1.0))
+    (setq ladybird-test-sent nil)
+    ;; No input reaches it.
+    (let ((posn (ladybird-render-test-posn 3 4)))
+      (ladybird-mouse-move (list 'mouse-movement posn))
+      (should-error (ladybird-mouse-down (list 'down-mouse-1 posn)) :type 'user-error)
+      (should-not ladybird--buttons)
+      (should-error (ladybird-wheel (list 'wheel-down posn)) :type 'user-error))
+    (dolist (key '("a" "RET" "C-a" "C-y" "C-w" "C-x h" "C-c C-n" "C-c C-l" "C-c C-r"
+                   "C-c C-b" "C-c C-o" "C-c '" "C-x C-+" "C-s" "M-g l"))
+      (kill-new "text")
+      (ert-info (key)
+        (let ((last-command-event (aref (kbd key) (1- (length (kbd key))))))
+          (should (equal (should-error (call-interactively (key-binding (kbd key)))
+                                       :type 'user-error)
+                         '(user-error "You only observe this page; C-c C-v lets you use it"))))))
+    (should-not (ladybird-test-sent))
+    ;; What the program's mouse and keys do in the page changes nothing here.
+    (ladybird-command-mode 1)
+    (should-error (ladybird-page-mode) :type 'user-error)
+    (ladybird-test-receive conn '((type . "ime") (view . 2) (enabled . t)))
+    (should ladybird-command-mode)
+    (should-not (ladybird-render-test-messages
+                  (ladybird-test-receive conn '((type . "link_hover") (view . 2)
+                                                (url . "mock://link")))
+                  (ladybird-test-receive conn '((type . "tooltip") (view . 2)
+                                                (text . "Tip")))))
+    (should-not ladybird--hover-url)))
+
+(ert-deftest ladybird-render-test-observe-fit ()
+  (ladybird-render-test-with-program-page
+    (let ((scale (lambda () (plist-get (cdr ladybird--canvas) :scale))))
+      ;; A page that fits has its size, a larger one is scaled down.
+      (ladybird-test-receive conn (ladybird-test-frame 1 2 400 300 nil 0 t 1.0))
+      (should-not (funcall scale))
+      (ladybird-test-receive conn (ladybird-test-frame 2 2 1600 1200 nil 0 t 1.0))
+      (should (= (funcall scale) (/ 1 3.0)))
+      (should (equal (ladybird--mouse-posn-xy (ladybird-render-test-posn 10 20))
+                     '(30 . 60)))
+      ;; It follows the window, without a word to the server.
+      (setq ladybird-test-sent nil
+            ladybird-render-test-size '(800 800 1.0))
+      (ladybird-render-test-update)
+      (should (= (funcall scale) 0.5))
+      (should (= (ladybird-module-canvas-pixel ladybird--canvas 5 4)
+                 (ladybird-test-pixel 5 4 0 1600 1200)))
+      (let ((canvas ladybird--canvas))
+        (ladybird-render-test-update)
+        (should (eq ladybird--canvas canvas)))
+      ;; On a screen of a higher density it is as large.
+      (setq ladybird-render-test-size '(1600 1600 2.0))
+      (ladybird-render-test-update)
+      (should (= (funcall scale) 0.5))
+      (should-not (seq-find (lambda (m) (eql (alist-get 'view m) 2))
+                            (ladybird-test-sent "set_viewport"))))))
+
+(ert-deftest ladybird-render-test-observe-unscaled ()
+  ;; Where Emacs draws a canvas unscaled, the mouse is where it shows.
+  (ladybird-render-test-with-program-page
+    (let ((ladybird--unscaled-canvas t)
+          (ladybird-device-pixel-ratio 1.0))
+      (ladybird-test-receive conn (ladybird-test-frame 1 2 1600 1200 nil 0 t 1.0))
+      (should-not (plist-get (cdr ladybird--canvas) :scale))
+      (should (equal (ladybird--mouse-posn-xy (ladybird-render-test-posn 10 20))
+                     '(10 . 20)))
+      ;; A patched Emacs is told to scale with a ratio of nil.
+      (let ((ladybird-device-pixel-ratio nil))
+        (ladybird--fit-canvas)
+        (should (= (plist-get (cdr ladybird--canvas) :scale) (/ 1 3.0)))))))
+
+(ert-deftest ladybird-render-test-observe-ratio ()
+  ;; The same size at another ratio is another page.
+  (ladybird-render-test-with-program-page
+    (ladybird-test-receive conn (ladybird-test-frame 1 2 800 400 nil 0 t 2.0))
+    (should (= (plist-get (cdr ladybird--canvas) :scale) 0.5))
+    (ladybird-test-receive conn (ladybird-test-frame 2 2 800 400 nil 0 t 1.0))
+    (should-not (plist-get (cdr ladybird--canvas) :scale))
+    (should (= ladybird--dpr 1.0))))
+
+(ert-deftest ladybird-render-test-observe-scroll ()
+  ;; A page lower than its window scrolls by its own height.
+  (ladybird-render-test-with-program-page
+    (ladybird-toggle-observe)
+    (let* ((window (window-body-height nil t))
+           (height (/ window 2)))
+      (ladybird-test-receive conn (ladybird-test-frame 1 2 40 height nil 0 t 1.0))
+      (should (= (ladybird--scroll-page nil) (max 1 (- height (frame-char-height)))))
+      (ladybird-test-receive conn (ladybird-test-frame 2 2 40 (* 2 window) nil 0 t 1.0))
+      (setq ladybird--dpr 1.0)
+      (should (= (ladybird--scroll-page nil) (- window (frame-char-height)))))))
+
+(ert-deftest ladybird-render-test-observe-lisp ()
+  ;; What acts on the page for the user is refused, also from elsewhere.
+  (ladybird-render-test-with-program-page
+    (setf (alist-get 'features (ladybird--conn-server-info conn)) ["elements" "eval"])
+    (setq ladybird--last-buffer page
+          ladybird-test-sent nil)
+    (with-temp-buffer
+      (dolist (call '((ladybird-load-html "<p>text")
+                      (ladybird-click "#button" ignore)
+                      (ladybird-fill "#field" "text" ignore)))
+        (ert-info ((format "%S" call))
+          (should-error (apply call) :type 'user-error))))
+    (should-error (ladybird--scroll-to-heading "Text" 1 0 "Text") :type 'user-error)
+    (should-not (ladybird-test-sent))
+    (ladybird-wait-for "#button" #'ignore)
+    (should (ladybird-test-sent "wait_for"))
+    ;; The menu that the program opens is not the user's.
+    (cl-letf (((symbol-function 'ladybird--later)
+               (lambda (&rest _) (ert-fail "A menu"))))
+      (ladybird-test-receive conn '((type . "context_menu") (view . 2) (x . 1) (y . 2)
+                                    (kind . "page"))))))
+
+(ert-deftest ladybird-render-test-observe-one-page ()
+  ;; A server that holds only the page of a program has no room.
+  (ladybird-render-test-with-program-page
+    (kill-buffer buffer)
+    (ladybird-render-test-one-page-server conn)
+    (setq ladybird-test-sent nil)
+    (should-error (ladybird--open "mock://link" ladybird-test-host) :type 'user-error)
+    (should-not (ladybird-test-sent "load"))))
+
+(ert-deftest ladybird-render-test-observe-toggle ()
+  (ladybird-render-test-with-program-page
+    (ladybird-test-receive conn (ladybird-test-frame 1 2 1600 1200 nil 0 t 1.0))
+    (ladybird-command-mode 1)
+    (setq ladybird-test-sent nil)
+    ;; Used, the page gets input and the focus, and keeps its size.
+    (execute-kbd-macro "t")
+    (should (equal (ladybird-test-sent)
+                   '(((type . "set_visibility") (view . 2) (visible . t))
+                     ((type . "set_focus") (view . 2) (focused . t)))))
+    (should-not (string-search ":Observing" (ladybird--mode-line-process)))
+    (ladybird-test-receive conn '((type . "ime") (view . 2) (enabled . t)))
+    (should-not ladybird-command-mode)
+    (setq ladybird-test-sent nil)
+    (ladybird-mouse-move (list 'mouse-movement (ladybird-render-test-posn 10 20)))
+    (should (equal (mapcar (lambda (m) (list (alist-get 'x m) (alist-get 'y m)))
+                           (ladybird-test-sent "mouse"))
+                   '((30 60))))
+    ;; Observed again, it is left as the program had it.
+    (setq ladybird-test-sent nil)
+    (ladybird-toggle-observe)
+    (should ladybird-command-mode)
+    (should (equal (ladybird-test-sent)
+                   '(((type . "mouse") (view . 2) (kind . "leave"))
+                     ((type . "set_visibility") (view . 2) (visible . t) (observe . t)))))
+    ;; Adopted, it gets the size of its window, and gives it back.
+    (setq ladybird-test-sent nil)
+    (ladybird-toggle-observe t)
+    (should (equal (ladybird-test-sent "set_viewport")
+                   '(((type . "set_viewport") (view . 2) (width . 800) (height . 400)
+                      (dpr . 1.0)))))
+    (ladybird-test-receive conn (ladybird-test-frame 2 2 800 400 nil 0 t 1.0))
+    (should-not (plist-get (cdr ladybird--canvas) :scale))
+    (setq ladybird-test-sent nil)
+    (ladybird-toggle-observe)
+    (should (equal (ladybird-test-sent "set_viewport")
+                   '(((type . "set_viewport") (view . 2) (width . 1600) (height . 1200)
+                      (dpr . 1.0)))))
+    (ladybird-test-receive conn (ladybird-test-frame 3 2 1600 1200 nil 0 t 1.0))
+    (should (= (plist-get (cdr ladybird--canvas) :scale) (/ 1 3.0)))
+    ;; A search of the user ends, and a mouse that never came does not leave.
+    (ladybird-mouse-move (list 'mouse-movement (ladybird-render-test-posn 10 20)))
+    (ladybird-toggle-observe)
+    (ladybird--send-find "text")
+    (setq ladybird-test-sent nil)
+    (ladybird-toggle-observe)
+    (should (equal (alist-get 'query (car (ladybird-test-sent "find"))) ""))
+    (should-not (ladybird-test-sent "mouse")))
+  ;; A page of one's own is not observed.
+  (ladybird-render-test-with-view
+    (should-error (ladybird-toggle-observe) :type 'user-error)))
+
+(ert-deftest ladybird-render-test-observe-kill ()
+  ;; The page stays when its buffer goes, unless it was adopted or is closed.
+  (dolist (case '((ignore . nil)
+                  (ladybird-toggle-observe . nil)
+                  ((lambda () (ladybird-toggle-observe t)) . t)))
+    (ladybird-render-test-with-program-page
+      (funcall (car case))
+      (kill-buffer page)
+      (should (eq (and (ladybird-test-sent "close_view") t) (cdr case)))
+      (should (eq (and (assq 2 (ladybird--conn-kept conn)) t) (not (cdr case))))))
+  (ladybird-render-test-with-program-page
+    (ladybird-close)
+    (should (ladybird-test-sent "close_view")))
+  ;; It has the focus and the size that the program gave it.
+  (ladybird-render-test-with-program-page
+    (ladybird-test-receive conn (ladybird-test-frame 1 2 1600 1200 nil 0 t 1.0))
+    (ladybird-toggle-observe t)
+    (setq ladybird-test-sent nil)
+    (ladybird-detach t)
+    (should (equal (seq-filter (lambda (m) (eql (alist-get 'view m) 2))
+                               (ladybird-test-sent))
+                   '(((type . "set_viewport") (view . 2) (width . 1600) (height . 1200)
+                      (dpr . 1.0))
+                     ((type . "set_visibility") (view . 2) (visible)))))))
+
+(ert-deftest ladybird-render-test-observe-reconnect ()
+  (ladybird-render-test-with-program-page
+    (ladybird--drop conn)
+    (ladybird-test-run-timer (ladybird--conn-timer conn))
+    (setq ladybird-test-sent nil)
+    (ladybird-test-receive
+     conn (ladybird-test-welcome '(((view . 1) (url . "mock://one"))
+                                   ((view . 2) (url . "mock://two") (owner . "my-agent")))))
+    (ladybird-render-test-update)
+    (should (ladybird--observing-p))
+    (should (equal (seq-filter (lambda (m) (eql (alist-get 'view m) 2))
+                               (ladybird-test-sent))
+                   '(((type . "set_visibility") (view . 2) (visible . t) (observe . t)))))))
+
+(ert-deftest ladybird-render-test-observe-reconnect-gone ()
+  ;; The page of a program that is gone is not opened again for the user.
+  (dolist (adopted '(nil t))
+    (ladybird-render-test-with-program-page
+      (when adopted
+        (ladybird-toggle-observe t))
+      (ladybird--drop conn)
+      (ladybird-test-run-timer (ladybird--conn-timer conn))
+      (setq ladybird-test-sent nil)
+      (let* ((reasons nil)
+             (ladybird-view-closed-functions
+              (list (lambda (reason) (push (cons (buffer-name) reason) reasons))))
+             (name (buffer-name)))
+        (ladybird-test-receive
+         conn (ladybird-test-welcome '(((view . 1) (url . "mock://one")))))
+        (should (eq (buffer-live-p page) adopted))
+        (should (equal reasons (unless adopted `((,name . "closed")))))
+        (should (equal (mapcar (lambda (m) (alist-get 'url m))
+                               (ladybird-test-sent "create_view"))
+                       (and adopted '("mock://two"))))
+        (should (ladybird--ready-p conn))
+        (should (buffer-live-p buffer))))))
+
+(ert-deftest ladybird-render-test-observe-window ()
+  ;; A window that the page opens is shown as the page is.
+  (dolist (use '(nil t))
+    (ladybird-render-test-with-program-page
+      (when use
+        (ladybird-toggle-observe))
+      (ladybird-test-receive conn '((type . "view_added") (view . 3) (opener . 2)
+                                    (url . "mock://popup") (owner . "my-agent")))
+      (with-current-buffer (gethash 3 (ladybird--conn-views conn))
+        (should (eq ladybird--program-page (if use 'use 'observe)))))))
+
+(ert-deftest ladybird-render-test-observe-browse-url ()
+  ;; A link from elsewhere in Emacs does not go to the page of a program.
+  (ladybird-render-test-with-program-page
+    (setq ladybird--last-buffer page)
+    (let ((opened nil))
+      (cl-letf (((symbol-function 'ladybird--host) #'ignore)
+                ((symbol-function 'ladybird--open)
+                 (lambda (url &rest _) (setq opened url))))
+        (ladybird-browse-url "mock://link"))
+      (should (equal opened "mock://link"))
+      (should-not (ladybird-test-sent "load")))))
 
 (ert-deftest ladybird-render-test-program-name ()
   (should-not (ladybird--program-name nil))

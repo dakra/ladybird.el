@@ -255,6 +255,7 @@ If you'd rather start in page mode, set =ladybird-initial-mode= to =page=.
 | =S=                                   | take a [[#screenshots][screenshot]]            |
 | =v=                                   | view the source                                |
 | =a=, =d=                              | [[#detach][attach, detach]]                    |
+| =t=                                   | [[#agents-emacs][use an agent's page]], or only observe it again |
 | =q=                                   | bury the buffer; the page stays open           |
 | =Q=                                   | close the page                                 |
 | =i=, =RET=                            | page mode                                      |
@@ -322,6 +323,7 @@ These work in both modes:
 | =C-c C-k=                              | stop loading                                          |
 | =C-c C-s=                              | switch to another page                                |
 | =C-c C-a=, =C-c C-d=                   | [[#detach][attach, detach]]                           |
+| =C-c C-v=                              | [[#agents-emacs][use an agent's page]], or only observe it again |
 | =C-c C-n=, =C-c C-p=                   | next, previous link or field, like =TAB= and =S-TAB=  |
 | =C-c '=                                | edit the text field in a buffer                       |
 | =C-c C-u=                              | fill in the login from =auth-source=                  |
@@ -335,7 +337,8 @@ These work in both modes:
 | =C-q=, =C-c C-q=                       | send the next key to the page                         |
 | =C-c C-e=, =C-c C-j=                   | command mode, page mode                               |
 
-=revert-buffer= reloads the page, and killing the buffer closes it.  A right click opens a menu
+=revert-buffer= reloads the page, and killing the buffer closes it, unless an
+[[#agents-emacs][agent]] opened it.  A right click opens a menu
 for the link, image, selection or field under the pointer.  =C-M-v= and =C-M-S-v= in another window
 scroll the page.
 
@@ -1112,11 +1115,26 @@ connect to the socket can use your logins.
 :end:
 
 A page that an agent opened on your server gets no buffer by itself.  Pick it with =C-c C-a= or
-=C-c C-s=, where it's listed with the name of the program.  You can both use the page then, so you can
-log in or solve a captcha and let the agent go on.
+=C-c C-s=, where it's listed with the name of the program.
+
+You only observe the page then: you see what the agent sees, and Emacs sends the page no keys, no
+clicks and no size.  The mode line says =:Observing=.  The page keeps the size that the agent gave it
+and is scaled down to fit your window.  GNU Emacs on macOS can't do that and cuts it off.
+
+=C-c C-v=, or =t= in command mode, lets you use the page, so you can log in or solve a captcha.  The
+same key takes you back to observing and lets the agent go on.
+
+| Key           | What you get                                                                        |
+|---------------+-------------------------------------------------------------------------------------|
+| =C-c C-v=     | use the page in the agent's size, or observe it again                               |
+| =C-u C-c C-v= | make it your page: it gets the size of your window, and killing the buffer closes it |
+
+When you observe it again, the page gets the agent's size back.  Until you make it yours, killing the
+buffer leaves the page open for the agent.  =Q= in command mode closes it.
 
 If such a page opens a dialog, Emacs asks you as well, and the first answer counts.  Alerts are
-answered at once.  Its sound plays only while a window shows it.
+answered at once.  For a file or a permission, you are only asked while you use the page.  Its sound
+plays only while a window shows it.
 
 * Display and performance
 :properties:

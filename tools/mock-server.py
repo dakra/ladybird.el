@@ -346,6 +346,7 @@ class View:
         self.zoom = 1.0
         self.dpr = dpr
         self.visible = True
+        self.observed = False  # the client shows the view of a program and leaves the page to it
         self.opener = None  # the view whose page opened this one
         # The name of the control connection that made the view or its opener, None for the client.
         self.owner = None
@@ -891,7 +892,8 @@ class Server:
                                              ("shm_ring", not self.args.shm),
                                              ("audio", False),
                                              ("history_removal", self.args.no_history),
-                                             ("mute", False))
+                                             ("mute", False),
+                                             ("observe", self.args.no_control or self.args.no_own_views))
                  if not left_out]
         features = {"features": names} if names else {}
         if not self.args.no_max_views:
@@ -1509,7 +1511,7 @@ class Server:
 
     def asks_for_login(self, view):
         return bool(self.client and self.client.ready and self.client.authentication
-                    and (view.owner is None or view.visible))
+                    and (view.owner is None or self.in_use(view)))
 
     def ask_for_login(self, view):
         view.login = self.request_id()
@@ -1663,8 +1665,8 @@ class Server:
 
     def ask_client(self, view):
         """Send the client what the page of VIEW asks beside a dialog and the client was not sent.
-        What the page of a view that a program made asks is sent once the client shows the view."""
-        if view.owner is not None and not (self.client and view.visible):
+        What the page of a view that a program made asks is sent once the client shows the view to use it."""
+        if view.owner is not None and not (self.client and self.in_use(view)):
             return
         for picker in view.pickers:
             if picker["id"] not in view.asked:
@@ -1810,7 +1812,7 @@ class Server:
         area = (opener.width * opener.height
                 + sum(v.width * v.height for v in self.views.values()))
         # NB: A server without "control_popups" has no view for a window but one that a client is shown.
-        shown = bool(self.client and self.client.ready and opener.visible) or self.args.no_control
+        shown = bool(self.client and self.client.ready and self.in_use(opener)) or self.args.no_control
         refusal = None
         if shown and not (self.client and self.client.ready and self.client.popups):
             refusal = "the client takes no windows that pages open"
@@ -1941,7 +1943,7 @@ class Server:
     def on_set_viewport(self, _client, m):
         view = self.view_of(m)
         from_control = isinstance(m.get("request"), ControlRequest)
-        if view and from_control and self.client and view.visible:
+        if view and from_control and self.client and self.in_use(view):
             self.tell({"type": "error", "view": view.id, "request": m["request"],
                        "message": "the client shows the view and gives it its size"})
             return
@@ -2026,11 +2028,17 @@ class Server:
                    "message": "the server was started without --server-control-cookies"})
         return None
 
+    @staticmethod
+    def in_use(view):
+        """Return whether the client shows VIEW and does more than observe it."""
+        return view.visible and not view.observed
+
     def on_set_visibility(self, _client, m):
         view = self.view_of(m)
         if view:
             shown = bool(m.get("visible")) and not view.visible
             view.visible = bool(m.get("visible"))
+            view.observed = view.owner is not None and m.get("observe") is True
             self.ask_client(view)
             if view.login and not self.asks_for_login(view):
                 self.decline_login(view)
@@ -3285,7 +3293,7 @@ def selftest_hints(serve, hello):
                                    "control_downloads", "elements_in_frames", "network_requests", "fill_keys",
                                    "covered_by", "private_views", "control_pointer", "network_documents",
                                    "control_media_features", "color_scheme", "force_dark", "content_blocking",
-                                   "authentication", "audio", "history_removal", "mute"]
+                                   "authentication", "audio", "history_removal", "mute", "observe"]
     view = welcome["views"][0]["view"]
     client.expect("state")
     client.send({"type": "set_viewport", "view": view, "width": 400,
@@ -4000,6 +4008,31 @@ def selftest_control(hello):
     taken = control.ask({"type": "external_url_closed", "view": added, "id": asked[0]["id"], "open": False})
     assert taken["type"] == "done" and "pickers" not in taken, taken
     assert next_of(client, "request_cancelled")["id"] == asked[0]["id"]
+    # A client that only observes the view leaves its size, its windows and what it asks to the program.
+    assert "observe" in control.welcome["features"]
+    client.send({"type": "set_visibility", "view": added, "visible": True, "observe": True})
+    assert control.ask({"type": "load", "view": added, "url": "mock://external"})["type"] == "done"
+    asked = control.ask({"type": "wait_for_load", "view": added})["pickers"]
+    sized = control.ask({"type": "set_viewport", "view": added, "width": 90, "height": 70})
+    assert (sized["type"], sized["width"], sized["height"]) == ("done", 90, 70), sized
+    while True:
+        record = client.receive(5)
+        if isinstance(record, tuple):
+            client.ack(record[0])
+            if (record[0].view, record[0].frame_width, record[0].frame_height) == (added, 90, 70):
+                break
+        else:
+            assert record["type"] != "external_url", record
+    assert {v["view"]: v["visible"] for v in control.ask({"type": "request_views"})["views"]}[added]
+    client.send({"type": "set_visibility", "view": added, "visible": True})
+    assert next_of(client, "external_url") == asked[0]
+    refused = control.ask({"type": "set_viewport", "view": added, "width": 80, "height": 60})
+    assert refused["message"] == "the client shows the view and gives it its size", refused
+    client.send({"type": "set_visibility", "view": added, "visible": False})
+    assert control.ask({"type": "external_url_closed", "view": added, "id": asked[0]["id"],
+                        "open": False})["type"] == "done"
+    assert next_of(client, "request_cancelled")["id"] == asked[0]["id"]
+    assert control.ask({"type": "set_viewport", "view": added, "width": 80, "height": 60})["type"] == "done"
     # A permission ends with the page that asked for it.
     assert control.ask({"type": "load", "view": added, "url": "mock://permission"})["type"] == "done"
     assert control.ask({"type": "wait_for_load", "view": added})["pickers"][0]["type"] == "permission"

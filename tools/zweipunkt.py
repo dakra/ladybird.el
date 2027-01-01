@@ -214,7 +214,7 @@ that a message does not take is an error, and nothing is sent):
                                               when that page has loaded
   {"type":"set_viewport","width":W,"height":H}
                                               resize a page that Emacs does not
-                                              show; also "dpr"
+                                              show, or only observes; also "dpr"
   {"type":"set_media_features","color_scheme":"dark"}
                                               what the page is told that the user
                                               prefers: "color_scheme" "light" or
